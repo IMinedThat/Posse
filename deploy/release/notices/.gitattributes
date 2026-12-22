@@ -1,0 +1,2 @@
+# Keep Mozilla's published text byte-for-byte, including its line-end space.
+MPL-2.0.txt whitespace=-blank-at-eol

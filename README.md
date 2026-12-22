@@ -1,0 +1,75 @@
+<p align="center">
+  <img src="assets/icon.svg" width="88" height="88" alt="">
+</p>
+<h1 align="center">Posse</h1>
+<p align="center">
+  <strong>A powerful, open-source personal AI team.</strong><br>
+  Your models, your computers, your data.<br>
+  Self-host your team on your Mac or a private Linux server.
+</p>
+<p align="center">
+  <a href="docs/images/posse.mp4">Watch the demo</a> ·
+  <a href="docs/source-beta.md">Beta notes</a> ·
+  <a href="docs/milestones-23-25.md">Personal setup</a> ·
+  <a href="docs/self-hosting.md">Self-hosting</a> ·
+  <a href="docs/build-mac.md">Build on Mac</a>
+</p>
+
+> **Source beta.** Posse is early. Many things still need work, so expect bugs and changes that break older setups. This preview is for one trusted owner on a private host. Commercial hosting will follow the official release.
+
+![Posse desktop with a team of bots, a morning briefing in chat, and scheduled routines in the Activity panel. The conversation uses sample data.](docs/images/posse-desktop.png)
+
+## Start with a conversation
+
+> Every weekday at 8, summarize what changed yesterday. Flag anything that needs my approval.
+
+Ask your Chief of Staff once, review the schedule, and confirm. When your plans change, say “Move that to nine except Fridays.” You can also pause the routine in **Activity** without leaving the conversation.
+
+- **Build a team.** Give each bot a name, a role, and a model. Ask one bot to bring in a teammate and follow the work in the same conversation.
+- **Teach a task.** Show your bot how you do it, review the steps, and save them in its Library for next time.
+- **Connect your tools.** Install a connector from Marketplace for all compatible bots, or choose exactly which bots get access. Sign in separately when a service requires it.
+- **Take the controls.** Open a bot’s computer from Activity, watch it work, and take over when you need to.
+
+## What stays in your hands
+
+| You choose | How it works |
+| --- | --- |
+| Models | Run a local model or connect a supported provider with your own account. Set a default for each bot so you can start chatting right away. |
+| Computers | Run Posse on your Mac or self-host on a private Linux server. Bots can share a computer. Separate screens do not isolate files or logins. |
+| Data | Back up and restore your workspace on infrastructure you control. When you use an external model or connector, it receives the data you send through it. |
+
+## Run your own server
+
+On a dedicated Debian 13 server with Git, download Posse, install its dependencies and start your workspace. The first build downloads the runtime and local models.
+
+```sh
+git clone https://github.com/IMinedThat/Posse.git
+cd Posse
+sudo ./posse install --install-deps
+sudo ./posse login
+```
+
+Already have Docker Engine and Compose v2? Use `./posse install` and `./posse login` with the same Docker operator.
+
+Open [the workspace](http://127.0.0.1:4319) on that machine or through a [private SSH tunnel](docs/self-hosting.md#another-trusted-device). Enter the one-time owner code. No hosting account, subscription or cloud model key is required. The [self-hosting guide](docs/self-hosting.md) covers larger models, computers, private access, encrypted backups and upgrades. See [candidate notes](docs/source-beta.md) for tested configurations and remaining limits.
+
+## Try Posse
+
+Use a disposable workspace and sample data while testing.
+
+| Goal | Start here |
+| --- | --- |
+| Explore the interface | With Node.js 22.23 and npm, run `npm ci` and then `npm run dev` for a local demo with sample data. |
+| Run on macOS | Follow the [local runtime guide](docs/local-runtime.md) and [personal setup guide](docs/milestones-23-25.md). |
+| Run on Linux | Read the [installation and recovery guide](docs/self-hosting.md) before running `./posse up` on a private Docker host. |
+| Connect another application | Grant scoped access using the [local API and MCP guide](docs/local-clients.md). |
+
+## Development
+
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release checks](docs/release-operations.md)
+
+[Architecture and connectors](docs/architecture.md) · [Mobile companion](docs/mobile.md) · [Build on Mac](docs/build-mac.md)
+
+Run `npm test` for the offline tests and `npm run build` to type-check and build the web client.
+
+The Apache 2.0 license covers original Posse code. Third-party software, models, and brand assets retain their own terms.

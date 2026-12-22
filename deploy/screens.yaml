@@ -1,0 +1,9 @@
+services:
+  controller:
+    volumes:
+      - type: bind
+        source: /run/posse-private/display
+        target: /run/posse
+        read_only: true
+        bind:
+          create_host_path: false

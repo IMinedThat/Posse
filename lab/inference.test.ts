@@ -1,0 +1,311 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { generate, type Usage } from "../controller/inference.ts";
+test("Responses request pins model and endpoint and returns measured usage", async (t) => {
+  const input = [{ role: "user", content: "test" }],
+    source = { apiKey: "synthetic", model: "test-model" };
+  const readings: Usage[] = [];
+  const call = t.mock.method(
+    globalThis,
+    "fetch",
+    async (url: string, options: RequestInit) => {
+      assert.equal(url, "https://api.openai.com/v1/responses");
+      assert.equal(options.redirect, "error");
+      assert.equal(
+        new Headers(options.headers).get("authorization"),
+        "Bearer synthetic",
+      );
+      assert.deepEqual(JSON.parse(String(options.body)), {
+        input,
+        model: source.model,
+        store: false,
+        max_output_tokens: 2048,
+        tools: [],
+      });
+      return Response.json({
+        status: "completed",
+        output: [
+          {
+            type: "message",
+            content: [{ type: "output_text", text: "answer" }],
+          },
+        ],
+        usage: {
+          input_tokens: 15,
+          output_tokens: 8,
+          input_tokens_details: { cached_tokens: 3 },
+        },
+      });
+    },
+  );
+  assert.deepEqual(
+    await collect(
+      generate(
+        input,
+        "",
+        new AbortController().signal,
+        (u) => readings.push(u),
+        source,
+      ),
+    ),
+    ["answer"],
+  );
+  assert.deepEqual(readings, [{ input: 15, output: 8, cached: 3 }]);
+  assert.equal(call.mock.callCount(), 1);
+});
+test("provider failures are neither retried nor echoed", async (t) => {
+  const call = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("private response", { status: 401 }),
+  );
+  await assert.rejects(
+    collect(
+      generate([], "", new AbortController().signal, () => {}, {
+        model: "test",
+        apiKey: "synthetic",
+      }),
+    ),
+    /^Error: Provider rejected request$/,
+  );
+  assert.equal(call.mock.callCount(), 1);
+});
+async function collect(stream: AsyncIterable<string>) {
+  const data = [];
+  for await (const chunk of stream) data.push(chunk);
+  return data;
+}
+import { estimate } from "../controller/inference.ts";
+test("user rates apply per million, unknown pricing stays unknown", () => {
+  const usage = { input: 100, output: 25, cached: 40 },
+    rates = { input_rate: "2", output_rate: "4" };
+  assert.equal(estimate("none", usage, rates), 0);
+  assert.equal(estimate("chatgpt", usage, rates), null);
+  assert.equal(estimate("api-key", usage, rates), 0.0003);
+  assert.equal(
+    estimate("api-key", usage, { ...rates, input_rate: null }),
+    null,
+  );
+});
+import { discover } from "../controller/providers.ts";
+test("catalogs stay on the selected provider and discard malformed model IDs", async (t) => {
+  const mock = t.mock.method(
+    globalThis,
+    "fetch",
+    async (url: string, init: RequestInit) => {
+      const anthropic = url === "https://api.anthropic.com/v1/models";
+      if (!anthropic) assert.equal(url, "https://api.openai.com/v1/models");
+      const h = new Headers(init.headers);
+      assert.equal(h.get("x-api-key"), anthropic ? "sk-ant-test" : null);
+      assert.equal(h.get("authorization"), anthropic ? null : "Bearer sk-test");
+      assert.equal(init.redirect, "error");
+      return Response.json({
+        data: [{ id: "b" }, { id: "bad name" }, { id: "a" }, { id: "a" }],
+      });
+    },
+  );
+  assert.deepEqual(await discover("api-key", "sk-test"), ["a", "b"]);
+  assert.deepEqual(await discover("anthropic", "sk-ant-test"), ["a", "b"]);
+  await assert.rejects(discover("api-key", "sk-ant-test"));
+  await assert.rejects(discover("anthropic", "sk-test"));
+  assert.equal(mock.mock.callCount(), 2);
+});
+test("Anthropic Messages separates instructions and counts cached input", async (t) => {
+  const messages = [
+    { role: "system", content: "instructions" },
+    { role: "user", content: "question" },
+  ];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://api.anthropic.com/v1/messages");
+    assert.equal(init.redirect, "error");
+    const h = new Headers(init.headers);
+    assert.equal(h.get("x-api-key"), "sk-ant-test");
+    assert.equal(h.get("authorization"), null);
+    assert.equal(h.get("anthropic-version"), "2023-06-01");
+    assert.deepEqual(JSON.parse(String(init.body)), {
+      system: "instructions",
+      model: "m",
+      max_tokens: 2048,
+      messages: messages.slice(1),
+    });
+    return Response.json({
+      stop_reason: "end_turn",
+      content: [{ type: "text", text: "answer" }],
+      usage: { input_tokens: 4, cache_read_input_tokens: 2, output_tokens: 1 },
+    });
+  });
+  const usage: Usage[] = [];
+  assert.deepEqual(
+    await collect(
+      generate(
+        messages,
+        "",
+        new AbortController().signal,
+        (u) => usage.push(u),
+        { provider: "anthropic", apiKey: "sk-ant-test", model: "m" },
+      ),
+    ),
+    ["answer"],
+  );
+  assert.deepEqual(usage, [{ input: 6, cached: 2, output: 1 }]);
+  assert.equal(
+    estimate("anthropic", usage[0], { input_rate: "1", output_rate: "2" }),
+    0.000008,
+  );
+});
+test("Gemini sends only its scoped key, skips thought parts and meters usage", async (t) => {
+  const apiKey = "AIza" + "a".repeat(35);
+  const { discover, headers } = await import("../controller/providers.ts");
+  assert.throws(() => headers("api-key", apiKey));
+  assert.throws(() => headers("gemini", "sk-wrong-provider"));
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (url: string, options: RequestInit) => {
+      assert.equal(new Headers(options.headers).get("x-goog-api-key"), apiKey);
+      assert.equal(options.redirect, "error");
+      if (url.endsWith("/models"))
+        return Response.json({
+          models: [
+            {
+              name: "models/example",
+              supportedGenerationMethods: ["generateContent"],
+            },
+            { name: "models/other", supportedGenerationMethods: [] },
+          ],
+        });
+      assert.equal(
+        url,
+        "https://generativelanguage.googleapis.com/v1beta/models/example:generateContent",
+      );
+      assert.equal(JSON.parse(String(options.body)).contents[1].role, "model");
+      return Response.json({
+        candidates: [
+          {
+            finishReason: "STOP",
+            content: {
+              parts: [{ text: "private", thought: true }, { text: "ok" }],
+            },
+          },
+        ],
+        usageMetadata: {
+          promptTokenCount: 2,
+          candidatesTokenCount: 1,
+          thoughtsTokenCount: 4,
+        },
+      });
+    },
+  );
+  assert.deepEqual(await discover("gemini", apiKey), ["example"]);
+  const readings: Usage[] = [];
+  let answer = "";
+  for await (const chunk of generate(
+    ["system", "user", "assistant", "user"].map((role) => ({
+      role,
+      content: "sample",
+    })),
+    "",
+    new AbortController().signal,
+    (u) => readings.push(u),
+    { provider: "gemini", model: "example", apiKey },
+  ))
+    answer += chunk;
+  assert.equal(answer, "ok");
+  assert.deepEqual(readings, [{ input: 2, output: 5, cached: 0 }]);
+});
+
+test("model discovery follows only provider cursors and shares a deadline across pages", async (t) => {
+  const { discover } = await import("../controller/providers.ts");
+  const token = "opaque/+?&x=3";
+  const signals = new Map<string, AbortSignal | null | undefined>();
+  const mock = t.mock.method(
+    globalThis,
+    "fetch",
+    async (address: string, options: RequestInit) => {
+      const url = new URL(address);
+      const gemini = url.hostname === "generativelanguage.googleapis.com";
+      assert.equal(
+        url.origin + url.pathname,
+        gemini
+          ? "https://generativelanguage.googleapis.com/v1beta/models"
+          : "https://api.anthropic.com/v1/models",
+      );
+      assert.equal(options.redirect, "error");
+      const page = !!url.search;
+      if (page) {
+        assert.deepEqual(
+          [...url.searchParams],
+          [[gemini ? "pageToken" : "after_id", token]],
+        );
+        assert.equal(options.signal, signals.get(url.origin));
+      } else signals.set(url.origin, options.signal);
+      if (gemini)
+        return Response.json(
+          page
+            ? {
+                models: [
+                  {
+                    name: "models/chat",
+                    supportedGenerationMethods: ["generateContent"],
+                  },
+                  null,
+                  {
+                    name: "models/ignored",
+                    supportedGenerationMethods: "generateContent",
+                  },
+                ],
+              }
+            : {
+                models: [
+                  {
+                    name: "models/embed",
+                    supportedGenerationMethods: ["embedContent"],
+                  },
+                ],
+                nextPageToken: token,
+              },
+        );
+      return Response.json(
+        page
+          ? { data: [{ id: "first" }, { id: "second" }], has_more: false }
+          : { data: [{ id: "second" }], has_more: true, last_id: token },
+      );
+    },
+  );
+  assert.deepEqual(await discover("gemini", "AIza" + "a".repeat(35)), ["chat"]);
+  assert.deepEqual(await discover("anthropic", "sk-ant-test"), [
+    "first",
+    "second",
+  ]);
+  assert.equal(mock.mock.callCount(), 4);
+});
+test("catalog errors expose only a reason and stop on repeated cursors", async (t) => {
+  const { discover, CatalogError } = await import("../controller/providers.ts");
+  let status = 200;
+  const mock = t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      status === 200
+        ? { data: [{ id: "first" }], has_more: true, last_id: "again" }
+        : { error: "private response text" },
+      { status },
+    ),
+  );
+  const request = () => discover("anthropic", "sk-ant-test");
+  await assert.rejects(request(), { reason: "unavailable" });
+  assert.equal(mock.mock.callCount(), 2);
+  for (const [code, reason] of [
+    [401, "access"],
+    [403, "access"],
+    [429, "limited"],
+    [503, "unavailable"],
+  ] as const) {
+    status = code;
+    await assert.rejects(
+      request(),
+      (e) =>
+        e instanceof CatalogError &&
+        e.reason === reason &&
+        !String(e).includes("private response"),
+    );
+  }
+});

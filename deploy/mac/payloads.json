@@ -1,0 +1,118 @@
+{
+  "milestone-1": {
+    "commit": "e7c75f7207fc24a11153c24c4030a3b9930370cf",
+    "sha256": "213ddd30aee545f7320e9549dfbdbb1ec02c964a975796f70ef97cdd993e8cb6"
+  },
+  "milestone-2": {
+    "commit": "43f7cf64ddbae81d3df071b82edb1f1ffdb63d66",
+    "sha256": "7682de0a9e9bc50e1d93cadf97d14926e5c011da31daf27add8ef9f4eca286b2"
+  },
+  "milestone-3": {
+    "commit": "30db07752a559af10b009d70839b25da08ae4a94",
+    "sha256": "7cfd69f501fb7f81c24b0c9c9f8213087926e20bf0bbba506bd660cb54a7746d"
+  },
+  "milestone-4": {
+    "commit": "c6f4e93db6323c578f982b5c4bfc676bcdfd2fed",
+    "sha256": "b00cf289409d29e0e88d97a53435641cb1b7d01871d3c7aed3602f099f54db81"
+  },
+  "milestone-5": {
+    "commit": "9c2322e6ca059e3e06a9e6072462eded6165f58e",
+    "sha256": "b62b1b309f366d23a96ba6639034300214fb60fe22d4db3767c1f18ab66cc0b5"
+  },
+  "milestone-6": {
+    "commit": "692f32b00720873f1eff19447ea56496edbb7e42",
+    "sha256": "ac5045abadaaa5c734d26c8999c812de917af4de21bdc666075592283cae09cb"
+  },
+  "milestone-7": {
+    "commit": "2d91483bf18ebcad9ac90b49c7b4554bc0dda318",
+    "sha256": "d5d8bcedc3fdbab63daad9d755677f5e05c790a561a4a18c19412248cb994104"
+  },
+  "milestone-8": {
+    "commit": "81c3acd37989d634eb3e3ea5de6433abcf60e9bb",
+    "sha256": "de0bedd757bc0b684aa523b92e5765d83f2d78b5d981cd006146718ea0c05acf"
+  },
+  "milestone-9": {
+    "commit": "52c025de41daa02b19900428fbc667b034445e14",
+    "sha256": "564ab022a96519709093bb052fb488eacf0b42941c03ce3924c54b4181b9e8d2"
+  },
+  "milestone-10": {
+    "commit": "38a8746b5013273435d0c98245d21cc4ece95fe4",
+    "sha256": "cada8fc4933a7d1dd658619ff1c2166a7894106dc71f81b7fb7872526d69d653"
+  },
+  "milestone-11": {
+    "commit": "3e0484e0c1a248a2cc8bc037ec79850fb3af91d0",
+    "sha256": "58457516e9715227c887db7fa47d7a0ea09f4e254a4d8b2092b51b0769ebae3f"
+  },
+  "archive/research-prototype": {
+    "commit": "34cb7ad60b7456ae207e35d1018893a3e4cd3319",
+    "sha256": "17fe97976a8029c1d88048a9f55d6fd7b72d9471d596c86c1e14b46fae0fc773"
+  },
+  "milestone-12": {
+    "commit": "0e372cb9728241eb550bcaed5857bacec9ca2dc0",
+    "sha256": "6cc28209f4ba760be83fca999af81d52fe1e9d203a270158843a4aecafa93990"
+  },
+  "milestone-13": {
+    "commit": "aab239ec46bd167f8d69add4076cfcf64df10d08",
+    "sha256": "fecae6d75c6707756694f4e64e763204449f54e99706bec856efad688115640f"
+  },
+  "desktop/conversational-delegation": {
+    "commit": "2ccb32f31bd4e6fcb7564a3b353f1a5f50c72bc2",
+    "sha256": "e9e8ae5bb9733da55bb33f5a411cff0921062331a2a6a8b3af3a07518dccc226"
+  },
+  "desktop/pre-beta": {
+    "commit": "81713870155ee93fc450cf16763a57c39e6f722d",
+    "sha256": "c232b27e4a6d8aea17db0ba1bc297af39f10a3fc2191f755effa0a766b66650f"
+  },
+  "milestones-14-21": {
+    "commit": "dc14eba4ab39a59eb386565d106533667d21f977",
+    "sha256": "2fc1676eeed2208f403ad178a4a4fac150f43223649bd0b79f0fa8261055526b"
+  },
+  "desktop/roster-candidate": {
+    "commit": "b3b07ef6040a5426c26d0ea039aaa5c164dc25cb",
+    "sha256": "f13951bd369d8eaea62268c2220ccdcd08670830513e81887cda2522274e5ff3"
+  },
+  "desktop/compact-menus": {
+    "commit": "c470a65c77040836222cd949ffe44e306f0e2948",
+    "sha256": "427c24fca5d616c50b96e83069bbf6307dc255d798da8787804927ba24e66e2a"
+  },
+  "desktop/personal-team": {
+    "commit": "08da9454c66897e3fb62b212c8c79d27484f2ff2",
+    "sha256": "d31cd9f1264e31f5de50488d7121211b014f15119d76bf3d422dc3480b9af076"
+  },
+  "desktop/reviewed-actions": {
+    "commit": "a2f8f3b63024344deb9915b77823809b43bd0ebc",
+    "sha256": "825b021309cea2c7d016cecd3da577884cc662072f02122f07a683ff5b4acdf2"
+  },
+  "desktop/coordinated-team": {
+    "commit": "9f6d4b511e124d3fa25951e2fad0acc8feac0525",
+    "sha256": "2d6b6fc8987bdcf575bfbbd94cda1a239dcb36e058b092feab152d489d9a7c20"
+  },
+  "desktop/personal-anywhere": {
+    "commit": "0d6bed9b28c17f1d16abab2407a8ce720b10f18b",
+    "sha256": "51808d5cbee61f693b3a3dd109ce0297d6bc50be02eea5ddc36bc5bab8cd4582"
+  },
+  "desktop/self-hosted-preview": {
+    "commit": "48974ba0e7ccba106783d709a263dfa46fd0a34a",
+    "sha256": "04a8913a1aef6f20db83f2e9dea3e69f17a6d3fa6dbbafa06aa96892b16d5dea"
+  },
+  "desktop/private-beta-1": {
+    "commit": "7ce91339f8491a4a4adfd064c0b05f30bb818f86",
+    "sha256": "9c865bfd36428344af448d04a5abec2c80bf52907eee97a09301b432fc785bec"
+  },
+  "desktop/private-beta-2": {
+    "commit": "307fb65b5b44edf2b42dad10b6932f9369913605",
+    "sha256": "b7e9428fbc7fba397686ebabd100e8ed3fa08e591090731f19aa0ce3c14007f6"
+  },
+  "desktop/private-beta-3": {
+    "commit": "6af048788150efcc44a01bf321716581ec084f2b",
+    "sha256": "26c0ebd7e72e589cd3b37190b92db90c169f9ec46f0435f14445583251464af3"
+  },
+  "desktop/private-beta-4": {
+    "commit": "50ecf4cc12c9731bd3bde72daf2c5affe2743c58",
+    "sha256": "26c0ebd7e72e589cd3b37190b92db90c169f9ec46f0435f14445583251464af3"
+  },
+  "desktop/private-beta-5": {
+    "commit": "32e9eeae6e187db98670090e6f3de2b6314c9eb6",
+    "sha256": "b42ee8f8b3396b91ad5bb549d222f5196c85133936727033cebfb35aed152e41"
+  }
+}

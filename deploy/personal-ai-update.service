@@ -1,0 +1,7 @@
+[Unit]
+Description=Apply an approved Posse release
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/personal-ai
+ExecStart=/bin/sh deploy/maintain.sh apply

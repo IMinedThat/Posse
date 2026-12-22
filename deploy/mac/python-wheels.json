@@ -1,0 +1,232 @@
+{
+  "kernels": {
+    "version": "0.19.3",
+    "source": "https://github.com/huggingface/kernels/blob/v0.19.3/LICENSE",
+    "license": "Apache-2.0",
+    "wheel": "kernels-0.19.3-cp310-abi3-macosx_11_0_arm64.whl",
+    "sha256": "8f2bcbc0bae608f8b768fbccf95c5ecdb083c13fc5146a83d3df6f2a08048b38",
+    "files": {
+      "kernels-0.19.3.dist-info/METADATA": {
+        "sha256": "b3553125e9fdc2be8103b2387582131bf9a7d25e7be3548f9ae98f40e445ad3d"
+      },
+      "kernels-0.19.3.dist-info/WHEEL": {
+        "sha256": "00d9516f7288237cf4eadef3feb61844d8948e9605815d94427b10ef4d16b675"
+      },
+      "kernels-0.19.3.dist-info/entry_points.txt": {
+        "sha256": "c1e714229413b9713eab65730342d51cb79e3a208b759228701bacd2ebc9c337"
+      },
+      "kernels-0.19.3.dist-info/sboms/kernels-python.cyclonedx.json": {
+        "sha256": "7250197a343394841658e7222e368f7cbedf8335c51ee7fc2ec23a17a50403e7"
+      },
+      "kernels/__init__.py": {
+        "sha256": "1763b5b561637e95c641182f6fc85be238983b4a5ed43dd36ae0c097f83abecb"
+      },
+      "kernels/_internals/__init__.py": {
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "kernels/_internals/_system.py": {
+        "sha256": "fe8762db860c89e995a900fb8cb1d966b9377c88f341439275dab4fc2bf5c77a"
+      },
+      "kernels/_internals/_versions.py": {
+        "sha256": "b3362989260fb3523c1d195eeb41982671501ec6067daefba7f756161026f902"
+      },
+      "kernels/_internals/_windows.py": {
+        "sha256": "5154339c40074cea5494452634f727a8149bbb9871085306900920d0e63f67b0"
+      },
+      "kernels/_internals/archs.py": {
+        "sha256": "31fa3e07d934784def99df6a930946fcafd000b27b89fb0b4d3c99101249e2a9"
+      },
+      "kernels/_internals/backends.py": {
+        "sha256": "5a1700bf7a37fe297965f521cfe3d92a89043cdb42fb24ade4ef57683cbb355e"
+      },
+      "kernels/_internals/benchmark.py": {
+        "sha256": "82025cc6439b8380351ea43f3fa3de98fe39cba46d531d51cce8eb44cd2b40ba"
+      },
+      "kernels/_internals/benchmarks/__init__.py": {
+        "sha256": "e4442a01658a3b85fc2499c5ae2e69b05f0df5b83b4db7b059500f7470c6e93a"
+      },
+      "kernels/_internals/benchmarks/activation.py": {
+        "sha256": "6fd87a33f32715215d8f11409182483e16113fc4ad026938de0e4cd0969b7176"
+      },
+      "kernels/_internals/benchmarks/attention.py": {
+        "sha256": "b2f0f0fb3fa29596b23df117696121b08bdaba5afc7bec25667bd07376757433"
+      },
+      "kernels/_internals/benchmarks/layer_norm.py": {
+        "sha256": "9779e892a0389e30f9a031bca1c3b5212a3116b37c2c687600e69ab144481fea"
+      },
+      "kernels/_internals/cli/__init__.py": {
+        "sha256": "1f6401603a84df3f89196c5330f059b540d8c6264a71d095fa90f9468a3ddbaf"
+      },
+      "kernels/_internals/cli/benchmark.py": {
+        "sha256": "a5359c855940c071854a2c82454b8bf93a5c61ebaebe23953a6ea98af5ac2cf4"
+      },
+      "kernels/_internals/cli/benchmark_graphics.py": {
+        "sha256": "ddefc844682c514434c32fe7dcebe5c4f9fbe4d88d7a5e819301fd594d0cbe24"
+      },
+      "kernels/_internals/cli/cache.py": {
+        "sha256": "8d3573696ce800fd16d19d573f753dc6f66549da06a8e4a3d71a095c0919a46f"
+      },
+      "kernels/_internals/cli/describe_api.py": {
+        "sha256": "00ee1aa790996c56e83bcfbe5789ab9a5f8681098bf25701b4ea099bf3ce5f0a"
+      },
+      "kernels/_internals/cli/download.py": {
+        "sha256": "001a6b407eed1dc629f597e1a94d0f2d5dc4ab2badd4729f9324f6bc3fcb7c2d"
+      },
+      "kernels/_internals/cli/info.py": {
+        "sha256": "633e2c22fda12218898cde997ee517c50348171ef7ae3910993b775c731d8ea9"
+      },
+      "kernels/_internals/cli/lock.py": {
+        "sha256": "4a548357aacff4249f2c6082be1f77e308733ad7d5c8c66fa744e7b5bb7febd2"
+      },
+      "kernels/_internals/cli/variants.py": {
+        "sha256": "adc01ac6d1c87acefadef32d2f8370940c3f2537cd96db52f2865ec5e158fe51"
+      },
+      "kernels/_internals/cli/verify_signature.py": {
+        "sha256": "d9a9646439eba97d829855f25d96922df0219597e7aa16fa09d934ed3964d679"
+      },
+      "kernels/_internals/cli/versions.py": {
+        "sha256": "b71a07433cf0defc0f6420f97161856370b7e37e0867ae2fa4c6fb8fa316085d"
+      },
+      "kernels/_internals/compat.py": {
+        "sha256": "2c76225a595de2f5cc4e8618c9f6ed0f2824f3a1e8edc5534a5217bc66a6e4b8"
+      },
+      "kernels/_internals/deps.py": {
+        "sha256": "d040087627bc10358422c76929f893bcd15883bbc2396c70e2cbf89c261029b3"
+      },
+      "kernels/_internals/digest.py": {
+        "sha256": "69852a13dd346f644ea8aa95772b120a772a3151b3d4196e9df512832d4ef3ae"
+      },
+      "kernels/_internals/hf_hub.py": {
+        "sha256": "27c315a416a6fb7f1b1574936a37d0277e672da607b76e2ad91e0cea3b768f57"
+      },
+      "kernels/_internals/importer.py": {
+        "sha256": "ca4386ba8e47a7a06d7895109dc747d021bd8d2dbca9dc716f1192137bb84ea3"
+      },
+      "kernels/_internals/install.py": {
+        "sha256": "86884982f189b7e989908534eb85e2c6685737e371c221af5103d47e39955c97"
+      },
+      "kernels/_internals/layer/__init__.py": {
+        "sha256": "fc1e575101b7d039575baa395b63abb84f5b66311d3fd390025672c9360d58c9"
+      },
+      "kernels/_internals/layer/_interval_tree.py": {
+        "sha256": "03cbee3fa606910106fa07ac5e521e5043148147f872710efc983a4b9390b7b6"
+      },
+      "kernels/_internals/layer/device.py": {
+        "sha256": "4b62eb797f09bdb681065802527edc0be1d019c16a74dd37bfbb4be692e93a27"
+      },
+      "kernels/_internals/layer/func.py": {
+        "sha256": "965edbf65753c5376dec1e62559816fd74b9c3d77798d5de9a987e6876826e53"
+      },
+      "kernels/_internals/layer/globals.py": {
+        "sha256": "9368047614f2c8bbfcc7921a2f0853f1afcd2553fb868180e8cc9b86f301a4e0"
+      },
+      "kernels/_internals/layer/inspect.py": {
+        "sha256": "00979fe7f3b8d97c671e46aec9c6886e62135829003b43e90d4279f13003e02a"
+      },
+      "kernels/_internals/layer/kernelize.py": {
+        "sha256": "0f963188db3b77bf2f7de47b4d785451dcf3c8fd49c8aaf95107d5d032c0695a"
+      },
+      "kernels/_internals/layer/layer.py": {
+        "sha256": "b5de12e051eec8cad6bc23f74b1e8ce11cba7c21acbce360a284d654f6a6903b"
+      },
+      "kernels/_internals/layer/mode.py": {
+        "sha256": "aeb1fc5a6eee22696e9f76dfebac52232b9ea40a7b1b46c7148bf721479e37bb"
+      },
+      "kernels/_internals/layer/repos.py": {
+        "sha256": "534de395f984a17018d1c577f637ca66832acf77195b4723a72374d5342b440a"
+      },
+      "kernels/_internals/load.py": {
+        "sha256": "3db1f566102bdd9b5628aa4f3e2fb4013cc6b7d96921889c1a3c6b3d972367b1"
+      },
+      "kernels/_internals/locking.py": {
+        "sha256": "67502195e0bd16b5d0979296d1f825cebcb5149446b9d3f87449e80beb009ced"
+      },
+      "kernels/_internals/python_depends.json": {
+        "sha256": "3e412c32521bdcc6bd3379e2dfc7c3cf45c725419580d8852760183a6612a914"
+      },
+      "kernels/_internals/python_deps.py": {
+        "sha256": "c32090d205930be809a58eb2bcc84350cb5ba4c3f3e3a3c3d89f42914179666e"
+      },
+      "kernels/_internals/resolver.py": {
+        "sha256": "414722929f1a88b21b6dd976677044d63022f11ea2ef1b6bf128c6b5574807e3"
+      },
+      "kernels/_internals/status.py": {
+        "sha256": "de1cd5458793cde305a95c3d877abc5fdd756ba640b6f86b97516192855126ad"
+      },
+      "kernels/_internals/validate.py": {
+        "sha256": "c8210f79d4a40c99245b7c645b80db5703d846c9d6fec3c2b99c08f42bf6c455"
+      },
+      "kernels/_internals/variants.py": {
+        "sha256": "cc0914d32f38a39c589b356e31e7680ef7615b27478a2123ba7d3bc0e50c5899"
+      },
+      "kernels/_internals/verify.py": {
+        "sha256": "bc8b602e5c3aa14ffef794328d88ef8e013ac1f4a6186bc76bc458844ab92ead"
+      },
+      "kernels/_rust.abi3.so": {
+        "sha256": "b3e76f8e00a031ab057a8c93557ad5c54bb097d23f45e3218fdd66fbc91accbd"
+      },
+      "kernels/_rust.pyi": {
+        "sha256": "fc6848e6756d665eaea897706436728e7a17fe1e5611a8bc13e39ffbf4d34c9b"
+      },
+      "kernels/benchmark.py": {
+        "sha256": "f9a9088a5469130aa2a709340a8ff1d65563873e3fb41fd2e19a88f1990cac2f"
+      }
+    }
+  },
+  "sentencepiece": {
+    "version": "0.2.3",
+    "source": "https://github.com/google/sentencepiece/blob/v0.2.3/LICENSE",
+    "license": "Apache-2.0",
+    "wheel": "sentencepiece-0.2.3-cp312-cp312-macosx_11_0_arm64.whl",
+    "sha256": "9b39b16b889c9d3be4f00f1a0a4283ee81ad8af745d48023e5ab18c724019c08",
+    "files": {
+      "sentencepiece-0.2.3.dist-info/METADATA": {
+        "sha256": "16a4fc56a39c7710b7a9bf7aadb6cdb35aa9402798b1f36f78bfdf4a2e375d38"
+      },
+      "sentencepiece-0.2.3.dist-info/WHEEL": {
+        "sha256": "f15cc7e70b451237f77cbc779ad773b1ff25d20dc5b5285de79eeac7be8af0a4"
+      },
+      "sentencepiece-0.2.3.dist-info/top_level.txt": {
+        "sha256": "3485d52a6b2afb1759e4a44e3071d5d2090b0377ef6cd4dbd60d4ab6089814e9"
+      },
+      "sentencepiece/__init__.py": {
+        "sha256": "0ba0cc4e3cb7c6d9c11d87a237412d694e26bc5e7ebd8262f9d5c55b0097200e"
+      },
+      "sentencepiece/__init__.pyi": {
+        "sha256": "6f782c529d4f79794db78a17d41a1e2f2dd705c8130b852a46cfa987b9b5329c"
+      },
+      "sentencepiece/_sentencepiece.cpython-312-darwin.so": {
+        "sha256": "9f4ba175a12391b20d401b196bc4711f3c7706d8e29e04b34784397a4b0aa9cd"
+      },
+      "sentencepiece/_version.py": {
+        "sha256": "5ed59497a1cfca5bf98d92ddd8a920b4fa6dbb3b9d6bdde40b644498eac5f82b"
+      },
+      "sentencepiece/package_data/nfkc.bin": {
+        "sha256": "7e46d9e08af4b6a37991b04fb8388644c1595a0abcd0f26d6a5d575e2a3663ea"
+      },
+      "sentencepiece/package_data/nfkc_cf.bin": {
+        "sha256": "d8dfef3d6db0eef0742f8b55a73aee7fce6c1e21d26a09b8d3d4b52c42a791cb"
+      },
+      "sentencepiece/package_data/nmt_nfkc.bin": {
+        "sha256": "1e2c7b43d3ee9755ceaa2ac335e253d8703604e0249ee1e81156c92b46423844"
+      },
+      "sentencepiece/package_data/nmt_nfkc_cf.bin": {
+        "sha256": "2c03512e62f9ed965ec90d85314211b63b5b8aa0395311ea2147eec9ff738907"
+      },
+      "sentencepiece/py.typed": {
+        "sha256": "bb45c0c2e6b394b61ec80a1e47815207ae1e6631e5cdc67be8afc7920472a530"
+      },
+      "sentencepiece/sentencepiece_model_pb2.py": {
+        "sha256": "a13f619563e96a2cb313a4f816499cf70fbe8fc4fbb5f8a6a0455f9ed29cce15"
+      },
+      "sentencepiece/sentencepiece_pb2.py": {
+        "sha256": "fd98275ce929a1270c5db27ef0130a9f643dec16cc387f47cfe2fb24531c26ba"
+      },
+      "sentencepiece/sentencepiece_pybind.cc": {
+        "sha256": "a1037df15e225f3f81e0e18a27624d392666e41ae4fc216b215882224fe35e8a"
+      }
+    },
+    "sourceArchive": "sentencepiece-0.2.3.tar.gz",
+    "sourceSha256": "21618ad31f0453a1ebf5ec58defed99758d54af0b670546ecac639ddd8b86fbd"
+  }
+}

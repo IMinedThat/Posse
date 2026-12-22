@@ -1,0 +1,9 @@
+[Unit]
+Description=Check staged Posse releases during the maintenance window
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=false
+
+[Install]
+WantedBy=timers.target

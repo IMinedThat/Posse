@@ -1,0 +1,255 @@
+import { useEffect, useState, type CSSProperties } from "react";
+type Look = { photo?: string; wallpaper?: string; color?: string };
+const colors = ["#494949", "#265985", "#22665d", "#734b81", "#914a36"];
+function readWrite(bot: string, look?: Look) {
+  return new Promise<Look>((resolve, reject) => {
+    // Keeps its first name, as in chat.tsx, so saved looks survive.
+    const db = indexedDB.open("anybot-appearance", 1);
+    db.onupgradeneeded = () => db.result.createObjectStore("looks");
+    db.onerror = () => reject(db.error);
+    db.onsuccess = () => {
+      const tx = db.result.transaction(
+          "looks",
+          look ? "readwrite" : "readonly",
+        ),
+        store = tx.objectStore("looks");
+      const result = look ? store.put(look, bot) : store.get(bot);
+      tx.oncomplete = () => resolve(look ?? result.result ?? {});
+      tx.onabort = () => reject(tx.error);
+      db.result.close();
+    };
+  });
+}
+export function useChatLooks(ids: string[]) {
+  const [all, set] = useState<Record<string, Look>>({});
+  const keys = JSON.stringify(ids);
+  useEffect(() => {
+    let active = true;
+    const update = (bot: string) =>
+      readWrite(bot)
+        .then((value) => {
+          if (active) set((prev) => ({ ...prev, [bot]: value }));
+        })
+        .catch(() => {});
+    ids.forEach(update);
+    function changed(e: StorageEvent) {
+      if (e.key === "anybot.look" && e.newValue)
+        void update(e.newValue.split(":")[0]);
+    }
+    window.addEventListener("storage", changed);
+    return () => {
+      active = false;
+      window.removeEventListener("storage", changed);
+    };
+  }, [keys]);
+  return {
+    all,
+    async save(bot: string, value: Look) {
+      await readWrite(bot, value);
+      set((prev) => ({ ...prev, [bot]: value }));
+      try {
+        localStorage.setItem("anybot.look", bot + ":" + Date.now());
+      } catch {}
+    },
+  };
+}
+export function chatStyle(look?: Look): CSSProperties {
+  const wallpaper = look?.wallpaper;
+  return {
+    "--mine": look?.color,
+    backgroundImage: wallpaper
+      ? 'linear-gradient(color-mix(in srgb,var(--canvas) 82%,transparent),color-mix(in srgb,var(--canvas) 82%,transparent)),url("' +
+        wallpaper +
+        '")'
+      : undefined,
+    backgroundSize: "cover",
+    backgroundPosition: "center",
+  } as CSSProperties;
+}
+type Crop = { image: HTMLImageElement; x: number; y: number; zoom: number };
+function render({ image, x, y, zoom }: Crop, photo = true) {
+  const canvas = document.createElement("canvas");
+  const w = image.naturalWidth,
+    h = image.naturalHeight,
+    side = Math.min(w, h) / zoom;
+  const ratio = Math.min(1, 1280 / Math.max(w, h));
+  canvas.width = photo ? 192 : Math.max(1, Math.round(w * ratio));
+  canvas.height = photo ? 192 : Math.max(1, Math.round(h * ratio));
+  canvas
+    .getContext("2d")!
+    .drawImage(
+      image,
+      photo ? (w - side) * x : 0,
+      photo ? (h - side) * y : 0,
+      photo ? side : w,
+      photo ? side : h,
+      0,
+      0,
+      canvas.width,
+      canvas.height,
+    );
+  return canvas.toDataURL("image/jpeg", 0.85);
+}
+export function Customize({
+  current,
+  save,
+}: {
+  current?: Look;
+  save: (value: Look) => Promise<void>;
+}) {
+  const [draft, set] = useState<Look>(),
+    [crop, position] = useState<Crop>(),
+    [error, fail] = useState(""),
+    [busy, lock] = useState(false),
+    [saved, done] = useState(false);
+  const value = draft ?? current ?? {};
+  function edit(update: Look) {
+    set({ ...value, ...update });
+    done(false);
+  }
+  async function file(file: File, photo: boolean) {
+    lock(true);
+    fail("");
+    try {
+      if (
+        file.size > 8 * 1024 * 1024 ||
+        !/^image\/(png|jpeg|webp)$/.test(file.type)
+      )
+        throw Error();
+      const image = new Image();
+      image.src = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+      await image.decode();
+      const source = { image, x: 0.5, y: 0.5, zoom: 1 };
+      if (photo) position(source);
+      edit({ [photo ? "photo" : "wallpaper"]: render(source, photo) });
+    } catch {
+      fail("Choose a JPEG, PNG or WebP up to 8 MB.");
+    } finally {
+      lock(false);
+    }
+  }
+  return (
+    <div className="chat-appearance">
+      <small>
+        Only on this device. A photo replaces the animated portrait in this chat
+        and sidebar.
+      </small>
+      <div
+        style={{
+          ...chatStyle(value),
+          padding: 14,
+          borderRadius: 14,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+        }}
+      >
+        {value.photo && (
+          <img
+            alt="Portrait preview"
+            width={54}
+            height={54}
+            style={{ borderRadius: "50%" }}
+            src={value.photo}
+          />
+        )}
+        <span className="mine" style={{ padding: 8, color: "white" }}>
+          Hello
+        </span>
+      </div>
+      <div style={{ display: "flex", gap: 8 }}>
+        {colors.map((color, i) => (
+          <button
+            type="button"
+            key={color}
+            aria-label={
+              ["Graphite", "Blue", "Pine", "Plum", "Clay"][i] + " chat"
+            }
+            aria-pressed={value.color === color}
+            style={{
+              width: 28,
+              height: 28,
+              padding: 0,
+              borderRadius: "50%",
+              background: color,
+              color: "white",
+            }}
+            onClick={() => edit({ color })}
+          >
+            {value.color === color ? "✓" : ""}
+          </button>
+        ))}
+      </div>
+      {(["Photo", "Background"] as const).map((label) => (
+        <label key={label}>
+          {label}
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            disabled={busy}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void file(f, label === "Photo");
+            }}
+          />
+        </label>
+      ))}
+      {crop &&
+        (["zoom", "x", "y"] as const).map((field, i) => (
+          <label key={field}>
+            {["Zoom", "Horizontal", "Vertical"][i]}
+            <input
+              type="range"
+              min={i ? 0 : 1}
+              max={i ? 1 : 4}
+              step=".01"
+              value={crop[field]}
+              onChange={(e) => {
+                const next = { ...crop, [field]: Number(e.target.value) };
+                position(next);
+                edit({ photo: render(next) });
+              }}
+            />
+          </label>
+        ))}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          position(undefined);
+          set({});
+          done(false);
+        }}
+      >
+        Reset appearance
+      </button>
+      <button
+        type="button"
+        disabled={busy || !draft}
+        onClick={async () => {
+          lock(true);
+          fail("");
+          try {
+            await save(value);
+            done(true);
+            set(undefined);
+          } catch {
+            fail("Couldn’t save on this device.");
+          } finally {
+            lock(false);
+          }
+        }}
+      >
+        Save appearance
+      </button>
+      {saved && <small>Appearance saved</small>}
+      {error && <small role="alert">{error}</small>}
+    </div>
+  );
+}

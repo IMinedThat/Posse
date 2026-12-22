@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "@google/gemini-cli": "^0.74.1",
+    "opencode-ai": "^1.19.6"
+  }
+}

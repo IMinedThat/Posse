@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Workspace notes</title>
+<style>
+body{background:#152322;color:#eef8f3;margin:7% auto;width:76%;font:17px/1.5 system-ui}
+h1{font-size:34px;font-weight:550;margin:8px 0}
+textarea{display:block;border:1px solid #49635c;border-radius:14px;background:#1f3330;width:100%;padding:20px;box-sizing:border-box;color:white;font:20px/1.5 system-ui;resize:none;margin:20px 0}
+small{color:#a7c7ba}button{background:#b4e5cf;color:#19352e;border:0;border-radius:30px;padding:10px 18px;font:inherit}
+</style>
+<small>POSSE &nbsp; / &nbsp; LOCAL BROWSER</small>
+<h1>Workspace notes</h1>
+Use the address bar to browse, or try typing here.
+<textarea autofocus rows="4" placeholder="A fresh page for your thoughts…"></textarea>
+<button></button> <small>Practice login · Only saved in this profile</small>
+<script>
+const button=document.querySelector('button');
+function render(){
+ const active=localStorage.getItem('practice')==='yes';
+ button.textContent=active?'Sign out':'Try signing in';
+ document.body.style.background=active?'#283157':'#152322';
+}
+button.onclick=()=>{localStorage.setItem('practice',localStorage.getItem('practice')==='yes'?'no':'yes');render()};
+render();
+</script>

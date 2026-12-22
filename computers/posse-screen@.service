@@ -1,0 +1,12 @@
+[Unit]
+Description=Posse private Linux display
+
+[Service]
+ExecStart=/usr/bin/python3 -I /opt/personal-ai/display.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+PrivateTmp=yes
+KillMode=mixed
+TimeoutStopSec=15s
+UMask=0077

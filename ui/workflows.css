@@ -1,0 +1,330 @@
+.suggested-team {
+  margin-top: 22px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 10px;
+}
+.suggested-team > div {
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+  padding-left: 8px;
+  color: var(--muted);
+}
+.suggested-team button {
+  font-size: 13px;
+  width: 100%;
+  padding: 6px 8px;
+  gap: 10px;
+}
+.suggested-team .face {
+  width: 32px;
+  height: 35px;
+}
+.suggested-team button svg,
+.account-link svg {
+  margin-left: auto;
+  color: var(--muted);
+}
+.suggested-team button svg {
+  width: 15px;
+  height: 15px;
+}
+.suggested-team > div button {
+  width: auto;
+  margin-left: auto;
+}
+.suggested-team .browse-bots {
+  padding: 9px 10px 9px 50px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.account-link span:nth-child(2),
+.pinned-list .entry span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.account-link .initials {
+  flex: none;
+}
+.display-name,
+.starter-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  margin: 12px 0;
+}
+.preference-page .display-name input {
+  margin-left: auto;
+  width: 52%;
+}
+.preference-page .starter-setting input {
+  width: auto;
+  margin: 0;
+}
+.pinned-list > small {
+  padding: 8px;
+  line-height: 1.55;
+}
+.pinned-list svg {
+  flex: none;
+  width: 15px;
+}
+.pinned-list .entry small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.run-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 10px 0;
+}
+[data-live] .editor .run-presets button {
+  border-radius: 20px;
+  padding: 6px 9px;
+  background: var(--paper);
+  font-size: 12px;
+}
+[data-live] .editor .run-presets button:hover {
+  background: var(--selected, #383838);
+}
+[data-live] .shade.add-sheet {
+  background: transparent;
+  place-items: end start;
+  padding: 0 12px calc(66px + env(safe-area-inset-bottom))
+    calc(var(--roster) + 14px);
+}
+[data-live] .add-sheet [role="dialog"] {
+  width: 164px;
+  border-radius: 13px;
+  padding: 4px;
+  box-shadow: 0 10px 42px #0004;
+  max-height: calc(100dvh - 92px);
+}
+[data-live] .add-sheet :is(h2, .close) {
+  display: none;
+}
+[data-live] .add-sheet [role="dialog"] button:not(.close) {
+  width: 100%;
+  margin: 0;
+  gap: 9px;
+  min-height: 32px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: none;
+  border: 0;
+  font-size: 13px;
+  justify-content: flex-start;
+}
+[data-live] .add-sheet button svg {
+  width: 16px;
+  height: 16px;
+}
+[data-live] .add-sheet .record-task {
+  color: #ff453a;
+}
+[data-live] .add-sheet [role="dialog"] button:not(.close):hover {
+  background: var(--paper);
+}
+.file-preview {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  flex-basis: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--edge, #454545);
+  font-size: 13px;
+}
+.file-preview details {
+  flex: 1;
+  min-width: 0;
+}
+.file-preview summary {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.file-preview pre,
+.sent-quote {
+  max-height: 16vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[data-live] .composer .file-preview button {
+  padding: 2px;
+  color: inherit;
+  background: none;
+}
+[data-live] .composer input[hidden] {
+  display: none;
+}
+[data-live] [role="dialog"] .dock-control {
+  float: right;
+  gap: 7px;
+  margin: 0 8px;
+  padding: 7px 10px;
+  font-size: 13px;
+  border-color: transparent;
+}
+main[data-live][data-docked] {
+  --dock: min(42vw, 100vw - var(--roster) - 420px);
+  grid-template-columns: var(--roster) minmax(0, 1fr) var(--dock);
+}
+[data-docked] > .details,
+[data-docked] > .divider.right,
+[data-docked] header button[aria-label="Show details"] {
+  display: none;
+}
+[data-live] .shade.split-screen {
+  left: auto;
+  width: var(--dock);
+  display: block;
+  padding: 0;
+  background: var(--rail, #121212);
+  z-index: 3;
+}
+[data-live] .split-screen [role="dialog"] {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  border: 0;
+  border-left: 1px solid var(--hairline);
+  border-radius: 0;
+  background: transparent;
+  padding: 14px;
+}
+[data-live] .split-screen h2 {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+  line-height: 34px;
+  margin: 0 0 8px;
+}
+@media (max-width: 640px) {
+  [data-live] .shade.add-sheet {
+    padding-left: 12px;
+  }
+}
+[data-live] .suggested-team .face svg {
+  width: 100%;
+  height: 100%;
+}
+[data-live] .account-link svg {
+  background: none;
+}
+[data-live] .turn .mine {
+  position: relative;
+  overflow: visible;
+}
+.mine .repeat-prompt {
+  position: absolute;
+  top: 50%;
+  right: calc(100% + 4px);
+  transform: translateY(-50%);
+  color: var(--muted);
+}
+.mine .repeat-prompt svg {
+  width: 15px;
+  height: 15px;
+}
+@media (hover: hover) {
+  .mine:not(:hover, :focus-within) .repeat-prompt {
+    opacity: 0;
+  }
+}
+[data-live] .no-routines {
+  gap: 8px;
+  max-width: 185px;
+}
+.no-routines strong {
+  font-weight: 500;
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+.no-routines > svg {
+  width: 24px;
+  height: 24px;
+  stroke-width: 1.45;
+}
+[data-live] .no-routines button {
+  margin-top: 5px;
+}
+[data-live] .connections .installed-summary:not(.close) {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  background: none;
+  border: 0;
+  margin: 0 0 16px;
+  padding: 4px 0;
+  color: var(--muted);
+  gap: 10px;
+  font-size: 13px;
+}
+.installed-summary span {
+  display: flex;
+  padding-left: 6px;
+}
+.installed-summary span svg {
+  margin-left: -6px;
+  background: var(--paper);
+  width: 27px;
+  height: 27px;
+  padding: 5px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+}
+[data-live] .market-grid .connection > span.catalog-action {
+  flex: 0 0 auto;
+  padding: 6px 11px;
+  text-align: center;
+}
+[data-live] .market-grid .connection small {
+  margin-top: 4px;
+  font-size: 13px;
+}
+.drawer .engine-label span {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.drawer .bot-section {
+  font-size: 13px;
+  font-weight: 500;
+  margin: 21px 0 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+}
+[data-live] .drawer [role="dialog"] .data-link:not(.close) {
+  background: none;
+  border: 0;
+  gap: 10px;
+  font-size: 13px;
+  padding: 10px;
+  margin: 0;
+}
+[data-live] .drawer [role="dialog"] .data-link:hover {
+  background: var(--paper);
+}
+.drawer .data-link.danger {
+  color: var(--problem, #eb7777);
+}
+[data-live] .drawer .discovery button:not(.close) {
+  padding: 4px 0;
+  color: var(--muted);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: 12px;
+}

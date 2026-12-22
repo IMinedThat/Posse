@@ -1,0 +1,15 @@
+{
+  "expo": {
+    "name": "Posse Companion",
+    "platforms": ["ios", "android"],
+    "slug": "personal-ai-companion",
+    "version": "0.1.0",
+    "ios": { "bundleIdentifier": "local.personalai.companion" },
+    "android": { "package": "local.personalai.companion" },
+    "plugins": [
+      "expo-secure-store",
+      "expo-notifications",
+      "expo-background-task"
+    ]
+  }
+}

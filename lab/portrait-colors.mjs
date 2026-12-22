@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { chromium } from "playwright";
+import { build } from "vite";
+import { checkPortrait } from "./portrait-check.mjs";
+const result = await build({
+  configFile: false,
+  logLevel: "error",
+  define: { "process.env.NODE_ENV": JSON.stringify("production") },
+  build: {
+    write: false,
+    lib: {
+      entry: "lab/portrait-fixture.tsx",
+      name: "PortraitTest",
+      formats: ["iife"],
+    },
+  },
+});
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1250, height: 480 },
+  });
+  // Give storage a disposable origin. Intercept every request locally.
+  await page.route("**/*", (route) =>
+    route.fulfill({ contentType: "text/html", body: '<div id="root"></div>' }),
+  );
+  await page.goto("http://portrait.invalid/");
+  await page.addStyleTag({
+    content:
+      readFileSync("ui/desktop.css", "utf8") +
+      "\n.face,.face svg{display:inline-block;width:96px;height:96px} #root{padding:60px} .palette button{min-width:24px;min-height:24px}",
+  });
+  await page.addScriptTag({
+    content: result[0].output.find((x) => x.type === "chunk").code,
+  });
+  const hex = page.getByLabel("Hex color");
+  await hex.waitFor({ timeout: 5000 });
+  for (const [color, eyes] of [
+    ["#0000ff", "#fff"],
+    ["#00ff00", "#000"],
+    ["#ffffff", "#000"],
+    ["#000000", "#fff"],
+  ]) {
+    await hex.fill(color);
+    await page.waitForFunction(
+      (c) =>
+        document
+          .querySelector("#shape-0 svg [mask] rect")
+          ?.getAttribute("fill") === c,
+      color,
+      { timeout: 3000 },
+    );
+    const rendered = await page
+      .locator(".face svg")
+      .evaluateAll((svgs) =>
+        svgs.map((svg) =>
+          (
+            svg.querySelector(".symbol-eyes g") ??
+            svg.querySelector("g[opacity] > path")
+          )?.getAttribute("fill"),
+        ),
+      );
+    const expected = Array(10).fill(eyes);
+    // The screen has contrasting glass and its eyes sit on that glass.
+    expected[8] = eyes === "#000" ? "#fff" : "#000";
+    assert.equal(
+      await page.locator("#shape-11 [data-glass]").getAttribute("fill"),
+      eyes,
+    );
+    assert.deepEqual(rendered, expected);
+  }
+  await page.getByLabel("Recent #00ff00").click();
+  assert.equal(await hex.inputValue(), "#00ff00");
+  await page.getByText("Reset", { exact: true }).click();
+  assert.equal(await hex.inputValue(), "");
+  await checkPortrait(page, "#shape-0 .face");
+  await checkPortrait(page, "#shape-11 .face");
+  console.log(
+    "Ten avatar shapes, custom contrast, recent colors, reset, pointer tracking and reduced motion passed",
+  );
+} finally {
+  await browser.close();
+}

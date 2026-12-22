@@ -1,0 +1,103 @@
+#!/bin/sh
+# Single-owner Linux launcher. Never pass a credential in an argument.
+set -eu
+umask 077
+cd "$(dirname "$0")"
+project=${PAI_PROJECT:-personal-ai-linux}
+export PAI_PROJECT="$project"
+. deploy/pin.sh
+compose() { docker compose -p "$project" --profile linux "$@"; }
+preflight() {
+  for cmd in docker curl sha256sum od flock cmp; do
+    command -v "$cmd" >/dev/null || { echo "Install $cmd first." >&2; exit 1; }
+  done
+  docker compose version >/dev/null || { echo 'Install Docker Compose v2.' >&2; exit 1; }
+  docker info >/dev/null || { echo 'Start Docker and check your Docker permissions.' >&2; exit 1; }
+  case "$(docker info -f '{{.OSType}}/{{.Architecture}}')" in
+    linux/aarch64|linux/arm64|linux/x86_64|linux/amd64) ;;
+    *) echo 'Use a Linux ARM64 or x86-64 Docker engine.' >&2; exit 1 ;;
+  esac
+  . deploy/choices.sh
+  warn_port_publishing
+  compose config -q
+}
+case "${1:-help}" in
+  install) shift; exec sh deploy/install.sh "$@" ;;
+  up) preflight; exec sh deploy/linux.sh ;;
+  down) exec sh deploy/linux.sh down ;;
+  doctor)
+    preflight
+    compose ps
+    check_workspace_route || { echo "Cannot verify the local workspace." >&2; exit 1; }
+    compose exec -T -u node controller node deploy/health.mjs || { echo "Workspace unavailable. Run ./posse up and check ./posse status. Keep the original database password." >&2; exit 1; }
+    compose exec -T -u node controller node --import tsx --input-type=module -e '
+      import {engines} from "./controller/cli.ts";
+      import {catalog} from "./controller/models.ts";
+      import {existsSync} from "node:fs";
+      console.log("Engines:", engines().filter(e=>e.installed).map(e=>e.label).join(", "));
+      console.log("Models:",catalog().filter(m=>m.installed).map(m=>m.label).join(", "));
+      console.log("Linux screens:", existsSync("/run/posse/display.sock")?"configured":"optional, off");
+      if(!catalog().some(m=>m.installed))process.exitCode=1;'
+    echo 'Controller and database responded.' ;;
+  revoke)
+    compose exec -T -u node controller node --input-type=module -e '
+      import {readdirSync, rmSync} from "node:fs";
+      for (const name of readdirSync(".lab/server")) {
+        if (name==="owner-login" || /^web-[a-f0-9]{64}$/.test(name))
+          rmSync(".lab/server/"+name,{force:true});
+      }'
+    echo 'Browser owner sessions and unused owner code revoked. Paired devices are managed separately.' ;;
+  login)
+    check_workspace_route || { echo "Cannot verify the local workspace. Run ./posse doctor." >&2; exit 1; }
+    echo 'Full owner access. Enter this single-use code at http://127.0.0.1:4319 within five minutes. Keep it private.'
+    compose exec -T -u node controller node --import tsx --input-type=module -e 'import {issueOwnerCode} from "./controller/owner-login.ts";console.log(issueOwnerCode(".lab/server"))' ;;
+  export|import) exec sh deploy/encrypted.sh "$@" ;;
+  backup)
+    [ "$#" -eq 2 ] || { echo 'Supply a new snapshot directory.' >&2; exit 2; }
+    maintenance_lock
+    [ -n "$(compose ps --status running -q controller)" ] || { echo "Start the controller first." >&2; exit 1; }
+    [ "$(compose exec -T database psql -X -U postgres -Atc "SELECT count(*) FROM runs WHERE status IN ('queued','running','review','writing','coordinating')")" = 0 ] || {
+      echo "Busy. Finish outstanding tasks before backing up." >&2; exit 1
+    }
+    restart_controller() {
+      compose start controller >/dev/null || return 1
+      for attempt in $(seq 1 60); do
+        if check_workspace_route 2>/dev/null; then
+          compose exec -T -u node controller node --input-type=module < deploy/health.mjs && return 0
+        elif [ "$?" = 2 ]; then
+          echo 'Another workspace answered on port 4319.' >&2
+          return 1
+        fi
+        sleep 1
+      done
+      return 1
+    }
+    # Keep the maintenance lock until the original service is reachable again.
+    # Reserve 75 for a complete snapshot followed by a failed restart.
+    trap 'compose start controller >/dev/null || exit 1' EXIT
+    result=0
+    sh deploy/recovery.sh backup "$2" || result=1
+    trap - EXIT
+    if restart_controller; then
+      echo 'Controller and database ready.'
+    else
+      echo 'Workspace recovery failed. Check ./posse status and run ./posse up.' >&2
+      if [ "$result" = 0 ]; then exit 75; fi
+    fi
+    exit "$result" ;;
+  restore|rollback)
+    [ "$#" -eq 2 ] || { echo 'Supply one trusted snapshot directory.' >&2; exit 2; }
+    exec sh deploy/recovery.sh "$@" ;;
+  update)
+    preflight
+    maintenance_lock
+    . deploy/choices.sh
+    update_engines
+    image="posse-candidate:$project"
+    PAI_IMAGE="$image" compose build controller
+    sh deploy/maintain.sh stage "$(docker image inspect -f '{{.Id}}' "$image")"
+    exec sh deploy/maintain.sh apply ;;
+  status) exec sh deploy/maintain.sh status ;;
+  *) echo 'Usage: ./posse install [--install-deps] | up | login | revoke | doctor | status | backup DIR | restore DIR | rollback UPDATE_SNAPSHOT | export FILE RECIPIENTS | import FILE IDENTITY | update | down'
+    [ "${1:-help}" = help ] ;;
+esac
