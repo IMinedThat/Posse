@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 export async function branches({ page, click, request, stop, start }) {
-  const field = page.getByPlaceholder("Message Chief of Staff");
+  const field = page.getByLabel("Message Chief of Staff");
   await field.fill("@Sc");
   await page.getByRole("option", { name: "AI Scout" }).waitFor();
   await field.press("Enter");
@@ -83,7 +83,7 @@ export async function branches({ page, click, request, stop, start }) {
     .getByRole("button", { name: /Back/ })
     .click();
   await more("Ask a side question");
-  await page.getByLabel("Review with a different local model").check();
+  await page.getByLabel("Get an independent review").check();
   await page
     .getByLabel("Side question", { exact: true })
     .fill("Check the province.");

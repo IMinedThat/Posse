@@ -132,7 +132,7 @@ export async function testFiles({ page, request, path, origin, crash, start }) {
       else assert.equal(statSync(file).ino, inode);
       assert.equal((await request("/write", action)).status, 409);
       await page.reload();
-      await page.getByText("Local · Automatic").waitFor();
+      await page.locator(".model-chip", { hasText: "Qwen 2.5" }).waitFor();
     } finally {
       await client.end();
     }

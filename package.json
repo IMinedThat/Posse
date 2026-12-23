@@ -54,6 +54,7 @@
     "check-m12": "npm run check-m11 && npm run check-computers && npm run check-desktop-agent",
     "check-team": "npm run build && node lab/live.mjs --team",
     "check-m13": "npm run check-m12 && npm run check-team",
+    "check-first-run": "npm run build && node lab/live.mjs --first-run",
     "check-experience": "npm run build && node lab/live.mjs --experience",
     "check-local": "npm run check-m13 && node lab/live.mjs --experience && npm run check-mobile"
   },

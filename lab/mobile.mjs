@@ -19,9 +19,13 @@ export async function testMobile({
   page.setDefaultTimeout(20000);
   await page.goto(pathToFileURL(path + "open.html").href);
   const button = (name) => page.getByRole("button", { name, exact: true });
-  await page.getByText("Local · Automatic").waitFor({ state: "attached" });
-  if (await button("Show details").isVisible())
-    await button("Show details").tap();
+  await page
+    .locator(".model-chip", { hasText: "Qwen 2.5" })
+    .waitFor({ state: "attached" });
+  if (!(await button("Bot settings").isVisible())) {
+    await button("More").tap();
+    await page.getByRole("menuitem", { name: "Details" }).tap();
+  }
   await button("Bot settings").tap();
   await page.locator('[data-page="More settings"]').tap();
   await button("Enable background alerts").tap();
@@ -85,12 +89,10 @@ export async function testMobile({
   await paired.goto(origin);
   await paired.getByPlaceholder("Pairing code").fill(code);
   await paired.getByRole("button", { name: "Pair", exact: true }).tap();
-  await paired.getByPlaceholder("Message Chief of Staff").waitFor();
+  await paired.getByLabel("Message Chief of Staff").waitFor();
   await stop();
   await paired.getByText("Reconnecting…").waitFor();
-  await paired
-    .getByPlaceholder("Message Chief of Staff")
-    .fill("Offline greeting");
+  await paired.getByLabel("Message Chief of Staff").fill("Offline greeting");
   await paired.getByRole("button", { name: "Send", exact: true }).tap();
   await paired.getByText("Waiting to send · Offline greeting").waitFor();
   await start();

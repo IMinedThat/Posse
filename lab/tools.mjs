@@ -23,7 +23,7 @@ export async function testTools({
         .locator(".roster")
         .getByRole("button", { name: /AI Scout/ })
         .click();
-    await page.getByPlaceholder("Message " + name).waitFor();
+    await page.getByLabel("Message " + name).waitFor();
     assert.equal((await bot(request, scope)).engine, engine);
     await click("Library");
     await toggle.waitFor();
@@ -33,7 +33,7 @@ export async function testTools({
       .locator('[aria-label="Save replies as files"][aria-checked=true]')
       .waitFor();
     const ask = async (body) => {
-      await page.getByPlaceholder("Message " + name).fill("/file " + body);
+      await page.getByLabel("Message " + name).fill("/file " + body);
       await click("Send");
       await page.getByRole("button", { name: "Allow once" }).waitFor();
       assert.equal(
@@ -60,7 +60,7 @@ export async function testTools({
       engine + " native MCP review, denial, approval and receipt passed",
     );
   }
-  await page.getByPlaceholder("Message AI Scout").fill("/file interrupt");
+  await page.getByLabel("Message AI Scout").fill("/file interrupt");
   await click("Send");
   await page
     .locator(".progress")

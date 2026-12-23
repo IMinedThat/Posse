@@ -1,6 +1,9 @@
+import { AppApproval } from "./connected-apps.tsx";
 import { standalone } from "../controller/local-first.ts";
-import { requirements } from "../controller/procedure-check.ts";
+import { dependencies, requirements } from "../controller/procedure-check.ts";
+import { Call, useVoiceTyping } from "./call.tsx";
 import { Dictation } from "./dictation.tsx";
+import { canListen } from "./voice.ts";
 import { Folder } from "./folder.tsx";
 import { Receipts } from "./receipts.tsx";
 import { Transcript } from "./transcript.tsx";
@@ -9,6 +12,7 @@ import { ProfileReview } from "./profile-review.tsx";
 import { profileChange } from "../controller/preset.ts";
 import { ClientAccess } from "./client-access.tsx";
 import { DeleteReview } from "./deletion.tsx";
+import { Welcome } from "./welcome.tsx";
 import { MemoryCard, memoryCommand } from "./chat-command.tsx";
 import { Threads, SideChat, useSideChat } from "./threads.tsx";
 import { Followups } from "./followups.tsx";
@@ -28,7 +32,7 @@ import {
   type Pending,
   type ScheduleReceipt,
 } from "./schedule-chat.tsx";
-import { Palette } from "./palette.tsx";
+import { Palette, swatches } from "./palette.tsx";
 import { usePlacement } from "./placement.tsx";
 import {
   BotMenu,
@@ -42,12 +46,24 @@ import {
   UnreadJump,
   MessageField,
   Quote,
+  save as remember,
+  saved,
+  usePhone,
 } from "./chat.tsx";
-import { describe, planFor, presence, teamwork } from "./presence.ts";
+import { describe, feeling, planFor, presence, teamwork } from "./presence.ts";
 import { ActivityPane, type Decision } from "./activity.tsx";
 import { useReading } from "./reading.ts";
 import { Dialog } from "./dialog.tsx";
 import { BotIdentity, PageRow } from "./bot-settings.tsx";
+import { VoicePicker } from "./voice-picker.tsx";
+import {
+  command,
+  levelName,
+  ModelMark,
+  ModelPicker,
+  ModelPopover,
+} from "./model-picker.tsx";
+import { voiceLabel } from "./speech.ts";
 import { ScreenTile, ScreenToggle, useDockRoom, useScreen } from "./screen.tsx";
 import { Documents, useAttachment } from "./attachment.tsx";
 import { Appearance } from "./appearance.tsx";
@@ -67,16 +83,38 @@ import {
 } from "./tasks.tsx";
 import { Discussion, useRooms, CreateRoom } from "./rooms.tsx";
 import { UsersRound } from "lucide-react";
-import { api, modelOf, type Roster, NewBot, Preferences } from "./bots.tsx";
+import {
+  api,
+  modelName,
+  modelOf,
+  type Roster,
+  NewBot,
+  Preferences,
+} from "./bots.tsx";
 import { Notifications } from "./notifications.tsx";
 import { Work, Sandbox, useTeams } from "./workspace.tsx";
 import { Editor, Devices, Companion, type Schedule } from "./routines.tsx";
 import { ConnectionIssues, Integrations, ToolTurn } from "./integrations.tsx";
 import { delegation } from "../controller/delegation.ts";
+import { onPlan } from "../controller/providers.ts";
 import { computerIntent } from "./intent.ts";
 import { Computer } from "./computer.tsx";
-import { AvatarStyle, Face, colors, shapes, symbols } from "./avatar.tsx";
-import { useEffect, useRef, useState, useLayoutEffect } from "react";
+import {
+  AvatarStyle,
+  Face,
+  colorOf,
+  colors,
+  portraitIds,
+  shapes,
+  symbols,
+} from "./avatar.tsx";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useLayoutEffect,
+  type CSSProperties,
+} from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowDown,
@@ -84,10 +122,12 @@ import {
   CornerUpLeft,
   Star,
   Pin,
+  PanelLeft,
   PanelRight,
   Maximize2,
   Paperclip,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronsLeft,
   ChevronsRight,
@@ -97,6 +137,8 @@ import {
   Film,
   ChevronRight,
   AudioLines,
+  Ellipsis,
+  Phone,
   Mic,
   Plus,
   Search,
@@ -111,17 +153,21 @@ import {
   Plug,
   Copy,
 } from "lucide-react";
+import { bubbleColor } from "./contrast.ts";
 import "./style.css";
 import "./window.css";
 import "./settings.css";
 import "./workflows.css";
 import "./desktop.css";
+import "./pickers.css";
 import {
   type Identity,
   live,
   useChat,
   ChatTime,
   Conversation,
+  freshFrom,
+  type Fresh,
 } from "./live.tsx";
 
 const bots = [
@@ -242,11 +288,19 @@ function portraits(
   round = true,
   color?: string | null,
   tint?: (v: string | null) => void,
+  brief?: boolean,
 ) {
+  // Two even rows read better than a full one with leftovers.
+  const across = portraitIds.length > 7 ? Math.ceil(portraitIds.length / 2) : 7;
   return (
     <>
-      <div aria-label="Avatar" role="group" className="portraits">
-        {[0, 1, 2, 6, 7, 8, 9, 10, 11, 12].map((n) => (
+      <div
+        aria-label="Avatar"
+        role="group"
+        className="portraits"
+        style={{ "--across": across } as React.CSSProperties}
+      >
+        {portraitIds.map((n) => (
           <button
             key={n}
             type="button"
@@ -257,14 +311,42 @@ function portraits(
             aria-pressed={selected === n}
             onClick={() => update(n)}
           >
-            <Face id={n} />
+            {/* Every shape wears the picked color, so the choice is only shape. */}
+            <Face key={color} id={n} color={color} />
           </button>
         ))}
       </div>
-      {tint && <Palette color={color} change={tint} />}
+      {tint && <Palette color={color} change={tint} brief={brief} />}
     </>
   );
 }
+// A different look each time, and one no other bot has while any is left.
+function surprise(taken: number[]) {
+  const pick = <T,>(from: T[]) => from[Math.floor(Math.random() * from.length)];
+  const ours = portraitIds.filter((n) => n < 10);
+  const free = ours.filter((n) => !taken.includes(n));
+  return {
+    avatar: pick(free.length ? free : ours),
+    color: pick(Object.values(swatches).slice(2)),
+  };
+}
+// Phrases that start something other than a plain message.
+const namesTask =
+  /^(?:please )?(?:run|use) (?:my |the )?(?:taught |saved )?task (.{1,80})[.!]?$/i;
+const connectable = dependencies.map((name) => name.toLowerCase()).join("|");
+const namesTool = new RegExp(
+  "^(?:hey[, ]+)?(?:please )?(?:use|run) (?:this |that |a |the |my )?(?:tool|connector|" +
+    connectable +
+    ")\\b",
+  "i",
+);
+const namesConnection = new RegExp(
+  "^(?:hey[, ]+)?(?:please )?(?:connect(?: me to| to)?|install|add integration|use) (?:my )?(" +
+    connectable +
+    ")\\b",
+  "i",
+);
+const namesLesson = /^teach (?:a task|you)\b/i;
 function App() {
   const prefs = useOptions();
   return (
@@ -335,6 +417,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     [tab, tabs] = useState("Plugins"),
     [control, take] = useState<number[]>([]),
     [newName, nameBot] = useState("");
+  const phone = usePhone();
   const rooms = useRooms(live);
   const { counts: taskCounts, read: markRead } = useTaskCounts(
     live,
@@ -355,21 +438,30 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   const featured = !live || !!directory.featured;
   const primary = directory.bots[0]?.id;
   const occupied = rooms.rooms.find((r) => r.active.includes(botKey));
+  // The bot on a voice call, which goes on while other chats are open.
+  const [calling, call] = useState(""),
+    [callSlot, placeCall] = useState<HTMLElement | null>(null);
   const chief = useChat(
     directory.bots.some((b) => b.id === "main") ? "main" : "",
-    muted.includes("main"),
+    muted.includes("main") || calling === "main",
   );
   const scout = useChat(
     directory.bots.some((b) => b.id === "scout") ? "scout" : "",
-    muted.includes("scout"),
+    muted.includes("scout") || calling === "scout",
   );
   const custom = useChat(
     ["main", "scout"].includes(botKey) ? "" : botKey,
-    muted.includes(botKey),
+    muted.includes(botKey) || calling === botKey,
   );
   const chat = botKey === "main" ? chief : botKey === "scout" ? scout : custom;
   const [viewer, setViewer] = useState<{ bot: string; shared: boolean }>(),
     [starting, startingNow] = useState(false),
+    // Whether this Mac can turn speech into text by itself.
+    [listens, hears] = useState(false),
+    // The last bot made here, which opens its own conversation.
+    [greeting, greet] = useState(""),
+    // The same bot while its row still draws the eye.
+    [newest, arrive] = useState(""),
     [problem, problemText] = useState("");
   const [approval, approve] = useState<{
     generation?: number;
@@ -658,20 +750,60 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   }
   const [initialPrompt, seedRoutine] = useState("");
   const [schedule, setSchedule] = useState<Schedule>();
+  useEffect(() => {
+    if (live) void canListen().then(hears);
+  }, []);
+  const caller = directory.bots.findIndex((b) => b.id === calling);
+  // A bot that was put away can't stay on a call.
+  if (calling && directory.revision !== undefined && caller < 0) call("");
+  const dictation = useVoiceTyping(botKey, (words) =>
+    type([draft.trimEnd(), words].filter(Boolean).join(" ")),
+  );
   const nativeTools = ["codex", "hermes"].includes(chat.engine ?? "");
-  const answering = modelOf({
-    auth: chat.auth,
-    remote_model: chat.remote,
-    auto_model: chat.identity?.auto_model,
-    model: chat.model,
-  });
-  const [routingError, setRoutingError] = useState("");
-  useEffect(() => setRoutingError(""), [botKey, modal]);
-  const [switchTo, setSwitchTo] = useState({
-    label: "",
-    model: "",
-    generation: -1,
-  });
+  const answering =
+    chat.unavailable && !chat.local
+      ? "Connect a model"
+      : modelOf({
+          auth: chat.auth,
+          remote_model: chat.remote,
+          auto_model: chat.identity?.auto_model,
+          model: chat.model,
+        });
+  const [voice, hearVoice] = useState("");
+  // The name of the chosen voice, for the row that opens its page.
+  useEffect(() => {
+    if (modal !== "Bot settings" || !botKey) return;
+    let gone = false;
+    void voiceLabel(botKey).then((x) => !gone && hearVoice(x));
+    return () => {
+      gone = true;
+    };
+  }, [modal, botKey]);
+  const picker = (done: () => void) => (
+    <ModelPicker
+      key={botKey}
+      bot={botKey}
+      name={name}
+      now={{
+        auth: chat.auth,
+        remote: chat.remote,
+        effort: chat.effort,
+        cyber: chat.cyber,
+        model: chat.model,
+        auto: chat.identity?.auto_model,
+        economy: chat.identity?.economy,
+        options: chat.options,
+        generation: chat.generation,
+        revision: chat.identity?.revision,
+        files: chat.files?.enabled,
+      }}
+      busy={!chat.online || !!chat.busy || chat.sending}
+      local={(id) => chat.post("model", id)}
+      refresh={() => void chat.discover()}
+      accounts={openAccounts}
+      done={done}
+    />
+  );
   const [deleting, confirmDelete] = useState("");
   const draft = drafts[draftKey] ?? "";
   const quote = quotes[draftKey] ?? "";
@@ -701,13 +833,14 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     }
     lastDrafts.current = drafts;
   }, [drafts, directory.workspace]);
-  const attachment = useAttachment(botKey);
+  const attachment = useAttachment(botKey, !chat.remote);
   const fileInput = useRef<HTMLInputElement>(null);
-  const context = [quote, attachment.context].filter(Boolean).join("\n");
+  const context = quote;
   const quoted = context
     ? "> " + context.replaceAll("\n", "\n> ") + "\n\n"
     : "";
-  const outgoing = quoted + draft;
+  const outgoing =
+    quoted + (draft.trim() || !attachment.file ? draft : attachment.caption);
   function type(value: string) {
     setDrafts((previous) => ({ ...previous, [draftKey]: value }));
   }
@@ -756,6 +889,16 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   const teamWork = {
     ...teams,
     bots: directory.bots,
+    face: (key: string) => {
+      const i = directory.bots.findIndex((b) => b.id === key);
+      return i < 0 ? null : (
+        <Face
+          photo={looks.all[localId(key)]?.photo}
+          id={avatar(i)}
+          color={tintFor(i)}
+        />
+      );
+    },
     jump: (bot: string, run: string) => {
       const index = directory.bots.findIndex((b) => b.id === bot);
       if (bot === botKey) return reveal(run);
@@ -809,7 +952,20 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     setModal(trail.at(-1) ?? "");
   }
   const leave = () => (trail.length ? back() : close());
-  const openModel = () => show("Model", ["Bot settings"]);
+  // Next to the button that was pressed, or as a page where there is no room.
+  const [modelFrom, pickModel] = useState<HTMLElement>();
+  const modelClosed = useRef(0);
+  const openModel = (e?: { currentTarget: EventTarget | null }) => {
+    if (Date.now() - modelClosed.current < 250) return;
+    if (e?.currentTarget instanceof HTMLElement && innerWidth > 640)
+      pickModel(e.currentTarget);
+    else show("Model", ["Bot settings"]);
+  };
+  const openAccounts = () => {
+    pickModel(undefined);
+    show("Settings", modal ? [...trail, modal] : []);
+    goSettings("Accounts");
+  };
   function watch(shared: boolean) {
     show("");
     setViewer({ bot: botKey, shared });
@@ -935,10 +1091,16 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         e.isComposing ||
         e.repeat ||
         !(e.metaKey || e.ctrlKey) ||
-        e.altKey ||
-        e.shiftKey
+        e.altKey
       )
         return;
+      if (e.shiftKey) {
+        const chip = document.querySelector<HTMLElement>(".model-chip");
+        if (e.key.toLowerCase() !== "m" || !chip) return;
+        e.preventDefault();
+        chip.click();
+        return;
+      }
       if (!["1", "2", "/", ",", "k"].includes(e.key)) return;
       e.preventDefault();
       if (e.key === "k") {
@@ -987,6 +1149,16 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   useEffect(() => {
     if (read) void markRead(botKey, read);
   }, [botKey, read, markRead]);
+  // What arrived since this chat was last open sits under a line.
+  const opened = live && visible && !rooms.active && chat.online ? botKey : "";
+  const [unseen, divide] = useState<Fresh>();
+  useEffect(() => {
+    const since = opened && Number(saved("seen." + opened));
+    if (opened) divide(since ? freshFrom(chat.messages, since) : undefined);
+  }, [opened]);
+  useEffect(() => {
+    if (read) remember("seen." + botKey, String(read));
+  }, [botKey, read]);
   const [searching, toggleSearch] = useState(false);
   const [noteDrafts, writeNote] = useState<Record<string, string>>({});
   const noteDraft = noteDrafts[botKey] ?? "";
@@ -1092,7 +1264,22 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       startingNow(false);
     }
   }
-  const send = (text: string, consent = false, replyOnly = false) => {
+  // Requests on a call that open a form, which only the chat can show.
+  const needsChat = (text: string) =>
+    !!(
+      (memoryCommand(text)?.action ?? "remember") !== "remember" ||
+      routineCommand(text) ||
+      teachingRequest(text) ||
+      profileChange(text) ||
+      createSpecialist(text) ||
+      [namesTask, namesConnection, namesLesson].some((x) =>
+        x.test(text.trim()),
+      ) ||
+      // On a plan the bot looks things up by itself.
+      (!onPlan(directory.bots[caller]?.auth) && namesTool.test(text.trim())) ||
+      (directory.bots[caller]?.private_display && computerIntent(text))
+    );
+  const send = (text: string, replyOnly = false) => {
     // Links copied before the app was renamed still open.
     const link = /^(?:posse|anybot):message\/([0-9a-f-]{36})$/i.exec(
       text.trim(),
@@ -1119,8 +1306,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       connected &&
       chat.busy &&
       !occupied &&
-      !chat.remote &&
+      !chat.billed &&
       !context &&
+      !attachment.file &&
       !planForBot &&
       chat.online &&
       !queuing &&
@@ -1154,8 +1342,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     if (
       connected &&
       !context &&
+      !attachment.file &&
       !replyOnly &&
-      !consent &&
       !occupied &&
       !chat.busy
     ) {
@@ -1188,10 +1376,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         type("");
         return;
       }
-      const taught =
-        /^(?:please )?(?:run|use) (?:my |the )?(?:taught |saved )?task (.{1,80})[.!]?$/i.exec(
-          text.trim(),
-        );
+      const taught = namesTask.exec(text.trim());
       if (taught) {
         void api("skills", botKey, { op: "list" })
           .then(({ skills }: { skills: Skill[] }) => {
@@ -1253,11 +1438,11 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       }
       const spec = propose(text, planForBot);
       if (spec) {
-        if (chat.remote) {
+        if (chat.billed) {
           window.dispatchEvent(
             new CustomEvent("desktop-download", {
               detail:
-                "Choose a local model for unattended routines. Cloud messages need individual approval.",
+                "Scheduled tasks don’t run on an API key, because every run would be billed. Choose ChatGPT or Claude from the model menu.",
             }),
           );
           return;
@@ -1267,25 +1452,18 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         place.latest();
         return;
       }
-      if (
-        !chat.remote &&
-        /^(?:hey[, ]+)?(?:please )?(?:use|run) (?:this |that |a |the )?(?:tool|connector|workspace clock|openai docs|microsoft learn|grafana|linear|cloudflare docs|aws knowledge)\b/i.test(
-          text,
-        )
-      ) {
+      if (!chat.remote && namesTool.test(text)) {
         void toolAction("start", { source: text });
         return;
       }
-      const connection = text.match(
-        /^(?:hey[, ]+)?(?:please )?(?:connect(?: me to)?|install|add integration|use) (linear|cloudflare docs|aws knowledge|openai docs|microsoft learn|workspace clock|grafana)\b/i,
-      );
+      const connection = text.match(namesConnection);
       if (connection) {
         findIntegration(connection[1]);
         setBrowse("Plugins");
         show("Marketplace");
         return;
       }
-      if (/^teach (?:a task|you)\b/i.test(text)) {
+      if (namesLesson.test(text)) {
         teach({
           ...emptySkill(),
           steps: text.replace(/^teach (?:a task|you)[: ]*/i, ""),
@@ -1302,7 +1480,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           b.id === botKey ? { ...b, auto_team: chat.identity?.auto_team } : b,
         ),
       );
-    if (plan && !chat.remote && !chat.busy && !occupied) {
+    if (plan && !chat.billed && !chat.busy && !occupied) {
       setLibrary(false);
       if (innerWidth > 900) setPanel(true);
     }
@@ -1311,7 +1489,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       !plan &&
       !replyOnly &&
       connected &&
-      !chat.remote &&
+      !chat.billed &&
+      !chat.unavailable &&
       directory.bots[id]?.private_display &&
       !occupied &&
       !chat.busy &&
@@ -1325,29 +1504,12 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     if (!text.trim() || occupied) return;
     const preferLocal = !!(
       chat.remote &&
-      !consent &&
       !plan &&
       prefs.options.preferLocal &&
       !attachment.file?.length &&
       chat.options?.some((m) => m.installed) &&
       standalone(text)
     );
-    if (
-      connected &&
-      chat.remote &&
-      !preferLocal &&
-      !plan &&
-      !consent &&
-      !/^\/(save|file) /.test(text.trim())
-    ) {
-      approve({
-        text,
-        generation: chat.generation,
-        revision: chat.identity?.revision,
-      });
-      show("Send to provider");
-      return;
-    }
     if (connected) {
       if (chat.unavailable && !/^\/(save|file) /.test(text.trim())) return;
       if (!chat.busy && !chat.sending && chat.online && text.trim())
@@ -1358,7 +1520,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
             text,
             undefined,
             undefined,
-            consent,
+            // Connecting the service is the permission to send to it.
+            !!chat.remote && !preferLocal && !plan,
             text === outgoing ? attachment.file?.map((f) => f.id) : undefined,
             preferLocal,
           )
@@ -1467,7 +1630,11 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     return presence({
       ...(session
         ? {
-            turn: session.busy ? session.last : undefined,
+            // Looking over a finished call doesn't hold up the chat.
+            turn:
+              session.busy || session.last?.status === "reviewing"
+                ? session.last
+                : undefined,
             team: i === id && session.busy ? stalled : undefined,
           }
         : { status: taskCounts?.current?.[key] }),
@@ -1479,7 +1646,15 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         : !taskCounts?.stale,
     });
   }
+  // Separates a finished reply from a stopped or failed one.
+  function succeeded(i: number) {
+    const session = activeChat(i);
+    return session
+      ? ["done", "saved", "written"].includes(session.last?.status ?? "")
+      : !!updated(i);
+  }
   function sidebarStatus(i: number) {
+    if (calling && directory.bots[i].id === calling) return "On a call";
     const state = presenceOf(i);
     if (state.label) return state.label;
     const session = activeChat(i);
@@ -1488,6 +1663,18 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       session?.last?.prompt ||
       (!session && directory.bots[i].preview) ||
       "Start a conversation"
+    );
+  }
+  // The open chat reports its own failure in words, so its face adds the rest.
+  function feelingOf(i: number) {
+    if (!live) return;
+    const state = presenceOf(i);
+    const ended = activeChat(i)?.last?.status ?? "";
+    return (
+      feeling(state) ??
+      (!state.signal && ["error", "interrupted"].includes(ended)
+        ? "stuck"
+        : undefined)
     );
   }
   const current = live ? presenceOf(id) : undefined;
@@ -1523,12 +1710,15 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           {label}
         </button>
       ))}
-      {live && (
-        <button aria-label="Bot settings" onClick={() => show("Bot settings")}>
-          Settings
-        </button>
-      )}
     </div>
+  );
+  const [rail, setRail] = useState(() => saved("rail") === "true");
+  function fold(next: boolean) {
+    setRail(next);
+    remember("rail", String(next));
+  }
+  const tint = bubbleColor(
+    colorOf(avatar(id), tintFor(id), prefs.options.roundAvatar),
   );
   const [anchor, setAnchor] = useState<Anchor>();
   const menuIndex = directory.bots.findIndex((b) => b.id === anchor?.key);
@@ -1563,13 +1753,13 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           ? { key, revision: next.revision, op: body.op }
           : undefined,
       );
-      return true;
+      return next;
     } catch (e) {
       window.dispatchEvent(
         new CustomEvent("desktop-download", { detail: (e as Error).message }),
       );
       void load();
-      return false;
+      return;
     }
   }
   function move(source: string, target: string, after: boolean) {
@@ -1605,6 +1795,16 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     });
   }
   const [removeError, setRemoveError] = useState("");
+  async function feature(key: string) {
+    const previous = directory.featured;
+    const next = await mutate(key, {
+      op: "feature",
+      revision: directory.revision,
+    });
+    if (next && previous && previous !== key)
+      setUndo({ key: previous, revision: next.revision, op: "feature" });
+    return next;
+  }
   function botAction(action: string) {
     const target = directory.bots[menuIndex];
     if (!target) return;
@@ -1661,8 +1861,13 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       show("Move to…");
       return;
     }
-    if (action === "Make primary" || action === "Clear primary") {
-      void mutate(key, { op: "feature", revision: directory.revision });
+    if (action === "Make main bot") {
+      void feature(key);
+      return;
+    }
+    if (action === "Replace main bot…") {
+      remove(target);
+      show("Replace main bot");
       return;
     }
     if (action === "Move up" || action === "Move down") {
@@ -1681,6 +1886,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       show(action);
       return;
     }
+    if (action === "Details") return open(true);
+    if (action === "Share chat") return show("Share");
+    if (action === "Watch screen") return watch(false);
     choose(menuIndex);
     if (action === "Search this chat") {
       scopeSearch(key);
@@ -1712,8 +1920,13 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       data-size={prefs.options.size}
       data-enter={prefs.options.sendOnEnter}
       data-live={live || undefined}
+      data-rail={(live && rail) || undefined}
+      style={{ "--bot-accent": tint } as CSSProperties}
       className={panel && (!live || botKey) ? "wide" : ""}
     >
+      {connected && chat.busy && !rooms.active && botKey && (
+        <AppApproval key={botKey} bot={botKey} />
+      )}
       <aside className={nav ? "visible" : ""}>
         <div className="bar" data-tauri-drag-region="deep">
           <button
@@ -1731,10 +1944,20 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           {live ? (
             <div className="new-chat">
               <button
+                className="fold"
+                aria-label="Compact bot list"
+                aria-pressed={rail}
+                title={rail ? "Show names" : "Show only faces"}
+                onClick={() => fold(!rail)}
+              >
+                <PanelLeft />
+              </button>
+              <button
                 aria-label="Find a bot"
                 title="Search"
                 aria-expanded={searching}
                 onClick={() => {
+                  if (rail) fold(false);
                   toggleSearch(!searching);
                   if (searching) filter("");
                   else
@@ -1816,14 +2039,23 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
             Search all chats
           </button>
         )}
-        <div className="roster" data-stale={taskCounts?.stale}>
+        <div
+          className="roster"
+          data-stale={taskCounts?.stale}
+          data-single={sections.length < 2 || undefined}
+        >
           {featured && list.length > 0 && matches(list[0][0]) && (
             <button
               data-bot-name={list[0][0]}
               data-update={updated(0)}
+              data-status={(live && presenceOf(0).signal) || undefined}
+              title={list[0][0]}
               className={"chief " + (!rooms.active && !id ? "active" : "")}
               {...(live
-                ? { ...menuTrigger(primary, setAnchor), ...placement(primary) }
+                ? {
+                    ...menuTrigger(primary, setAnchor),
+                    ...placement(primary, true),
+                  }
                 : {})}
               onClick={() => choose(0)}
             >
@@ -1832,6 +2064,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 id={avatar(0)}
                 color={tintFor(0)}
                 signal={live ? presenceOf(0).signal : ""}
+                succeeded={live && succeeded(0)}
+                feeling={feelingOf(0)}
+                unread={updated(0)}
               />
               {live && (
                 <span className="chief-star">
@@ -1839,8 +2074,10 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 </span>
               )}
               <span>{list[0][0]}</span>
-              {live && presenceOf(0).label && (
-                <small>{presenceOf(0).label}</small>
+              {live && (caller === 0 || presenceOf(0).label) && (
+                <small>
+                  {caller === 0 ? "On a call" : presenceOf(0).label}
+                </small>
               )}
             </button>
           )}
@@ -1856,6 +2093,10 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   key={live ? directory.bots[i].id : i}
                   data-bot-name={bot}
                   data-update={updated(i)}
+                  data-status={(live && presenceOf(i).signal) || undefined}
+                  data-fresh={
+                    (live && newest === directory.bots[i].id) || undefined
+                  }
                   title={bot}
                   className={
                     "row " + (!rooms.active && id === i ? "active" : "")
@@ -1873,11 +2114,15 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     id={avatar(i)}
                     color={tintFor(i)}
                     signal={live ? presenceOf(i).signal : ""}
+                    succeeded={live && succeeded(i)}
+                    feeling={feelingOf(i)}
+                    fresh={live && newest === directory.bots[i].id}
                     unread={updated(i)}
                   />
                   <div>
                     {live ? (
                       <ChatTime
+                        brief
                         stamp={
                           activeChat(i)
                             ? activeChat(i)?.last?.created
@@ -2082,6 +2327,48 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           </button>
         </footer>
       </aside>
+      {connected && caller >= 0 && (
+        <Call
+          key={calling}
+          bot={calling}
+          name={directory.bots[caller].name}
+          face={
+            <Face
+              photo={looks.all[localId(calling)]?.photo}
+              id={avatar(caller)}
+              color={tintFor(caller)}
+            />
+          }
+          slot={callSlot}
+          held={
+            calling === botKey &&
+            !rooms.active &&
+            (!!modal || !!toolReview || !!planForBot)
+          }
+          forms={needsChat}
+          ready={
+            calling === botKey &&
+            !rooms.active &&
+            chat.online &&
+            !chat.busy &&
+            !chat.sending &&
+            !occupied
+          }
+          send={send}
+          back={() => choose(caller)}
+          end={(length) => {
+            call("");
+            composer.current?.focus();
+            // In its own chat, the card shows this.
+            if (length && (calling !== botKey || rooms.active))
+              window.dispatchEvent(
+                new CustomEvent("desktop-download", {
+                  detail: "Call ended · " + length,
+                }),
+              );
+          }}
+        />
+      )}
       {live && <Divider side="left" />}
       {live && panel && botKey && <Divider side="right" />}
       {live && !botKey && !rooms.active ? (
@@ -2093,6 +2380,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           ) : (
             <>
               <h2>Your bots</h2>
+              {!directory.inactive?.length && (
+                <small>Your first bot becomes your main bot.</small>
+              )}
               <button className="white" onClick={() => show("New bot")}>
                 Create a bot
               </button>
@@ -2124,7 +2414,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         <>
           <section
             className="direct"
-            style={chatStyle(looks.all[localId(botKey)])}
+            style={chatStyle(looks.all[localId(botKey)], tint)}
           >
             <header data-tauri-drag-region="deep">
               <button
@@ -2144,35 +2434,28 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 aria-expanded={panel && !docked}
               >
                 <Face
+                  key={botKey}
                   photo={looks.all[localId(directory.bots[id]?.id)]?.photo}
                   id={avatar(id)}
                   color={tintFor(id)}
                   animated
                   signal={current?.signal}
+                  succeeded={live && succeeded(id)}
+                  feeling={feelingOf(id)}
                 />
                 <b>{name}</b>
                 {current?.label && (
                   <span className="sr-only">{describe(current)}</span>
                 )}
               </button>
-              {live && (
+              {live && !chat.online && (
                 <button
                   aria-label="Review model and connection"
-                  className={
-                    connected && chat.online && !chat.remote
-                      ? "local-model"
-                      : "model"
-                  }
-                  data-offline={(connected && !chat.online) || undefined}
-                  onClick={() => {
-                    openModel();
-                  }}
+                  className="model"
+                  data-offline
+                  onClick={openModel}
                 >
-                  {connected
-                    ? chat.online
-                      ? answering
-                      : "Reconnecting…"
-                    : "Preview"}
+                  Reconnecting…
                 </button>
               )}
               {live && (
@@ -2198,13 +2481,40 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               <button
                 disabled={live && !chat.messages.some((m) => m.text)}
                 aria-label="Share"
+                title="Share"
                 onClick={() => show("Share")}
               >
-                {live ? "Share" : <Upload />}
+                <Upload />
               </button>
               {!panel && (
                 <button aria-label="Show details" onClick={() => open(true)}>
                   <ChevronsLeft />
+                </button>
+              )}
+              {live && (
+                <button
+                  className="chat-more"
+                  aria-label="More"
+                  aria-haspopup="menu"
+                  onClick={(e) => {
+                    const source = e.currentTarget;
+                    const { right, bottom } = source.getBoundingClientRect();
+                    setAnchor({
+                      key: botKey,
+                      source,
+                      x: right,
+                      y: bottom + 6,
+                      extra: [
+                        "Details",
+                        ...(chat.messages.some((m) => m.text)
+                          ? (["Share chat"] as const)
+                          : []),
+                        ...(screen.enabled ? (["Watch screen"] as const) : []),
+                      ],
+                    });
+                  }}
+                >
+                  <Ellipsis />
                 </button>
               )}
             </header>
@@ -2215,8 +2525,39 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               {connected ? (
                 <>
                   <Conversation
+                    welcome={
+                      directory.welcome &&
+                      botKey === directory.featured &&
+                      chat.identity && (
+                        <Welcome
+                          name={chat.identity.name}
+                          remote={chat.remote && modelName(chat.remote)}
+                          ready={!chat.unavailable}
+                          busy={chat.sending}
+                          save={(name) =>
+                            chat.post("identity", "", undefined, undefined, {
+                              ...chat.identity!,
+                              name,
+                            })
+                          }
+                          look={() => {
+                            show("Bot settings");
+                            pickAvatar(true);
+                          }}
+                          close={async () => {
+                            const next: Roster = await api("bots", botKey, {
+                              op: "welcomed",
+                            });
+                            rosterVersion.current++;
+                            refresh(next);
+                          }}
+                        />
+                      )
+                    }
+                    hello={greeting === botKey}
+                    fresh={unseen}
                     branch={
-                      chat.remote
+                      chat.billed
                         ? undefined
                         : (anchor, quote) => {
                             setSide({ anchor, quote });
@@ -2227,6 +2568,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     pins={pins}
                     avatar={
                       <Face
+                        key={botKey}
+                        fresh={greeting === botKey}
                         photo={
                           looks.all[localId(directory.bots[id]?.id)]?.photo
                         }
@@ -2250,7 +2593,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                       }));
                       composer.current?.focus();
                     }}
-                    setup={openModel}
+                    setup={() => openModel()}
                     routine={
                       editing
                         ? undefined
@@ -2298,7 +2641,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   {chat.unavailable && !fresh && (
                     <div role="alert">
                       <button className="entry" onClick={openModel}>
-                        Model missing. Choose an installed model
+                        {chat.local
+                          ? "Model missing. Choose an installed model"
+                          : "Connect ChatGPT or Claude to start"}
                         <ChevronRight />
                       </button>
                     </div>
@@ -2361,7 +2706,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   refresh={queued}
                   teach={(steps) => teach({ ...emptySkill(), steps })}
                   schedule={
-                    !planForBot && !chat.remote
+                    !planForBot && !chat.billed
                       ? (p) => updatePlan(pending(p, p.prompt))
                       : undefined
                   }
@@ -2432,7 +2777,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     manage={() => {
                       findIntegration(
                         toolReview.source.match(
-                          /\b(linear|cloudflare docs|aws knowledge|openai docs|microsoft learn|workspace clock|grafana)\b/i,
+                          new RegExp("\\b(" + connectable + ")\\b", "i"),
                         )?.[1] ?? "",
                       );
                       setBrowse("Plugins");
@@ -2498,6 +2843,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 )}
               </div>
             )}
+            {calling && calling === botKey && (
+              <div className="call-slot" ref={placeCall} />
+            )}
             <form
               className="composer"
               onDragOver={(e) => {
@@ -2520,7 +2868,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 e.preventDefault();
                 if (
                   !attachment.reading &&
-                  draft.trim() &&
+                  (draft.trim() || attachment.file) &&
                   outgoing.length <= 4000
                 )
                   send(outgoing);
@@ -2590,7 +2938,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   connected &&
                   !context &&
                   !chat.busy &&
-                  !chat.remote &&
+                  !chat.billed &&
                   !occupied
                     ? directory.bots.filter((b) => b.id !== botKey)
                     : undefined
@@ -2601,11 +2949,77 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 limit={4000}
                 name={name}
               />
+              {live && chat.online && (
+                <button
+                  type="button"
+                  aria-label="Review model and connection"
+                  title={
+                    answering +
+                    (chat.auth === "chatgpt"
+                      ? ", using your ChatGPT plan"
+                      : chat.auth === "claude"
+                        ? ", using your Claude plan"
+                        : chat.remote
+                          ? ""
+                          : chat.local
+                            ? " answers on this computer, for free"
+                            : "") +
+                    `. Click or press ${command("⇧M")} to change.`
+                  }
+                  className="model-chip"
+                  onClick={openModel}
+                >
+                  {(chat.local || !chat.unavailable) && (
+                    <ModelMark brand={chat.auth} />
+                  )}
+                  <span>{answering}</span>
+                  {chat.effort && <small>{levelName(chat.effort)}</small>}
+                  <ChevronDown />
+                </button>
+              )}
+              {dictation.problem && (
+                <small role="alert">{dictation.problem}</small>
+              )}
+              {calling !== botKey &&
+                (dictation.on || !draft.trim()) &&
+                (connected && listens ? (
+                  <button
+                    type="button"
+                    ref={dictation.button}
+                    className="type-by-voice"
+                    aria-label={
+                      dictation.on ? "Stop voice typing" : "Voice typing"
+                    }
+                    title={
+                      calling
+                        ? "Hang up to type by voice"
+                        : dictation.on
+                          ? "Stop"
+                          : "Type by voice"
+                    }
+                    aria-pressed={dictation.on}
+                    disabled={!!calling}
+                    onClick={dictation.toggle}
+                  >
+                    <Mic className="mic" />
+                  </button>
+                ) : (
+                  !(connected && chat.busy) && (
+                    <button
+                      type="button"
+                      aria-label="Voice"
+                      onClick={() => show("Voice")}
+                    >
+                      <Mic className="mic" />
+                    </button>
+                  )
+                ))}
               {connected &&
                 chat.busy &&
                 draft.trim() &&
-                !chat.remote &&
+                !chat.billed &&
                 !context &&
+                !attachment.file &&
                 !planForBot &&
                 !draft.trim().startsWith("/") && (
                   <button
@@ -2628,7 +3042,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 >
                   ■
                 </button>
-              ) : draft.trim() ? (
+              ) : draft.trim() || attachment.file ? (
                 <button
                   disabled={
                     !!(
@@ -2648,20 +3062,43 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   <ArrowUp />
                 </button>
               ) : (
-                <button
-                  type="button"
-                  aria-label="Voice"
-                  onClick={() => show("Voice")}
-                >
-                  <Mic className="mic" />
-                </button>
+                connected &&
+                listens &&
+                calling !== botKey &&
+                !dictation.on && (
+                  <button
+                    type="button"
+                    className="start-call"
+                    aria-label="Start voice call"
+                    title={
+                      calling ? "You’re already on a call" : "Call " + name
+                    }
+                    disabled={
+                      !!calling ||
+                      !chat.online ||
+                      !!occupied ||
+                      chat.unavailable
+                    }
+                    onClick={() => call(botKey)}
+                  >
+                    {phone ? <Phone fill="currentColor" /> : <AudioLines />}
+                  </button>
+                )
               )}
             </form>
           </section>
           {panel && (
             <aside className="details">
               <div className="bar" data-tauri-drag-region="deep">
-                {live && !editing && <span />}
+                {live && !editing && (
+                  <button
+                    aria-label="Bot settings"
+                    title="Bot settings"
+                    onClick={() => show("Bot settings")}
+                  >
+                    <Settings />
+                  </button>
+                )}
                 {editing ? (
                   <>
                     <button aria-label="Back" onClick={() => edit(false)}>
@@ -2688,6 +3125,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   scope={threadScope}
                   bot={botKey}
                   side={side}
+                  plan={onPlan(directory.bots[id]?.auth)}
                   select={setSide}
                   close={() => setSide(undefined)}
                   revision={chat.identity?.revision}
@@ -2815,6 +3253,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                         color={tintFor(id)}
                         animated
                         signal={current?.signal}
+                        succeeded={succeeded(id)}
+                        feeling={feelingOf(id)}
                       />
                       <b>{name}</b>
                     </button>
@@ -2988,7 +3428,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                             edit={teach}
                             insert={prepareSkill}
                           />
-                          {!chat.remote && (
+                          {!chat.billed && (
                             <Threads
                               scope={threadScope}
                               bot={botKey}
@@ -3040,6 +3480,15 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                           bot={botKey}
                           team={teams.teams[0]}
                           work={teamWork}
+                          about={chat.identity?.instructions}
+                          answering={answering}
+                          mark={
+                            (chat.local || !chat.unavailable) && (
+                              <ModelMark brand={chat.auth} />
+                            )
+                          }
+                          level={chat.effort && levelName(chat.effort)}
+                          choose={openModel}
                           inbox={teams.count}
                           latest={chat.last?.id + ":" + chat.last?.status}
                           decisions={decisions}
@@ -3213,11 +3662,13 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         <div className="download-notice undo-move" role="status">
           {undo.op === "move"
             ? "Bot moved"
-            : undo.op === "trash"
-              ? "Bot deleted"
-              : undo.op === "pause"
-                ? "Bot paused"
-                : "Bot archived"}{" "}
+            : undo.op === "feature"
+              ? "Main bot replaced"
+              : undo.op === "trash"
+                ? "Bot deleted"
+                : undo.op === "pause"
+                  ? "Bot paused"
+                  : "Bot archived"}{" "}
           <button
             onClick={() => {
               if (undo.op === "move")
@@ -3225,6 +3676,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   op: "undoMove",
                   revision: undo.revision,
                 });
+              else if (undo.op === "feature") void feature(undo.key);
               else {
                 const b = directory.inactive?.find((b) => b.id === undo.key);
                 if (b) void changeState(b, "restore");
@@ -3341,24 +3793,30 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           label={modal}
           large={["Marketplace", "Sandbox", "Search chats"].includes(modal)}
           shade={
-            live &&
-            !["Marketplace", "Sandbox", "Inactive bots"].includes(modal) &&
-            [...trail, modal].some((p) =>
-              ["New bot", "Bot settings"].includes(p),
-            )
-              ? "drawer"
-              : live && modal === "Add"
-                ? "add-sheet"
-                : ""
+            live && modal === "New bot"
+              ? "create-bot"
+              : live &&
+                  !["Marketplace", "Sandbox", "Inactive bots"].includes(
+                    modal,
+                  ) &&
+                  [...trail, modal].some((p) =>
+                    ["New bot", "Bot settings"].includes(p),
+                  )
+                ? "drawer"
+                : live && modal === "Add"
+                  ? "add-sheet"
+                  : ""
           }
           start={
             modal === "Search chats"
               ? ".task-feed input"
-              : modal === "Add" && live
-                ? "button:not(.close):enabled"
-                : returned
-                  ? '[data-page="' + returned + '"]'
-                  : undefined
+              : modal === "New bot"
+                ? ".name input"
+                : modal === "Add" && live
+                  ? "button:not(.close):enabled"
+                  : returned
+                    ? '[data-page="' + returned + '"]'
+                    : undefined
           }
           back={trail.length ? back : undefined}
           close={close}
@@ -3583,6 +4041,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 It can read the active window and interact with apps and
                 signed-in sites. Visible text may appear in chat. Use test
                 accounts only. Shared login stays reserved until you release it.
+                {chat.auth === "chatgpt" && " What it reads is sent to OpenAI."}
+                {chat.auth === "claude" &&
+                  " What it reads is sent to Anthropic."}
               </small>
               {problem && <small role="alert">{problem}</small>}
               <button
@@ -3602,49 +4063,14 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 disabled={starting}
                 onClick={() => {
                   close();
-                  send(approval.text, false, true);
+                  send(approval.text, true);
                 }}
               >
                 Reply without using the computer
               </button>
             </>
           )}
-          {modal === "Send to provider" && approval && (
-            <>
-              <p>
-                Send this message, {name}’s instructions, memory and up to six
-                recent exchanges to{" "}
-                {chat.auth === "gemini"
-                  ? "Google"
-                  : chat.auth === "anthropic"
-                    ? "Anthropic"
-                    : "OpenAI"}{" "}
-                using {chat.remote}?{" "}
-                {chat.auth !== "chatgpt"
-                  ? "API charges may apply."
-                  : "This uses your ChatGPT allowance."}
-              </p>
-              <div className="actions">
-                <button onClick={close}>Cancel</button>
-                <button
-                  className="white"
-                  disabled={
-                    approval.generation !== chat.generation ||
-                    approval.revision !== chat.identity?.revision ||
-                    !!chat.busy ||
-                    !chat.online
-                  }
-                  onClick={() => {
-                    close();
-                    send(approval.text, true);
-                  }}
-                >
-                  Send once
-                </button>
-              </div>
-            </>
-          )}
-          {connected && ["Memory", "Connection", "Usage"].includes(modal) && (
+          {connected && ["Memory", "Usage"].includes(modal) && (
             <Preferences
               key={botKey + modal}
               mode={modal}
@@ -3656,19 +4082,29 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           {modal === "New bot" && live && (
             <NewBot
               template={template}
+              start={() => surprise(directory.bots.map((b) => b.avatar))}
+              hold={startingNow}
+              cancel={leave}
+              preview={hero}
               portraits={(selected, update, color, tint) => (
-                <>
-                  {hero(selected, color)}
-                  {portraits(
-                    selected,
-                    update,
-                    prefs.options.roundAvatar,
-                    color,
-                    tint,
-                  )}
-                </>
+                <div className="field">
+                  Avatar
+                  <div className="looks">
+                    {portraits(
+                      selected,
+                      update,
+                      prefs.options.roundAvatar,
+                      color,
+                      tint,
+                      true,
+                    )}
+                  </div>
+                </div>
               )}
               created={(r, key) => {
+                greet(key);
+                arrive(key);
+                setTimeout(arrive, 5000, "");
                 rosterVersion.current++;
                 refresh(r);
                 filter("");
@@ -3822,7 +4258,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 <>
                   {" "}
                   <small>
-                    Pausing includes pinned and primary members. Restore bots
+                    Pausing includes pinned bots and the main bot. Restore bots
                     individually from Inactive bots. Schedules stay off.
                   </small>
                   <button value="pauseGroup">
@@ -3877,6 +4313,49 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               {removeError && <small>{removeError}</small>}
               <button>Move bot</button>
             </form>
+          )}
+          {modal === "Replace main bot" && (
+            <div className="replace-main">
+              {directory.bots.length > 1 ? (
+                <>
+                  <p>
+                    Choose who takes the top spot. {removing?.name} stays in
+                    your list with its chat.
+                  </p>
+                  {directory.bots.map((b, i) =>
+                    b.id === directory.featured ? null : (
+                      <button
+                        className="setting-row"
+                        key={b.id}
+                        disabled={starting}
+                        onClick={async () => {
+                          startingNow(true);
+                          if (await feature(b.id)) close();
+                          startingNow(false);
+                        }}
+                      >
+                        <Face
+                          photo={looks.all[localId(b.id)]?.photo}
+                          id={avatar(i)}
+                          color={tintFor(i)}
+                        />
+                        <span>{b.name}</span>
+                      </button>
+                    ),
+                  )}
+                </>
+              ) : (
+                <>
+                  <p>
+                    {removing?.name} is your only bot. Create another one first,
+                    then choose it here.
+                  </p>
+                  <button className="white" onClick={() => show("New bot")}>
+                    Create a bot
+                  </button>
+                </>
+              )}
+            </div>
           )}
           {modal === "Inactive bots" && directory.cleanupPending && (
             <div className="inactive-row" role="status">
@@ -3988,6 +4467,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   drill("Inactive bots");
               }}
               {...prefs}
+              local={chat.local}
               section={settingsPage}
               go={goSettings}
               active={botKey}
@@ -4017,7 +4497,10 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               computer={() => {
                 watch(false);
               }}
-              market={() => drill("Marketplace")}
+              market={(apps = false) => {
+                findIntegration(apps ? "connected-apps" : "");
+                drill("Marketplace");
+              }}
             />
           )}
           {(modal === "Bot settings" || (!live && modal === "Settings")) && (
@@ -4097,6 +4580,22 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 </>
               )}
               <div className="page-rows">
+                <PageRow
+                  page="Model"
+                  value={
+                    answering +
+                    (chat.effort ? " · " + levelName(chat.effort) : "")
+                  }
+                  open={drill}
+                />
+                {connected && botKey && (
+                  <PageRow
+                    page="Speaking voice"
+                    label="Voice"
+                    value={voice}
+                    open={drill}
+                  />
+                )}
                 {connected && (
                   <>
                     <PageRow
@@ -4107,20 +4606,16 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     <PageRow page="Chat appearance" open={drill} />
                   </>
                 )}
-                <PageRow
-                  page="Model"
-                  value={
-                    chat.remote ||
-                    (chat.identity?.auto_model
-                      ? "Automatic"
-                      : (chat.options?.find((m) => m.id === chat.model)
-                          ?.label ?? chat.model))
-                  }
-                  open={drill}
-                />
                 <PageRow page="More settings" open={drill} />
               </div>
             </>
+          )}
+          {modal === "Speaking voice" && botKey && (
+            <VoicePicker
+              key={botKey + "Voice"}
+              bot={botKey}
+              name={chat.identity?.name ?? ""}
+            />
           )}
           {modal === "Chat appearance" && (
             <Customize
@@ -4154,116 +4649,16 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     Model <span>for {name}</span>
                   </span>
                   <select aria-label={"Model for " + name}>
-                    <option>Automatic</option>
-                    <option>Qwen 2.5 · 0.5B</option>
-                    <option>Qwen 2.5 · 1.5B</option>
+                    <option>GPT-6.2 Sol</option>
+                    <option>Claude Opus 5.6</option>
                   </select>
                 </label>
               )}
-              {connected && chat.remote && (
-                <small>
-                  {chat.auth === "gemini"
-                    ? "Google"
-                    : chat.auth === "anthropic"
-                      ? "Anthropic"
-                      : "OpenAI"}{" "}
-                  · {chat.remote} · Change in Connection
+              {connected && picker(leave)}
+              {connected && chat.unavailable && chat.local && (
+                <small role="alert">
+                  This model is missing. Choose another, or restore its files.
                 </small>
-              )}
-              {connected && !chat.remote && chat.options && (
-                <>
-                  <label>
-                    <span className="engine-label">
-                      Model <span>for {name}</span>
-                    </span>
-                    <select
-                      disabled={!chat.online || !!chat.busy || chat.sending}
-                      aria-label={"Model for " + name}
-                      value={
-                        chat.identity?.auto_model
-                          ? chat.identity.economy
-                            ? "economy"
-                            : "auto"
-                          : chat.model
-                      }
-                      onChange={async (e) => {
-                        const choice = e.target.value;
-                        if (
-                          choice === "auto" ||
-                          choice === "economy" ||
-                          choice === chat.model
-                        ) {
-                          setRoutingError("");
-                          try {
-                            await api("preferences", botKey, {
-                              op: "automaticModel",
-                              enabled:
-                                choice === "auto" || choice === "economy",
-                              economy: choice === "economy",
-                              revision: chat.identity?.revision,
-                            });
-                          } catch {
-                            setRoutingError(
-                              "Couldn’t update model selection. Reopen settings and try again.",
-                            );
-                          }
-                          return;
-                        }
-                        const selected = chat.options!.find(
-                          (m) => m.id === e.target.value,
-                        )!;
-                        setSwitchTo({
-                          label: selected.label,
-                          model: selected.id,
-                          generation: chat.generation!,
-                        });
-                        drill("Switch model");
-                      }}
-                    >
-                      <option value="auto">Automatic</option>
-                      <option value="economy">Automatic · Economy</option>
-                      {chat.options.map((m) => (
-                        <option key={m.id} value={m.id} disabled={!m.installed}>
-                          {m.label}
-                          {m.installed ? "" : " · Not installed"}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {routingError && <small role="alert">{routingError}</small>}
-                  {chat.identity?.auto_model ? (
-                    <small>
-                      {" "}
-                      {chat.identity.economy
-                        ? "Uses the smaller model unless the request looks complex. Skips the extra routing call."
-                        : "Chooses among installed models for each chat message."}{" "}
-                      Everything stays on this computer.
-                    </small>
-                  ) : (
-                    <small>
-                      {chat.provider === "llama.cpp"
-                        ? "Linux · llama.cpp"
-                        : "On this Mac · MLX"}{" "}
-                      · No sign-in required
-                    </small>
-                  )}
-                  <div className="discovery">
-                    <button
-                      disabled={chat.refreshing}
-                      onClick={() => void chat.discover()}
-                    >
-                      Refresh models
-                    </button>
-                    <small role="status">{chat.catalogMessage}</small>
-                  </div>
-                  {chat.unavailable && (
-                    <small role="alert">
-                      This model is missing. Choose an installed model or
-                      restore its files.
-                    </small>
-                  )}
-                  <small>Local text only. Change provider in Connection.</small>
-                </>
               )}
               {connected && chat.legacy && (
                 <small>
@@ -4272,8 +4667,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               )}
               {connected && (
                 <div className="page-rows">
-                  <PageRow page="Connection" open={drill} />
                   <PageRow page="Usage" open={drill} />
+                  <PageRow page="Accounts" open={openAccounts} />
                 </div>
               )}
             </div>
@@ -4361,43 +4756,6 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 <small>Local interface preview · Sample data only</small>
               )}
             </div>
-          )}
-          {modal === "Switch model" && (
-            <>
-              <p>
-                Use {switchTo.label} for {name}? Your chat and Library stay
-                here. The bot starts a fresh session.{" "}
-                {chat.remote ? "This returns to local inference." : ""}{" "}
-                Integrations will be disabled until you enable them again.
-              </p>
-              <small>
-                The model will still see up to six recent exchanges.
-                {chat.files?.enabled && " File saving will turn off."}
-              </small>
-              {switchTo.generation !== chat.generation && (
-                <small role="alert">
-                  This bot changed in another window. Reopen settings.
-                </small>
-              )}
-              <div className="actions">
-                <button onClick={leave}>Cancel</button>
-                <button
-                  className="white"
-                  disabled={
-                    !chat.online ||
-                    chat.sending ||
-                    !!chat.busy ||
-                    switchTo.generation !== chat.generation
-                  }
-                  onClick={async () => {
-                    if (await chat.post("model", switchTo.model)) leave();
-                  }}
-                >
-                  Use {switchTo.label}
-                </button>
-              </div>
-              {chat.error && <small role="alert">{chat.error}</small>}
-            </>
           )}
           {modal === "Clear conversation" && (
             <>
@@ -4531,7 +4889,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 if (currentBot.current !== botKey) return;
                 const timing = lessonTiming.current;
                 lessonTiming.current = undefined;
-                if (timing && !chat.remote) {
+                if (timing && !chat.billed) {
                   const task = { ...lesson, version: lesson.version + 1 };
                   const instructions = requirements(task.steps).length
                     ? undefined
@@ -4567,6 +4925,17 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
             />
           )}
         </Dialog>
+      )}
+      {modelFrom && connected && (
+        <ModelPopover
+          source={modelFrom}
+          close={() => {
+            modelClosed.current = Date.now();
+            pickModel(undefined);
+          }}
+        >
+          {picker(() => pickModel(undefined))}
+        </ModelPopover>
       )}
     </main>
   );

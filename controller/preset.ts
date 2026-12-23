@@ -31,6 +31,8 @@ export function extras(data: Record<string, unknown>) {
     capabilities: capabilities.map((c) => field(c, 120, true)),
   };
 }
+// 3 to 5 are group pictures.
+export const avatars = [0, 1, 2, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 export function parsePreset(source: string, filename: string) {
   const data = /\.(?:md|txt)$/i.test(filename)
     ? { name: filename.replace(/\.[^.]+$/, ""), instructions: source }
@@ -38,7 +40,7 @@ export function parsePreset(source: string, filename: string) {
   const avatar = data.avatar ?? 0,
     color = data.color ?? null;
   if (
-    ![0, 1, 2, 6, 7, 8, 9, 10, 11, 12].includes(avatar) ||
+    !avatars.includes(avatar) ||
     (color !== null &&
       (typeof color !== "string" || !/^#[0-9a-f]{6}$/i.test(color)))
   )

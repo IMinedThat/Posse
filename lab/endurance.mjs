@@ -23,7 +23,7 @@ export async function endurance({
   const initial = await roster();
   assert.ok(initial.workspace && initial.bots.length);
   const draft = "Keep this draft through restarts";
-  const input = page.getByPlaceholder("Message Chief of Staff");
+  const input = page.getByLabel("Message Chief of Staff");
   await send("What is the capital of Italy? Reply in one word.");
   await page
     .locator(".turn .response .reply")

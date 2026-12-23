@@ -205,3 +205,12 @@ test("reviewed repeat suggestions compare wall time through DST and ignore irreg
     [1],
   );
 });
+
+test("Times with dots keep their half of the day", () => {
+  for (const [text, time, prompt] of [
+    ["Remind me to drink water every day at 9 p.m.", "21:00", "drink water"],
+    ["Every weekday at 7:30 A.M., check notes", "07:30", "check notes"],
+    ["Every day at 12 a. m. check notes", "00:00", "check notes"],
+  ])
+    assert.partialDeepStrictEqual(propose(text), { time, prompt });
+});

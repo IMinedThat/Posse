@@ -1,21 +1,37 @@
-import { official, formFor, toolQuery } from "../controller/official.ts";
-import { useEffect, useRef, useState } from "react";
 import {
+  ConnectedApps,
+  appRequest,
+  shelfOf as shelfOfApp,
+} from "./connected-apps.tsx";
+import { apps } from "../controller/app-catalog.ts";
+import {
+  shelves,
+  type AppState,
+  type Shelf,
+} from "../controller/app-actions.ts";
+import { marks, Mark } from "./connector-logos.tsx";
+import "./connector-logos.css";
+import { official, listed, host } from "../controller/official.ts";
+import {
+  encode,
+  fieldsFor,
+  ready,
+  type Values,
+} from "../controller/tool-form.ts";
+import { ToolFields } from "./tool-fields.tsx";
+import { Fragment, useEffect, useRef, useState } from "react";
+import {
+  AudioLines,
   BookOpen,
   ChartNoAxesCombined,
+  ChevronRight,
   Clock3,
   Globe,
-  ChevronRight,
   RefreshCw,
   Search,
   ArrowLeft,
   Plug,
-  ListChecks,
-  Cloud,
-  MapPin,
-  Link2,
-  Blocks,
-  Code,
+  Server,
 } from "lucide-react";
 
 const managedHost = "https://mcp.composio.dev/";
@@ -26,7 +42,6 @@ function managedConnection(raw: string) {
     return false;
   }
 }
-const linear = official[0][1];
 const catalog = {
   clock: {
     name: "Workspace clock",
@@ -59,20 +74,35 @@ const catalog = {
     source: "Advanced · Guarded connection",
   },
 };
-// Original glyphs for what each service does. No third-party marks.
-const glyphs: Record<(typeof official)[number][0], typeof Plug> = {
-  Linear: ListChecks,
-  "Cloudflare Docs": Cloud,
-  "AWS Knowledge": MapPin,
-  "LangChain Docs": Link2,
-  "MCP Docs": Blocks,
-  "Svelte Docs": Code,
+// Only catalog identities select artwork. A custom tool can have any name.
+function ConnectorLogo({ provider, url }: { provider: Provider; url: string }) {
+  const name =
+    provider === "custom"
+      ? (listed(url)?.name ?? (managedConnection(url) ? "Composio" : undefined))
+      : catalog[provider]?.name;
+  const mark = name && marks.get(name);
+  if (!mark) {
+    const Fallback =
+      name === "Granola" || name === "Wispr Flow"
+        ? AudioLines
+        : (catalog[provider]?.icon ?? Plug);
+    return <Fallback aria-hidden="true" />;
+  }
+  return <Mark name={name} />;
+}
+// Long shelves start short. Search and the shelf's own tab show everything.
+const preview = 6;
+const notes: Partial<Record<Shelf, string>> = {
+  "Google Workspace":
+    "Connect through Composio for reads and writes, or use your own Google Cloud project for direct reads.",
+  "Mail and meetings": "Choose an account, then decide which bots can use it.",
 };
-const glyphFor = (item: { provider: Provider; url: string }) => {
-  const known = official.find(([, url]) => url === item.url);
-  return item.provider === "custom" && known
-    ? glyphs[known[0]]
-    : catalog[item.provider].icon;
+const shelfOf: Record<Provider, Shelf> = {
+  clock: "Everyday",
+  learn: "For developers",
+  docs: "For developers",
+  grafana: "For developers",
+  custom: "Advanced",
 };
 type Provider = keyof typeof catalog;
 type Bot = { name: string; generation?: number };
@@ -90,7 +120,9 @@ type Item = {
   enabled: boolean;
   issue: string | null;
   checked: string | null;
+  inputs: object | null;
 };
+type Account = { url: string; label: string };
 type Tool = {
   name: string;
   description: string;
@@ -115,8 +147,27 @@ function routeName(route?: string | null) {
   if (route.includes("relay")) return "Via protected relay";
   return route.startsWith("Native") ? "Direct from this bot" : "Via Posse";
 }
+// "notion-search" under Notion is just "Search".
+const readable = (tool: string, by = "") =>
+  tool
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .replace(new RegExp("^" + by + " (?=.)", "i"), "")
+    .replace(/^./, (c) => c.toUpperCase());
+const service = (item: { provider: Provider; url: string }) =>
+  item.provider === "custom"
+    ? listed(item.url)?.name
+    : catalog[item.provider].name;
 const title = (item: Item) =>
-  (item.provider === "custom" ? item.tool : catalog[item.provider].name) +
+  (item.provider !== "custom"
+    ? catalog[item.provider].name
+    : !listed(item.url)
+      ? item.tool
+      : listed(item.url)!.tool === item.tool
+        ? listed(item.url)!.name
+        : listed(item.url)!.name +
+          " · " +
+          readable(item.tool, listed(item.url)!.name)) +
   (item.account_alias ? " · " + item.account_alias : "");
 export function useIntegrations(
   bot: string,
@@ -127,6 +178,8 @@ export function useIntegrations(
     Partial<Record<Provider, string | null>>
   >({});
   const [items, set] = useState<Item[]>([]);
+  const [redirect, setRedirect] = useState("");
+  const [accounts, setAccounts] = useState<Account[]>([]);
   const [error, fail] = useState("");
   const request = useRef(0);
   async function refresh() {
@@ -136,6 +189,8 @@ export function useIntegrations(
       if (n === request.current) {
         setRoutes(b.capabilities);
         set(b.items);
+        setAccounts(b.accounts);
+        setRedirect(b.redirect);
         fail("");
       }
     } catch (e) {
@@ -154,21 +209,25 @@ export function useIntegrations(
       clearInterval(timer);
     };
   }, [bot, active, generation]);
-  return { items, refresh, error, routes };
+  return { items, accounts, refresh, error, routes, redirect };
 }
+// A service from the library is checked on every use, so it can be used right
+// away. Anything else needs one successful reading first.
+const usable = (i: Item) =>
+  i.enabled &&
+  (i.provider === "custom" && listed(i.url)
+    ? ["Ready to check", "Verified", "Check failed"].includes(i.status)
+    : i.status === "Verified" ||
+      (i.provider !== "custom" && i.status === "Ready to check"));
 export function taskAccess(items: Item[]) {
   return items
     .filter(
       (i) =>
         i.enabled &&
         i.status === "Verified" &&
-        (!(i.url === linear || i.provider === "grafana") || i.authenticated),
+        (i.provider !== "grafana" || i.authenticated),
     )
-    .map((i) =>
-      i.provider === "custom"
-        ? (official.find(([, url]) => url === i.url)?.[0] ?? "")
-        : catalog[i.provider].name,
-    );
+    .map((i) => service(i) ?? "");
 }
 const broken = (item: Item) =>
   item.enabled &&
@@ -191,7 +250,7 @@ export function ConnectionIssues({
       <div className="block">
         {issues.map((i) => (
           <button key={i.id} className="entry" onClick={open}>
-            <Plug />
+            <ConnectorLogo provider={i.provider} url={i.url} />
             <span>
               {title(i)}
               <small>{i.issue ?? i.status}</small>
@@ -243,13 +302,63 @@ export function Integrations({
   onDetail: (detail: boolean) => void;
 }) {
   const [target, select] = useState<Target>();
+  const [panel, choose] = useState(lookup === "connected-apps" ? "all" : "");
+  const [project, setProject] = useState<AppState | null>();
+  const linked = apps.flatMap((app) => {
+    const accounts = project?.accounts.filter(
+      (a) => a.app === app.id && a.active,
+    );
+    if (!accounts?.length) return [];
+    const granted = new Set(
+      project?.grants
+        .filter(
+          (g) =>
+            bots[g.conversation] &&
+            g.level !== "off" &&
+            accounts.some((a) => a.id === g.account),
+        )
+        .map((g) => g.conversation),
+    );
+    return [
+      {
+        ...app,
+        labels: accounts.map((a) => a.label),
+        botIds: [...granted],
+      },
+    ];
+  });
+
+  function connectionStatus() {
+    if (project === null) return "Couldn’t load · Retry";
+    if (!project) return "Checking…";
+    if (project.login) return "Finish sign-in";
+    if (!project.configured) return "Set up Composio";
+    return `${linked.length} ${linked.length === 1 ? "app" : "apps"} · Manage`;
+  }
+
   const [section, sectionTo] = useState("All"),
-    [search, filter] = useState(lookup);
+    [search, filter] = useState(lookup === "connected-apps" ? "" : lookup);
+  const [connected, setConnected] = useState<string[]>([]);
   const [all, setAll] = useState<Grant[]>([]),
     [error, fail] = useState("");
   const [notice, note] = useState("");
   const ids = JSON.stringify(Object.keys(bots));
-  const open = !!target;
+  const open = !!target || !!panel;
+  useEffect(() => {
+    if (open) return;
+    let cancelled = false;
+    void appRequest(initial, "state").then(
+      (data) => {
+        if (!cancelled) setProject(data.accounts ? data : null);
+      },
+      () => {
+        if (!cancelled) setProject(null);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [open, initial]);
   useEffect(() => {
     onDetail(open);
   }, [open, onDetail]);
@@ -274,9 +383,16 @@ export function Integrations({
     let active = true;
     const keys: string[] = JSON.parse(ids);
     async function load() {
+      const services = new Set<string>();
       const results = await Promise.allSettled(
         keys.map(async (conversation) => {
-          const { items } = await api(conversation, { action: "list" });
+          const { items, accounts } = await api(conversation, {
+            action: "list",
+          });
+          for (const account of accounts ?? []) {
+            const entry = listed(account.url);
+            if (entry) services.add(entry.name);
+          }
           return items.map((item: Item) => ({
             ...item,
             conversation,
@@ -284,6 +400,7 @@ export function Integrations({
         }),
       );
       if (!active) return;
+      setConnected([...services]);
       setAll(
         results.flatMap((result) =>
           result.status === "fulfilled" ? result.value : [],
@@ -302,7 +419,12 @@ export function Integrations({
   }, [open, ids]);
   function begin(provider: Provider, url = "") {
     note("");
-    select({ bot: initial, provider, url });
+    select({
+      bot: initial,
+      provider,
+      url,
+      allBots: listed(url)?.account ? false : undefined,
+    });
   }
   function manage(group: Grant[]) {
     const grant = group.find((g) => g.conversation === initial) ?? group[0];
@@ -315,36 +437,138 @@ export function Integrations({
     });
   }
   const groups = groupGrants(all);
-  const accessCount = new Set(
-    all.filter((g) => g.enabled).map((g) => g.conversation),
-  ).size;
+  const accessCount = new Set([
+    ...all.filter((g) => g.enabled).map((g) => g.conversation),
+    ...linked.flatMap((a) => a.botIds),
+  ]).size;
+  const icons = [
+    ...linked.map((a) => ({
+      key: a.id,
+      logo: <Mark name={a.name} />,
+    })),
+    ...groups.map(([g]) => ({
+      key: signature(g),
+      logo: <ConnectorLogo provider={g.provider} url={g.url} />,
+    })),
+  ];
   const match = (value: string) =>
     value.toLowerCase().includes(search.trim().toLowerCase());
+  const managedMatches = linked.filter((app) =>
+    match(
+      [
+        app.name,
+        app.words,
+        "Composio",
+        ...app.labels,
+        ...app.botIds.map((id) => bots[id].name),
+      ].join(" "),
+    ),
+  );
   const installed = groups.filter((group) =>
     match(
       [
         title(group[0]),
         group[0].url,
+        listed(group[0].url)?.words,
         ...group.map((g) => bots[g.conversation]?.name),
       ].join(" "),
     ),
   );
-  const offerComposio =
-    section !== "Official" && match("Composio optional managed MCP");
-  const services = official.filter((entry) => match(entry.join(" ")));
-  const shown = (Object.keys(catalog) as Provider[]).filter(
-    (k) =>
-      match(
-        catalog[k].name + " " + catalog[k].source + " " + catalog[k].detail,
-      ) &&
-      (section === "All" ||
-        (section === "Official"
-          ? catalog[k].source.startsWith("Official")
-          : k === "clock" || k === "custom")),
-  );
+  // Everything that can be added, by the shelf it sits on.
+  const managed = (name: string) => apps.some((a) => a.name === name);
+  const extras = apps.filter((a) => !official.some((e) => e.name === a.name));
+  const titles = (app: (typeof apps)[number]) =>
+    app.actions.map((t) => t.title).join(" · ");
+  const goods = [
+    ...official.map((entry) => {
+      const app = apps.find((a) => a.name === entry.name);
+      return {
+        key: entry.name,
+        name: entry.name,
+        about: app ? titles(app) : entry.about,
+        shelf: entry.group,
+        words: [
+          entry.group,
+          entry.words,
+          entry.url,
+          entry.account && "sign in",
+        ].join(" "),
+        logo: <ConnectorLogo provider="custom" url={entry.url} />,
+        group: groups.find(
+          (g) => g[0].provider === "custom" && g[0].url === entry.url,
+        ),
+        open: () => (app ? choose(app.id) : begin("custom", entry.url)),
+      };
+    }),
+    ...extras.map((app) => ({
+      key: app.id,
+      name: app.name,
+      about: titles(app),
+      shelf: shelfOfApp(app),
+      words: [shelfOfApp(app), app.words, "sign in"].join(" "),
+      logo: <Mark name={app.name} />,
+      group: undefined,
+      open: () => choose(app.id),
+    })),
+    ...(Object.keys(catalog) as Provider[]).map((k) => ({
+      key: k as string,
+      name: catalog[k].name,
+      about: catalog[k].detail,
+      shelf: shelfOf[k],
+      words: catalog[k].source,
+      logo: <ConnectorLogo provider={k} url="" />,
+      group:
+        k === "custom" || k === "grafana"
+          ? undefined
+          : groups.find((g) => g[0].provider === k),
+      open: () => begin(k),
+    })),
+    {
+      key: "composio",
+      name: "Custom Composio MCP",
+      about: "Advanced · Read-only server URL and key",
+      shelf: "Advanced" as const,
+      words: "managed MCP",
+      logo: <ConnectorLogo provider="custom" url={managedHost} />,
+      group: undefined,
+      open: () => begin("custom", managedHost),
+    },
+  ]
+    .filter((g) => match([g.name, g.about, g.words].join(" ")))
+    // Apps a bot can act in come before places it can only look things up.
+    .sort((a, b) => Number(managed(b.name)) - Number(managed(a.name)));
+  const onShow = shelves
+    .filter((shelf) => section === "All" || section === shelf)
+    .map((shelf) => {
+      const list = goods.filter((g) => g.shelf === shelf);
+      const short =
+        section === "All" && !search.trim() && list.length > preview + 1;
+      return [
+        shelf,
+        short ? list.slice(0, preview) : list,
+        list.length,
+      ] as const;
+    })
+    .filter(([, list]) => list.length);
   return (
     <div className="connections">
-      {target ? (
+      {panel ? (
+        <ConnectedApps
+          key={panel}
+          initial={initial}
+          bots={bots}
+          selected={panel}
+          choose={choose}
+          close={() => choose("")}
+          direct={(name) => {
+            const { url } = official.find((e) => e.name === name)!;
+            const group = groups.find((g) => g[0].url === url);
+            choose("");
+            if (group) manage(group);
+            else begin("custom", url);
+          }}
+        />
+      ) : target ? (
         <Manager
           key={
             target.bot + ":" + bots[target.bot].generation + ":" + target.grant
@@ -362,7 +586,7 @@ export function Integrations({
         <>
           {error && <small role="alert">{error}</small>}
           {notice && <small role="status">{notice}</small>}
-          {groups.length > 0 && (
+          {icons.length > 0 && (
             <button
               className="installed-summary"
               onClick={() => {
@@ -371,13 +595,20 @@ export function Integrations({
               }}
             >
               <span>
-                {groups.slice(0, 4).map((g) => {
-                  const Icon = glyphFor(g[0]);
-                  return <Icon key={signature(g[0])} />;
-                })}
+                {icons.slice(0, 4).map((icon) => (
+                  <Fragment key={icon.key}>{icon.logo}</Fragment>
+                ))}
               </span>
-              {groups.length} installed · {accessCount}{" "}
+              {icons.length} installed · {accessCount}{" "}
               {accessCount === 1 ? "bot" : "bots"} with access
+              <ChevronRight />
+            </button>
+          )}
+          {section !== "Advanced" && (
+            <button className="app-row" onClick={() => choose("all")}>
+              <ConnectorLogo provider="custom" url={managedHost} />
+              Connected apps
+              <small>{connectionStatus()}</small>
               <ChevronRight />
             </button>
           )}
@@ -390,7 +621,7 @@ export function Integrations({
             />
           </label>
           <div className="market-tabs">
-            {["All", "Installed", "Official", "Local & custom"].map((item) => (
+            {["All", "Installed", ...shelves].map((item) => (
               <button
                 key={item}
                 aria-pressed={section === item}
@@ -400,21 +631,41 @@ export function Integrations({
               </button>
             ))}
           </div>
-          {section === "Installed" && !installed.length && (
-            <small>
-              {search
-                ? "No matching integrations."
-                : "No connectors installed yet."}
-            </small>
-          )}
+          {section === "Installed" &&
+            !installed.length &&
+            !managedMatches.length && (
+              <small>
+                {search
+                  ? "No matching integrations."
+                  : "No connectors installed yet."}
+              </small>
+            )}
           {(section === "All" || section === "Installed") &&
-            !!installed.length && (
+            (installed.length > 0 || managedMatches.length > 0) && (
               <>
                 <h4>Installed</h4>
                 <div className="market-grid">
+                  {managedMatches.map((app) => (
+                    <button
+                      key={app.id}
+                      className="connection"
+                      onClick={() => choose(app.id)}
+                    >
+                      <Mark name={app.name} />
+                      <span>
+                        <b>{app.name}</b>
+                        <small>Composio · {app.labels.join(", ")}</small>
+                        <small>
+                          {app.botIds.length
+                            ? app.botIds.map((id) => bots[id].name).join(", ")
+                            : "No bots have access"}
+                        </small>
+                      </span>
+                      <ChevronRight />
+                    </button>
+                  ))}
                   {installed.map((group) => {
                     const item = group[0];
-                    const Icon = glyphFor(item);
                     const statuses = new Set(group.map((g) => g.status));
                     const summary =
                       statuses.size === 1
@@ -428,7 +679,10 @@ export function Integrations({
                         key={signature(item)}
                         onClick={() => manage(group)}
                       >
-                        <Icon />
+                        <ConnectorLogo
+                          provider={item.provider}
+                          url={item.url}
+                        />
                         <span>
                           <b>{title(item)}</b>
                           <small
@@ -454,85 +708,55 @@ export function Integrations({
                 </div>
               </>
             )}
-          {section !== "Installed" && (
-            <>
-              <h4>Discover</h4>
-              <div className="market-grid">
-                {section !== "Local & custom" &&
-                  services.map(([name, endpoint, description]) => {
-                    const existing = groups.find(
-                      (g) =>
-                        g[0].provider === "custom" && g[0].url === endpoint,
-                    );
-                    const Icon = glyphs[name];
-                    return (
-                      <button
-                        key={name}
-                        className="connection"
-                        onClick={() =>
-                          existing
-                            ? manage(existing)
-                            : begin("custom", endpoint)
-                        }
-                      >
-                        <Icon />
-                        <span>
-                          {name}
-                          <small title={endpoint}>{description}</small>
-                        </span>
-                        <span className="catalog-action">
-                          {existing ? "Manage" : "Add"}
-                        </span>
-                      </button>
-                    );
-                  })}
-                {offerComposio && (
-                  <button
-                    className="connection"
-                    onClick={() => begin("custom", managedHost)}
-                  >
-                    <Plug />
-                    <span>
-                      Composio
-                      <small>
-                        Optional managed connection · Bring your own account
-                      </small>
-                    </span>
-                    <span className="catalog-action">Add</span>
-                  </button>
+          {section !== "Installed" &&
+            onShow.map(([shelf, list, total]) => (
+              <div key={shelf} role="group" aria-label={shelf}>
+                <h4>{shelf}</h4>
+                {notes[shelf] && !search.trim() && (
+                  <small className="shelf-note">{notes[shelf]}</small>
                 )}
-                {shown.map((k) => {
-                  const c = catalog[k],
-                    Icon = c.icon;
-                  const existing =
-                    k !== "custom" &&
-                    k !== "grafana" &&
-                    groups.find((g) => g[0].provider === k);
-                  return (
+                <div className="market-grid">
+                  {list.map(({ key, name, about, logo, group, open }) => (
                     <button
-                      key={k}
+                      key={key}
                       className="connection"
-                      onClick={() => (existing ? manage(existing) : begin(k))}
+                      onClick={() =>
+                        group && !managed(name) ? manage(group) : open()
+                      }
                     >
-                      <Icon />
+                      {logo}
                       <span>
-                        {c.name}
-                        <small title={c.source}>{c.detail}</small>
+                        {name}
+                        {(connected.includes(name) ||
+                          linked.some((a) => a.name === name)) && (
+                          <small className="health" data-ready="true">
+                            Account connected
+                          </small>
+                        )}
+                        <small>{about}</small>
                       </span>
                       <span className="catalog-action">
-                        {existing ? "Manage" : "Add"}
+                        {group || linked.some((a) => a.name === name)
+                          ? "Manage"
+                          : "Add"}
                       </span>
                     </button>
-                  );
-                })}
-              </div>
-              {!offerComposio &&
-                !shown.length &&
-                (section === "Local & custom" || !services.length) && (
-                  <small>No matching catalog entries.</small>
+                  ))}
+                </div>
+                {total > list.length && (
+                  <button className="more" onClick={() => sectionTo(shelf)}>
+                    See all {total}
+                    <ChevronRight />
+                  </button>
                 )}
-            </>
-          )}
+              </div>
+            ))}
+          {section !== "Installed" &&
+            !onShow.length &&
+            !(
+              section === "All" &&
+              (installed.length || managedMatches.length)
+            ) && <small>Nothing here matches “{search.trim()}”.</small>}
         </>
       )}
     </div>
@@ -553,15 +777,17 @@ function Manager({
 }) {
   const bot = target.bot,
     profile = bots[bot];
+  const [credential, setCredential] = useState("");
   const [extra, include] = useState<string[]>([]);
   const allBots = target.allBots ?? true;
   const [accessRevision, reloadAccess] = useState(0);
-  const { items, refresh, error, routes } = useIntegrations(
+  const { items, accounts, refresh, error, routes, redirect } = useIntegrations(
     bot,
     true,
     profile.generation,
   );
-  const [authorization, setAuthorization] = useState(""),
+  const [page, openPage] = useState<{ url: string; opened: boolean }>(),
+    [values, fill] = useState<Values>({}),
     [selected, pick] = useState(target.grant ?? ""),
     [account, labelAccount] = useState(""),
     [url, setUrl] = useState(target.url),
@@ -578,9 +804,12 @@ function Manager({
   const provider = record?.provider ?? target.provider;
   const managed =
     provider === "custom" && managedConnection(record?.url ?? url);
-  const form = formFor(record);
-  const docsSearch = form?.[4] === "query";
-  const listRegions = form?.[4] === "empty";
+  const entry = provider === "custom" ? listed(record?.url ?? url) : undefined;
+  const label = record?.account_alias ?? account.trim();
+  const signed =
+    !!entry?.account &&
+    accounts.some((a) => a.url === entry.url && a.label === label);
+  const fields = provider === "custom" ? fieldsFor(record) : undefined;
   const current = provider && catalog[provider];
   const [others, available] = useState<Access[]>([]);
   useEffect(() => {
@@ -605,7 +834,8 @@ function Manager({
   const active = tools.find((t) => t.name === tool);
   const pending = useRef(0);
   function reset() {
-    setAuthorization("");
+    openPage(undefined);
+    fill({});
     pending.current++;
     update(false);
     setBusy("");
@@ -627,36 +857,36 @@ function Manager({
     display("");
     note("");
     try {
-      if (action === "authorizeLinear") {
+      if (action === "signIn") {
         const result = await api(bot, {
           action,
-          account_alias: record?.account_alias ?? account.trim(),
-          generation: profile.generation,
+          url: entry?.url,
+          account_alias: label,
+          token: entry?.account?.method ? credential : undefined,
         });
-        if (n === pending.current) setAuthorization(result.url);
+        if (n === pending.current && !result.connected) openPage(result);
         return;
       }
       let args;
       if (action === "read" && provider === "custom") {
         try {
-          args = docsSearch
-            ? { query }
-            : listRegions
-              ? {}
-              : JSON.parse(query || "{}");
+          args = JSON.parse(
+            fields ? encode(record!, fields, values) : query || "{}",
+          );
         } catch {
           throw Error("Check the JSON input before running this tool.");
         }
       }
+      const adding = action === "install" || action === "add";
       const data = await api(bot, {
         action,
         account_alias: record?.account_alias ?? account.trim(),
-        allBots: action === "install" && allBots,
+        allBots: adding && allBots,
         generation: profile.generation,
         id: record?.id,
         revision: record?.revision,
         provider,
-        url: url.trim(),
+        url: record && action === "signOut" ? record.url : url.trim(),
         tool,
         pin: active?.fingerprint,
         query,
@@ -667,19 +897,22 @@ function Manager({
       if (action === "inspect") {
         secret("");
         found(data.tools);
-        const suggested = official.find((entry) => entry[1] === url)?.[3];
         setTool(
-          data.tools.find((t: Tool) => t.name === suggested)?.name ??
-            data.tools[0].name,
+          (
+            data.tools.find((t: Tool) => t.name === entry?.prefer) ??
+            data.tools.find((t: Tool) => /search|find/.test(t.name)) ??
+            data.tools[0]
+          ).name,
         );
       } else if (action === "read") display(data.output);
+      else if (action === "signOut") note("Signed out of " + entry?.name + ".");
       else {
         const item: Item | undefined = data.items.find((i: Item) =>
           record
             ? i.id === record.id
             : (i.account_alias ?? "") === account.trim() &&
               i.provider === provider &&
-              (!tool || i.tool === tool) &&
+              (!(tool || entry?.tool) || i.tool === (tool || entry?.tool)) &&
               (!url ||
                 i.url === new URL(url.trim()).href ||
                 i.url === new URL(url.trim()).origin),
@@ -698,7 +931,7 @@ function Manager({
         if (!item)
           throw Error("Refresh Marketplace to check this installation.");
         const failed: string[] = data.skipped ?? [];
-        if (action === "install" && !item.enabled)
+        if (adding && !item.enabled)
           throw Error(
             "This connector is disabled. Open Installed to review access.",
           );
@@ -710,7 +943,7 @@ function Manager({
           throw Error(
             "A different version is installed. Review its update before granting access.",
           );
-        if (action === "install" && !allBots) {
+        if (adding && !allBots) {
           for (const id of extra) {
             try {
               const response = await api(id, {
@@ -747,18 +980,22 @@ function Manager({
             ? "Access disabled."
             : action === "repair"
               ? "Configuration restored. Run a read to verify it."
-              : action === "install"
-                ? allBots
-                  ? "Installed for all eligible bots. New bots will inherit access."
-                  : "Installed for " +
-                    [
-                      profile.name,
-                      ...extra
-                        .map((id) => bots[id].name)
-                        .filter((name) => !failed.includes(name)),
-                    ].join(", ") +
-                    ". Run a read to verify it."
-                : "Updated for " + profile.name + ".",
+              : action === "renew"
+                ? "Now using the new version."
+                : adding && entry
+                  ? `Added for ${allBots ? "all your bots" : [profile.name, ...extra.map((id) => bots[id].name).filter((name) => !failed.includes(name))].join(", ")}. Try it here, or start a chat message with “Use ${entry.name}”.`
+                  : adding
+                    ? allBots
+                      ? "Installed for all eligible bots. New bots will inherit access."
+                      : "Installed for " +
+                        [
+                          profile.name,
+                          ...extra
+                            .map((id) => bots[id].name)
+                            .filter((name) => !failed.includes(name)),
+                        ].join(", ") +
+                        ". Run a read to verify it."
+                    : "Updated for " + profile.name + ".",
         );
       }
     } catch (e) {
@@ -768,6 +1005,7 @@ function Manager({
         setBusy("");
         secret("");
       }
+      setCredential("");
       await refresh();
     }
   }
@@ -777,7 +1015,77 @@ function Manager({
       secret("");
     }
   }, [record?.enabled, record?.revision]);
+  // The person is in their browser now. Notice as soon as they come back.
+  useEffect(() => {
+    if (!page) return;
+    if (signed) {
+      openPage(undefined);
+      fail("");
+      return;
+    }
+    const timer = setInterval(() => void refresh(), 1500);
+    const expiry = setTimeout(() => {
+      openPage(undefined);
+      fail("Sign-in timed out. Start again to reconnect.");
+    }, 600000);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(expiry);
+    };
+  }, [page, signed]);
+  const looked = useRef(false);
+  useEffect(() => {
+    if (!signed || record) looked.current = false;
+    else if (!looked.current && !busy) {
+      looked.current = true;
+      void run("inspect");
+    }
+  }, [signed, record, busy]);
   const locked = !!busy || profile.generation === undefined;
+  // Who may use it. For a library service this comes after using it.
+  const using = record && (
+    <label>
+      Using as
+      <select
+        disabled={locked || updating}
+        value={bot}
+        onChange={(e) => {
+          const id = e.target.value;
+          const grant = others.find((r) => r.id === id);
+          if (grant?.grant_id)
+            change({
+              bot: id,
+              provider: record.provider,
+              url: record.url,
+              grant: grant.grant_id,
+            });
+        }}
+      >
+        <option value={bot}>{profile.name}</option>
+        {others
+          .filter((r) => r.grant_id && r.same_pin)
+          .map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+      </select>
+    </label>
+  );
+  const scope = record && (
+    <>
+      <small className="access-scope">
+        Disabling or removing this integration affects only {profile.name}.
+        Other bots keep their access.
+      </small>
+      <BotAccess
+        key={record.revision}
+        bot={bot}
+        item={record}
+        changed={() => reloadAccess((n) => n + 1)}
+      />
+    </>
+  );
   return (
     <>
       {error && <small role="alert">{error}</small>}
@@ -791,15 +1099,27 @@ function Manager({
       ) : (
         current && (
           <>
-            <h3>
-              {official.find(
-                ([, endpoint]) => endpoint === (record?.url ?? url),
-              )?.[0] ?? current.name}
+            <h3 className="connector-heading">
+              <ConnectorLogo provider={provider} url={record?.url ?? url} />
+              {record && entry ? title(record) : (entry?.name ?? current.name)}
             </h3>
-            <small>
-              {current.source} · {routeName(routes[provider!])}
-            </small>
-            <p>{current.detail}</p>
+            {entry ? (
+              <>
+                <small>{host(entry.url)} · Read only</small>
+                <p>
+                  {entry.about}. Posse sends the tool inputs directly to{" "}
+                  {entry.name}. Results can go to the bot’s model and appear in
+                  chat.
+                </p>
+              </>
+            ) : (
+              <>
+                <small>
+                  {current.source} · {routeName(routes[provider!])}
+                </small>
+                <p>{current.detail}</p>
+              </>
+            )}
             {!record ? (
               <fieldset className="grant-picker">
                 <legend>Bot access</legend>
@@ -858,67 +1178,112 @@ function Manager({
                   {allBots
                     ? "Compatible bots get access automatically. Bots you disabled stay off."
                     : "Choose which bots can use this tool."}{" "}
-                  Each bot may need its own sign-in.
+                  {!entry
+                    ? "Each bot may need its own sign-in."
+                    : entry.account && "The bots you allow share one sign-in."}
                 </small>
               </fieldset>
             ) : (
-              <label>
-                Using as
-                <select
-                  disabled={locked || updating}
-                  value={bot}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    const grant = others.find((r) => r.id === id);
-                    if (grant?.grant_id)
-                      change({
-                        bot: id,
-                        provider: record.provider,
-                        url: record.url,
-                        grant: grant.grant_id,
-                      });
-                  }}
-                >
-                  <option value={bot}>{profile.name}</option>
-                  {others
-                    .filter((r) => r.grant_id && r.same_pin)
-                    .map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
+              !entry && using
             )}
-            {(updating ? url : (record?.url ?? url)) === linear && (
-              <>
-                <small>
-                  Linear · Read only. Authorize this bot, then inspect and run
-                  one read within five minutes.
-                </small>
-                <button
-                  disabled={locked}
-                  onClick={() => void run("authorizeLinear")}
-                >
-                  Connect Linear
-                </button>
-                {authorization && (
+            {signed && (
+              <small className="account-state">
+                Connected{label ? " · " + label : ""} · Signing out disconnects
+                all bots using this account.
+                {entry?.account?.method === "google"
+                  ? " Remove access in your Google Account to revoke the project grant."
+                  : entry?.account?.method === "github"
+                    ? " Revoke the token separately on GitHub."
+                    : ""}
+              </small>
+            )}
+            {signed && !record && (
+              <button disabled={!!busy} onClick={() => void run("signOut")}>
+                Sign out
+              </button>
+            )}
+            {record && entry?.account && (
+              <button
+                disabled={!!busy}
+                onClick={() =>
+                  change({
+                    bot,
+                    provider: "custom",
+                    url: entry.url,
+                    allBots: false,
+                  })
+                }
+              >
+                Add another action or account
+              </button>
+            )}
+            {entry?.account && !signed && (
+              <div className="service-login">
+                {entry.account.method === "google" && (
                   <>
-                    <a href={authorization} target="_blank" rel="noreferrer">
-                      Continue to Linear
-                    </a>
-                    <details>
-                      <summary>Open in another browser</summary>
-                      <input
-                        aria-label="Linear authorization link"
-                        readOnly
-                        value={authorization}
-                        onFocus={(e) => e.target.select()}
-                      />
-                    </details>
+                    <small>
+                      In Google Cloud, enable the {entry.name} API, configure
+                      consent and add yourself as a test user if needed. Create
+                      a Web application OAuth client with this redirect URI and
+                      paste its downloaded JSON below.
+                    </small>
+                    <code>{redirect}</code>
+                    <small>Requested scope · {entry.account.scope}</small>
                   </>
                 )}
-              </>
+                {entry.account.note && <small>{entry.account.note}</small>}
+                {entry.account.method && (
+                  <small>
+                    Posse encrypts credentials with the Mac keychain when
+                    available. Otherwise they last for this session.
+                  </small>
+                )}
+                {entry.account.method && (
+                  <label>
+                    {entry.account.method === "google"
+                      ? "OAuth client JSON"
+                      : "GitHub fine-grained token"}
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      disabled={!!busy}
+                      value={credential}
+                      onChange={(e) => setCredential(e.target.value)}
+                    />
+                  </label>
+                )}
+
+                <button
+                  className={page ? undefined : "white"}
+                  disabled={
+                    !!busy || (!!entry.account.method && !credential.trim())
+                  }
+                  onClick={() => void run("signIn")}
+                >
+                  {busy === "signIn"
+                    ? "Opening…"
+                    : entry.account.method === "github"
+                      ? "Check token and connect"
+                      : page
+                        ? "Open the page again"
+                        : "Sign in to " + entry.name}
+                </button>
+                {page && (
+                  <small role="status">
+                    {page.opened
+                      ? `Finish signing in to ${entry.name} in your browser. This page moves on by itself.`
+                      : "Open this link in your browser to sign in."}
+                  </small>
+                )}
+                {page && !page.opened && (
+                  <input
+                    aria-label="Sign-in link"
+                    readOnly
+                    value={page.url}
+                    onFocus={(e) => e.target.select()}
+                  />
+                )}
+              </div>
             )}
             {managed && (
               <small>
@@ -928,7 +1293,83 @@ function Manager({
                 use a dedicated key. Only tools marked read-only are eligible.
               </small>
             )}
-            {!record || updating ? (
+            {!record && entry ? (
+              <>
+                {signed && busy === "inspect" && (
+                  <small role="status">Looking at what it can do…</small>
+                )}
+                {signed && !!tools.length && (
+                  <fieldset className="grant-picker tool-choice">
+                    <legend>What bots can do with it</legend>
+                    {tools.map((t) => (
+                      <label key={t.name}>
+                        <input
+                          type="radio"
+                          name="tool"
+                          checked={tool === t.name}
+                          disabled={!!busy}
+                          onChange={() => setTool(t.name)}
+                        />
+                        <span>
+                          {readable(t.name, entry.name)}
+                          <small>
+                            {t.description.split(/(?<=\.)\s|\n/)[0]}
+                          </small>
+                        </span>
+                      </label>
+                    ))}
+                  </fieldset>
+                )}
+                {entry.account && !page && (
+                  <details>
+                    <summary>Use a second account</summary>
+                    <label>
+                      Account label
+                      <input
+                        placeholder="Work"
+                        autoComplete="off"
+                        disabled={!!busy}
+                        maxLength={40}
+                        value={account}
+                        onChange={(e) => {
+                          labelAccount(e.target.value);
+                          found([]);
+                          setTool("");
+                          looked.current = false;
+                        }}
+                      />
+                    </label>
+                  </details>
+                )}
+                {signed && issue && (
+                  <button disabled={!!busy} onClick={() => void run("inspect")}>
+                    Try again
+                  </button>
+                )}
+                <div className="actions">
+                  <button disabled={!!busy} onClick={() => exit()}>
+                    Cancel
+                  </button>
+                  <button
+                    className={entry.account && !signed ? undefined : "white"}
+                    disabled={
+                      locked ||
+                      !routes.custom ||
+                      (!!entry.account && (!signed || !active))
+                    }
+                    onClick={() => void run(entry.account ? "install" : "add")}
+                  >
+                    {busy === "add" || busy === "install"
+                      ? "Adding…"
+                      : allBots
+                        ? "Add for all bots"
+                        : extra.length
+                          ? "Add for " + (extra.length + 1) + " bots"
+                          : "Add for " + profile.name}
+                  </button>
+                </div>
+              </>
+            ) : !record || updating ? (
               <>
                 {!record &&
                   (provider === "custom" || provider === "grafana") && (
@@ -943,7 +1384,6 @@ function Manager({
                         onChange={(e) => {
                           labelAccount(e.target.value);
                           secret("");
-                          setAuthorization("");
                           found([]);
                           setTool("");
                         }}
@@ -968,7 +1408,6 @@ function Manager({
                       value={url}
                       onChange={(e) => {
                         secret("");
-                        setAuthorization("");
                         setUrl(e.target.value);
                         found([]);
                         setTool("");
@@ -1063,19 +1502,27 @@ function Manager({
               </>
             ) : (
               <>
-                <small>
-                  {record.account_alias && record.account_alias + " · "}
-                  {record.url || "Local"} · {record.tool} · {record.route}
-                </small>
-                <div className="desk-tools">
-                  <strong>{record.status}</strong>
-                  <button
-                    aria-label="Refresh integration"
-                    onClick={() => void refresh()}
-                  >
-                    <RefreshCw />
-                  </button>
-                </div>
+                {(!entry ||
+                  !record.enabled ||
+                  record.status === "Repair needed") && (
+                  <>
+                    {!entry && (
+                      <small>
+                        {record.account_alias && record.account_alias + " · "}
+                        {record.url || "Local"} · {record.tool} · {record.route}
+                      </small>
+                    )}
+                    <div className="desk-tools">
+                      <strong>{record.status}</strong>
+                      <button
+                        aria-label="Refresh integration"
+                        onClick={() => void refresh()}
+                      >
+                        <RefreshCw />
+                      </button>
+                    </div>
+                  </>
+                )}
                 {provider === "grafana" && (
                   <small>
                     Use a dedicated Viewer token. Credentials stay in memory
@@ -1083,164 +1530,175 @@ function Manager({
                     end provider access.
                   </small>
                 )}
-                <small className="access-scope">
-                  Disabling or removing this integration affects only{" "}
-                  {profile.name}. Other bots keep their access.
-                </small>
-                <BotAccess
-                  key={record.revision}
-                  bot={bot}
-                  item={record}
-                  changed={() => reloadAccess((n) => n + 1)}
-                />
+                {!entry && scope}
                 {record.issue && !issue && record.enabled && (
                   <small role="alert">{record.issue}</small>
                 )}
-                {record.enabled && record.status !== "Repair needed" && (
-                  <>
-                    {provider === "grafana" && (
-                      <label>
-                        Service account token
-                        <input
-                          autoComplete="off"
-                          type="password"
-                          value={token}
-                          placeholder={
-                            record.status === "Sign in"
-                              ? "Enter token"
-                              : "Leave empty to use this session"
-                          }
-                          onChange={(e) => secret(e.target.value)}
-                        />
-                      </label>
-                    )}
-                    {provider === "custom" && (
-                      <label>
-                        {managed
-                          ? "Composio API key"
-                          : "Bearer token (optional)"}
-                        <input
-                          key={record.revision}
-                          autoComplete="off"
-                          type="password"
-                          value={token}
-                          placeholder={
-                            record.authenticated
-                              ? "Using this bot’s session"
-                              : "Use a dedicated read token"
-                          }
-                          onChange={(e) => secret(e.target.value)}
-                        />
-                        <small>
-                          Kept in memory for this bot until restart, update or
-                          disable. Revoke at the provider to end access there.
-                        </small>
-                      </label>
-                    )}
-                    {docsSearch ? (
-                      <label>
-                        Search {form?.[0]}
-                        <input
-                          value={query}
-                          maxLength={200}
-                          onChange={(e) => edit(e.target.value)}
-                        />
-                      </label>
-                    ) : listRegions ? (
-                      <small>
-                        {form?.[2]}. No input is sent from this chat.
-                      </small>
-                    ) : provider === "custom" ? (
-                      <label>
-                        Tool input (JSON)
-                        <textarea
-                          value={query}
-                          rows={3}
-                          placeholder="{}"
-                          onChange={(e) => edit(e.target.value)}
-                        />
-                      </label>
-                    ) : (
-                      provider !== "clock" && (
+                {record.enabled &&
+                  record.status !== "Repair needed" &&
+                  !(entry && record.status === "Sign in") && (
+                    <>
+                      {provider === "grafana" && (
                         <label>
-                          Search query
+                          Service account token
                           <input
-                            value={query}
-                            maxLength={200}
+                            autoComplete="off"
+                            type="password"
+                            value={token}
                             placeholder={
-                              provider === "docs"
-                                ? "Responses API"
-                                : provider === "learn"
-                                  ? "Azure"
-                                  : "All dashboards"
+                              record.status === "Sign in"
+                                ? "Enter token"
+                                : "Leave empty to use this session"
                             }
+                            onChange={(e) => secret(e.target.value)}
+                          />
+                        </label>
+                      )}
+                      {provider === "custom" && !entry && (
+                        <label>
+                          {managed
+                            ? "Composio API key"
+                            : "Bearer token (optional)"}
+                          <input
+                            key={record.revision}
+                            autoComplete="off"
+                            type="password"
+                            value={token}
+                            placeholder={
+                              record.authenticated
+                                ? "Using this bot’s session"
+                                : "Use a dedicated read token"
+                            }
+                            onChange={(e) => secret(e.target.value)}
+                          />
+                          <small>
+                            Kept in memory for this bot until restart, update or
+                            disable. Revoke at the provider to end access there.
+                          </small>
+                        </label>
+                      )}
+                      {fields ? (
+                        <ToolFields
+                          fields={fields}
+                          values={values}
+                          set={fill}
+                          disabled={!!busy}
+                        />
+                      ) : provider === "custom" ? (
+                        <label>
+                          Tool input (JSON)
+                          <textarea
+                            value={query}
+                            rows={3}
+                            placeholder="{}"
                             onChange={(e) => edit(e.target.value)}
                           />
                         </label>
-                      )
-                    )}
-                    <button
-                      className="white"
-                      disabled={
-                        locked ||
-                        record.status === "Reading" ||
-                        (docsSearch && !query.trim()) ||
-                        (record.status === "Sign in" && !token)
-                      }
-                      onClick={() => void run("read")}
-                    >
-                      {busy === "read"
-                        ? "Reading…"
-                        : provider === "clock"
-                          ? "Read time"
-                          : provider === "custom"
-                            ? "Run once"
-                            : provider === "learn"
-                              ? "Search Microsoft Learn"
-                              : provider === "docs"
-                                ? "Search docs"
-                                : "Search dashboards"}
-                    </button>
-                    {result && (
-                      <div className="receipt">
-                        <small>
-                          Result from {title(record)} · Review before sharing
-                        </small>
-                        <pre>{result}</pre>
-                        {add && (
-                          <button onClick={() => add(result)}>
-                            Add to message
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </>
-                )}
+                      ) : (
+                        provider !== "clock" && (
+                          <label>
+                            Search query
+                            <input
+                              value={query}
+                              maxLength={200}
+                              placeholder={
+                                provider === "docs"
+                                  ? "Responses API"
+                                  : provider === "learn"
+                                    ? "Azure"
+                                    : "All dashboards"
+                              }
+                              onChange={(e) => edit(e.target.value)}
+                            />
+                          </label>
+                        )
+                      )}
+                      <button
+                        className="white"
+                        disabled={
+                          locked ||
+                          record.status === "Reading" ||
+                          (!!fields && !ready(fields, values)) ||
+                          (record.status === "Sign in" && !token)
+                        }
+                        onClick={() => void run("read")}
+                      >
+                        {busy === "read"
+                          ? "Reading…"
+                          : provider === "clock"
+                            ? "Read time"
+                            : provider === "custom"
+                              ? entry
+                                ? "Try it"
+                                : "Run once"
+                              : provider === "learn"
+                                ? "Search Microsoft Learn"
+                                : provider === "docs"
+                                  ? "Search docs"
+                                  : "Search dashboards"}
+                      </button>
+                      {result && (
+                        <div className="receipt">
+                          <small>
+                            {entry
+                              ? "From " + title(record)
+                              : `Result from ${title(record)} · Review before sharing`}
+                          </small>
+                          <pre>{result}</pre>
+                          {add && (
+                            <button onClick={() => add(result)}>
+                              Add to message
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
                 {record.status === "Repair needed" && (
                   <small>
                     The local settings changed. Repair restores the approved
                     configuration and clears the saved session.
                   </small>
                 )}
+                {entry && (
+                  <>
+                    {using}
+                    {scope}
+                  </>
+                )}
                 <div className="actions">
                   {record.status === "Repair needed" && (
                     <button onClick={() => void run("repair")}>Repair</button>
                   )}
-                  <button
-                    disabled={locked}
-                    onClick={() => {
-                      update(true);
-                      setUrl(record.url);
-                      found([]);
-                      setTool("");
-                      display("");
-                      secret("");
-                      note("");
-                      fail("");
-                    }}
-                  >
-                    Review update
-                  </button>
+                  {signed && (
+                    <button
+                      disabled={locked}
+                      onClick={() => void run("signOut")}
+                    >
+                      Sign out
+                    </button>
+                  )}
+                  {entry ? (
+                    <button disabled={locked} onClick={() => void run("renew")}>
+                      Update
+                    </button>
+                  ) : (
+                    <button
+                      disabled={locked}
+                      onClick={() => {
+                        update(true);
+                        setUrl(record.url);
+                        found([]);
+                        setTool("");
+                        display("");
+                        secret("");
+                        note("");
+                        fail("");
+                      }}
+                    >
+                      Review update
+                    </button>
+                  )}
                   <button
                     disabled={
                       (locked && busy !== "read") ||
@@ -1295,14 +1753,10 @@ export function ToolTurn({
   const { items, error } = useIntegrations(bot, true, generation);
   const [text, edit] = useState(draft),
     [query, search] = useState(""),
+    [values, fill] = useState<Values>({}),
     [busy, setBusy] = useState(false),
     [issue, fail] = useState("");
-  const options = items.filter(
-    (i) =>
-      i.enabled &&
-      (i.provider !== "custom" || i.status === "Verified") &&
-      ["Ready to check", "Verified"].includes(i.status),
-  );
+  const options = items.filter((i) => usable(i));
   const requested = draft.toLowerCase();
   const attempted = useRef("");
   useEffect(() => {
@@ -1318,17 +1772,11 @@ export function ToolTurn({
     };
   }, [bot, requested, choice]);
   const matches = options.filter(
-    (i) =>
-      requested.includes(catalog[i.provider].name.toLowerCase()) ||
-      (i.provider === "custom" &&
-        official.some(
-          ([label, url]) =>
-            i.url === url && requested.includes(label.toLowerCase()),
-        )),
+    (i) => !!service(i) && requested.includes(service(i)!.toLowerCase()),
   );
   const destination = (i: Item) =>
     title(i) +
-    (i.provider === "custom" || i.provider === "grafana"
+    ((i.provider === "custom" && !listed(i.url)) || i.provider === "grafana"
       ? " · " + new URL(i.url).hostname
       : "");
   const selected = options.find((i) => i.revision === choice);
@@ -1339,8 +1787,16 @@ export function ToolTurn({
       select(match);
     }
   }, [match, choice]);
-  const guided = formFor(selected);
-  const encoded = selected ? toolQuery(selected, query) : "";
+  const entry =
+    selected?.provider === "custom" ? listed(selected.url) : undefined;
+  const fields =
+    selected?.provider === "custom" ? fieldsFor(selected) : undefined;
+  const encoded = !selected
+    ? ""
+    : fields
+      ? encode(selected, fields, values)
+      : query.trim();
+  const longest = selected?.provider === "custom" ? 1000 : 200;
   async function run() {
     if (!selected || busy) return;
     setBusy(true);
@@ -1372,8 +1828,8 @@ export function ToolTurn({
   return (
     <div className="action-card bot-options" aria-label="Review tool access">
       <small>
-        Run one read with this bot’s local model. This answer won’t use memory
-        or chat history. The result stays in this chat.
+        Run one read with this bot’s model. This answer won’t use memory or chat
+        history. The result stays in this chat.
       </small>
       {choice && !selected && options.length > 0 && (
         <small role="alert">
@@ -1388,6 +1844,7 @@ export function ToolTurn({
           onChange={(e) => {
             select(e.target.value);
             search("");
+            fill({});
           }}
         >
           <option value="" disabled>
@@ -1407,36 +1864,47 @@ export function ToolTurn({
       )}
       {selected && (
         <>
-          <small>
-            {selected.tool} · {catalog[selected.provider].detail}
-          </small>
-          {guided && (
+          {entry ? (
             <small>
-              {guided[2]} · {new URL(guided[1]).hostname}
+              {entry.about}. Only what you put in the boxes goes to{" "}
+              {host(entry.url)}.
+            </small>
+          ) : (
+            <small>
+              {selected.tool} · {catalog[selected.provider].detail}
             </small>
           )}
-          {selected.provider === "custom" && !guided && (
+          {selected.provider === "custom" && !fields && (
             <small>
               Send JSON to {selected.url}. Only enter search inputs. These are
               stored with the run. Never include sign-in details.
             </small>
           )}
-          {selected.provider !== "clock" && guided?.[4] !== "empty" && (
-            <input
+          {fields ? (
+            <ToolFields
+              fields={fields}
+              values={values}
+              set={fill}
               disabled={busy}
-              placeholder={
-                selected.provider === "custom" && !guided
-                  ? '{"query":"…"}'
-                  : "Search sent to this service"
-              }
-              value={query}
-              maxLength={200}
-              onChange={(e) => search(e.target.value)}
             />
+          ) : (
+            selected.provider !== "clock" && (
+              <input
+                disabled={busy}
+                placeholder={
+                  selected.provider === "custom"
+                    ? '{"query":"…"}'
+                    : "Search sent to this service"
+                }
+                value={query}
+                maxLength={longest}
+                onChange={(e) => search(e.target.value)}
+              />
+            )
           )}
-          {encoded.length > 200 && (
+          {encoded.length > longest && (
             <small>
-              Shorten the search by {encoded.length - 200} characters.
+              Shorten the search by {encoded.length - longest} characters.
             </small>
           )}
           <textarea
@@ -1453,8 +1921,8 @@ export function ToolTurn({
               text.trim().startsWith("/") ||
               (selected.provider !== "clock" &&
                 (!encoded ||
-                  encoded.length > 200 ||
-                  (guided?.[4] === "query" && !query.trim())))
+                  encoded.length > longest ||
+                  (!!fields && !ready(fields, values))))
             }
             onClick={() => void run()}
           >

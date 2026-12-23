@@ -58,7 +58,7 @@ export async function testTasks({
     ).json()
   ).id;
   await page.reload();
-  await page.getByText("Local · Automatic").waitFor();
+  await page.locator(".model-chip", { hasText: "Qwen 2.5" }).waitFor();
   const note = await send(bot, "/save Reykjavík checklist");
   assert.equal((await call("counts")).review, 1);
   await page
@@ -93,7 +93,7 @@ export async function testTasks({
   const dot = page.locator("button.row[data-update]", { hasText: "Atlas" });
   await settle(false);
   await page.locator('[data-placement="main"]').first().click();
-  await page.getByPlaceholder("Message Chief of Staff").waitFor();
+  await page.getByLabel("Message Chief of Staff").waitFor();
   await page.waitForTimeout(4500);
   assert.equal(await dot.count(), 0);
   // One that finishes while the chat is closed keeps its dot until opened.
@@ -114,13 +114,13 @@ export async function testTasks({
   await call("read", { bot, through: -1 }, 400);
   await call("read", { bot: "nobody", through }, 400);
   await atlas.click();
-  await page.getByPlaceholder("Message Atlas").waitFor();
+  await page.getByLabel("Message Atlas").waitFor();
   await settle(false);
   await page.locator('[data-placement="main"]').first().click();
   await page.waitForTimeout(4500);
   assert.equal(await dot.count(), 0);
   await page.reload();
-  await page.getByText("Local · Automatic").waitFor();
+  await page.locator(".model-chip", { hasText: "Qwen 2.5" }).waitFor();
   await page.waitForTimeout(1500);
   assert.equal(await dot.count(), 0);
   // The menu can clear it too, without opening the chat.

@@ -1,9 +1,10 @@
 import { useState } from "react";
-const swatches = {
+export const swatches = {
   Pearl: "#fafafa",
   Slate: "#92949c",
   Rose: "#ff477f",
   Coral: "#ff6458",
+  Ember: "#e4774f",
   Apricot: "#ff9739",
   Honey: "#ffbf33",
   Mint: "#39da99",
@@ -16,7 +17,10 @@ const swatches = {
 export function Palette({
   color,
   change,
+  brief,
 }: {
+  // One row: the named colors, then a dot for any other.
+  brief?: boolean;
   color?: string | null;
   change: (c: string | null) => void;
 }) {
@@ -39,6 +43,18 @@ export function Palette({
       localStorage.avatarColors = JSON.stringify(next);
     } catch {}
   }
+  const other = (
+    <input
+      aria-label="Custom color"
+      title="Any color"
+      type="color"
+      data-picked={
+        (color && !Object.values(swatches).includes(color)) || undefined
+      }
+      value={color ?? "#9571ff"}
+      onChange={(e) => custom(e.target.value)}
+    />
+  );
   return (
     <div className="palette" role="group" aria-label="Avatar color">
       <div>
@@ -53,38 +69,37 @@ export function Palette({
             onClick={() => change(value)}
           />
         ))}
+        {brief && other}
       </div>
-      <div>
-        <input
-          aria-label="Custom color"
-          type="color"
-          value={color ?? "#9571ff"}
-          onChange={(e) => custom(e.target.value)}
-        />
-        <input
-          aria-label="Hex color"
-          key={color}
-          placeholder="#RRGGBB"
-          defaultValue={color ?? ""}
-          maxLength={7}
-          pattern="#[a-fA-F0-9]{6}"
-          onChange={(e) => {
-            if (/^#[a-f0-9]{6}$/i.test(e.target.value)) custom(e.target.value);
-          }}
-        />
-        {recent.map((c) => (
-          <button
-            key={c}
-            type="button"
-            style={{ background: c }}
-            aria-label={"Recent " + c}
-            onClick={() => change(c)}
+      {!brief && (
+        <div>
+          {other}
+          <input
+            aria-label="Hex color"
+            key={color}
+            placeholder="#RRGGBB"
+            defaultValue={color ?? ""}
+            maxLength={7}
+            pattern="#[a-fA-F0-9]{6}"
+            onChange={(e) => {
+              if (/^#[a-f0-9]{6}$/i.test(e.target.value))
+                custom(e.target.value);
+            }}
           />
-        ))}
-        <button type="button" onClick={() => change(null)}>
-          Reset
-        </button>
-      </div>
+          {recent.map((c) => (
+            <button
+              key={c}
+              type="button"
+              style={{ background: c }}
+              aria-label={"Recent " + c}
+              onClick={() => change(c)}
+            />
+          ))}
+          <button type="button" onClick={() => change(null)}>
+            Reset
+          </button>
+        </div>
+      )}
     </div>
   );
 }

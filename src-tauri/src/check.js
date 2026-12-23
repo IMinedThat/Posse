@@ -42,13 +42,28 @@ window.addEventListener("DOMContentLoaded", async () => {
     progress(bot);
     await wait(() =>
       document
-        .querySelector("header")
-        ?.textContent.includes("Local · Automatic"),
+        .querySelector('[aria-label="Review model and connection"]')
+        ?.textContent.includes("Qwen 2.5"),
     );
     await wait(() =>
       document.querySelector(".chat-name")?.textContent.includes(bot),
     );
     progress("avatar " + bot);
+    // Reports only. Older systems can't listen, and nothing here may ask for
+    // the microphone. The pauses let the voice list load and the title be seen.
+    speechSynthesis.getVoices();
+    await new Promise((r) => setTimeout(r, 500));
+    progress(
+      "calls " +
+        isSecureContext +
+        " " +
+        !!navigator.mediaDevices?.getUserMedia +
+        " " +
+        !!document.querySelector('[aria-label="Start voice call"]') +
+        " " +
+        speechSynthesis.getVoices().filter((v) => v.localService).length,
+    );
+    await new Promise((r) => setTimeout(r, 200));
     document.querySelector('[aria-label="Show details"]')?.click();
     await wait(() => document.querySelector("header .face svg"));
     document.title = "Typing " + bot;

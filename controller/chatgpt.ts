@@ -1,0 +1,350 @@
+import {
+  accessToken,
+  beginLogin,
+  cancelLogin,
+  endLogin,
+  loginState,
+} from "./chatgpt-login.ts";
+import { PlanError } from "./claude.ts";
+import {
+  codexModels,
+  codexSignedIn,
+  codexSignout,
+  codexTurn,
+} from "./codex-login.ts";
+import { Catalog, CatalogError } from "./providers.ts";
+import {
+  openaiMessage,
+  type Extras,
+  type Message,
+  type Usage,
+} from "./inference.ts";
+import { openPage } from "./pages.ts";
+import { use } from "./relay.ts";
+
+// A ChatGPT plan answers through OpenAI's own service for apps. A sign-in from
+// before that ran through Codex. It keeps working until the person continues
+// with ChatGPT.
+const testing = () => process.env.TEST_WORKSPACE === "1";
+// Checks run against a stand-in on this computer, never a real plan.
+export const standIn = () =>
+  (testing() &&
+    /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.TEST_PLAN ?? "") &&
+    process.env.TEST_PLAN) ||
+  undefined;
+export async function chatgptStatus() {
+  if (standIn())
+    return {
+      subscription: true,
+      codex: false,
+      signing: false,
+      chatgptNote: "",
+    };
+  const { direct, signing, trouble } = await loginState();
+  const codex = !direct && (await codexSignedIn());
+  return {
+    subscription: direct || codex,
+    codex,
+    signing,
+    chatgptNote: trouble,
+  };
+}
+export async function chatgptSignin(origin: string) {
+  if (process.platform !== "darwin" || testing()) return 400;
+  try {
+    if (await openPage(await beginLogin(origin))) return 202;
+  } catch {}
+  cancelLogin("Your browser didn’t open. Try again.");
+  return 503;
+}
+export async function chatgptSignout() {
+  try {
+    await endLogin();
+    await codexSignout();
+    return 200;
+  } catch {
+    return 503;
+  }
+}
+export async function manageUsage() {
+  if (process.platform !== "darwin" || testing()) return 400;
+  return (await openPage("https://chatgpt.com/settings/usage")) ? 200 : 503;
+}
+
+// One request with the person's pass. A pass can end early, so a refused one
+// is renewed once.
+async function ask(path: string, signal: AbortSignal, body?: object) {
+  const place = standIn();
+  let token = place ? "stand-in" : await accessToken();
+  for (let again = true; ; again = false) {
+    const response = await fetch(
+      (place ?? "https://api.openai.com") + "/v1" + path,
+      {
+        method: body ? "POST" : "GET",
+        redirect: "error",
+        signal,
+        headers: {
+          authorization: "Bearer " + token,
+          ...(body && { "content-type": "application/json" }),
+        },
+        body: body && JSON.stringify(body),
+      },
+    );
+    if (response.status !== 401 || !again || place) return response;
+    await response.body?.cancel().catch(() => {});
+    token = await accessToken(token);
+  }
+}
+type Problem = { code?: string; param?: string };
+function problem(error?: Problem | null, status?: number) {
+  const code = error?.code ?? "";
+  if (code.endsWith("usage_limit_exceeded") || status === 429)
+    return new PlanError(
+      "You’ve reached a limit on your ChatGPT plan, or the one set for Posse. See Manage usage in Settings, under Accounts. This message was not retried.",
+    );
+  if (code === "subscription_sharing_user_not_eligible")
+    return new PlanError(
+      "OpenAI doesn’t let this ChatGPT account use its plan in other apps. Choose another connection.",
+    );
+  if (
+    code === "model_not_found" ||
+    (code === "subscription_sharing_unsupported_capability" &&
+      error?.param === "model")
+  )
+    return new PlanError(
+      "Your ChatGPT plan doesn’t offer this model. Choose another from the model menu.",
+    );
+  // Chosen on purpose, so it is never dropped without a word.
+  if (
+    /access_program/.test(code) ||
+    error?.param?.startsWith("access_programs")
+  )
+    return new PlanError(
+      "OpenAI didn’t allow that Cyber access level with this model. Choose Standard or another model from the model menu.",
+    );
+  if (error?.param?.startsWith("input"))
+    return new PlanError(
+      "This model couldn’t open what you attached. Choose another model, or paste the text instead.",
+    );
+  if (status === 401)
+    return new PlanError(
+      "ChatGPT didn’t accept the sign-in. Sign in again in Settings, under Accounts, then resend.",
+    );
+  if (status === 403)
+    return new PlanError(
+      "OpenAI didn’t allow this request. Check Posse under Manage usage in Settings, Accounts.",
+    );
+  if (status === 503 || /_unavailable$/.test(code))
+    return new PlanError(
+      "ChatGPT is busy right now. Try again shortly. This message was not retried.",
+    );
+  return Error("ChatGPT turn failed");
+}
+async function* events(body: ReadableStream<Uint8Array>) {
+  const decoder = new TextDecoder();
+  let rest = "";
+  for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
+    rest += decoder.decode(chunk, { stream: true });
+    const lines = rest.split("\n");
+    rest = lines.pop()!;
+    for (const line of lines)
+      if (line.startsWith("data:"))
+        try {
+          yield JSON.parse(line.slice(5));
+        } catch {}
+  }
+}
+// What a model or its workspace turned down, so it isn't offered again.
+const refused = new Map<string, Set<"web" | "tools" | "effort">>();
+const longest = 12;
+export async function chatgptTurn(
+  model: string,
+  messages: Message[],
+  signal: AbortSignal,
+  write: (part: string) => void,
+  { tools = [], web, quick, effort, cyber, doing = () => {} }: Extras = {},
+) {
+  if (!standIn() && !(await loginState()).direct)
+    return codexTurn(model, messages, signal, write);
+  const limit = AbortSignal.any([signal, AbortSignal.timeout(300000)]);
+  const without = refused.get(model) ?? new Set();
+  refused.set(model, without);
+  const input: object[] = messages
+    .filter((m) => m.role !== "system")
+    .map(openaiMessage);
+  const total: Usage = { input: 0, output: 0, cached: 0 };
+  let text = "",
+    aside = "",
+    round = 0,
+    // Where the last words came from. A new place starts a new paragraph.
+    place = "";
+  const say = (from: string, part: string) => {
+    if (text && place !== from && !/\n\s*$/.test(text)) part = "\n\n" + part;
+    place = from;
+    text += part;
+    write(part);
+  };
+  // Each pass is one request. The plan keeps nothing in between, so whatever
+  // the model asked for and found goes along with the next one.
+  for (;;) {
+    const offered = [
+      ...(web && !without.has("web") ? [{ type: "web_search" }] : []),
+      ...(tools.length && !without.has("tools")
+        ? [
+            {
+              type: "namespace",
+              name: "posse",
+              description:
+                "Tools enabled for this bot. Follow each tool’s limits.",
+              tools: tools.map(({ name, description, parameters }) => ({
+                type: "function",
+                name,
+                description,
+                parameters,
+              })),
+            },
+          ]
+        : []),
+    ];
+    const response = await ask("/responses", limit, {
+      model,
+      instructions: messages
+        .filter((m) => m.role === "system")
+        .map((m) => m.content)
+        .join("\n\n"),
+      input,
+      store: false,
+      stream: true,
+      ...(offered.length && {
+        tools: offered,
+        ...(round >= longest && { tool_choice: "none" }),
+      }),
+      ...((quick || effort) &&
+        !without.has("effort") && {
+          reasoning: { effort: quick ? "low" : effort },
+        }),
+      ...(cyber && { access_programs: { cyber } }),
+    });
+    if (!response.ok || !response.body) {
+      const { error } = await response.json().catch(() => ({}));
+      const about = String(error?.param ?? "");
+      const part = about.startsWith("reasoning")
+        ? "effort"
+        : !about.startsWith("tool")
+          ? undefined
+          : offered[Number(/\d+/.exec(about)?.[0] ?? 0)]?.type === "web_search"
+            ? "web"
+            : "tools";
+      // Not every model or workspace allows everything. Answer without it.
+      if (response.status === 400 && part && !without.has(part)) {
+        without.add(part);
+        continue;
+      }
+      throw problem(error, response.status);
+    }
+    // Remarks on the way to an answer aren't the answer.
+    const remarks = new Set<string>();
+    const items: Record<string, any>[] = [];
+    let finished = false;
+    for await (const event of events(response.body)) {
+      const { type, item } = event;
+      if (type === "response.output_item.added") {
+        if (item?.phase === "commentary") remarks.add(item.id);
+        if (item?.type === "web_search_call") doing("Searching the web…");
+        if (item?.type === "function_call") {
+          const tool = tools.find((t) => t.name === item.name);
+          doing(
+            tool?.service
+              ? "Checking " + tool.service + "…"
+              : "Looking back in this chat…",
+          );
+        }
+      } else if (type === "response.output_item.done") items.push(item);
+      else if (type === "response.output_text.delta") {
+        if (remarks.has(event.item_id)) aside += event.delta;
+        else say(event.item_id, event.delta);
+      } else if (type === "response.refusal.delta")
+        say(event.item_id, event.delta);
+      else if (type === "response.failed") throw problem(event.response?.error);
+      else if (type === "error") throw problem(event.error ?? event);
+      else if (type === "response.incomplete") break;
+      else if (type === "response.completed") {
+        finished = true;
+        const u = event.response?.usage;
+        if (u) {
+          total.input += u.input_tokens;
+          total.output += u.output_tokens;
+          total.cached += u.input_tokens_details?.cached_tokens ?? 0;
+        }
+        break;
+      }
+    }
+    const asked = items.filter((item) => item?.type === "function_call");
+    if (finished && asked.length && round++ < longest) {
+      input.push(
+        ...items,
+        ...(await Promise.all(
+          asked.map(async (item) => {
+            let args: unknown;
+            try {
+              args = JSON.parse(item.arguments || "{}");
+            } catch {}
+            return {
+              type: "function_call_output",
+              call_id: item.call_id,
+              output: (await use(tools, item.name, args, limit)).output,
+            };
+          }),
+        )),
+      );
+      continue;
+    }
+    if (finished && !text.trim() && aside.trim()) say("aside", aside);
+    if (finished && text.trim()) return total.input ? total : undefined;
+    throw text
+      ? new PlanError(
+          "ChatGPT stopped before finishing this reply. Ask it to continue.",
+        )
+      : problem();
+  }
+}
+
+// Which models this plan offers, the usual one first. No message is sent.
+export async function chatgptModels() {
+  if (!standIn() && !(await loginState()).direct) return codexModels();
+  const response = await ask("/models", AbortSignal.timeout(15000));
+  if (!response.ok)
+    throw new CatalogError(
+      [401, 403].includes(response.status)
+        ? "access"
+        : response.status === 429
+          ? "limited"
+          : "unavailable",
+    );
+  const { models } = (await response.json()) as {
+    models?: {
+      slug?: unknown;
+      visibility?: unknown;
+      display_name?: unknown;
+      description?: unknown;
+      supported_reasoning_levels?: { effort?: unknown }[] | null;
+      default_reasoning_level?: unknown;
+      available_access_programs?: { cyber?: unknown } | null;
+    }[];
+  };
+  const catalog = new Catalog();
+  for (const m of models ?? [])
+    if (m?.visibility === "list")
+      // Its own display name is often just the id again.
+      catalog.add(
+        m.slug,
+        m.display_name === m.slug ? undefined : m.display_name,
+        m.description,
+        {
+          efforts: m.supported_reasoning_levels?.map?.((x) => x?.effort),
+          usual: m.default_reasoning_level,
+          cyber: m.available_access_programs?.cyber,
+        },
+      );
+  return catalog.models();
+}

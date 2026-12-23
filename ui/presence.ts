@@ -2,6 +2,14 @@
 // title, inspector and thread all read from here, so they can't disagree.
 export type Signal = "" | "review" | "working" | "computer";
 export type Presence = { signal: Signal; label: string; stale: boolean };
+// What a bot's face shows beyond its mark.
+export type Feeling =
+  | "asleep"
+  | "stuck"
+  | "writing"
+  // During a voice call.
+  | "listening"
+  | "talking";
 type Turn = {
   status: string;
   detail?: string;
@@ -181,6 +189,8 @@ export function presence({
       );
     case "working":
       return show("working", turn?.text ? "Writing a reply" : "Thinking");
+    case "reviewing":
+      return show("working", "Reviewing the call");
     case "approval":
     case "running":
       return show("working", "Working");
@@ -188,6 +198,13 @@ export function presence({
   if (failed && Object.hasOwn(endings, failed))
     return show("review", endings[failed]);
   return group ? show("working", "Working in a group") : show("", "");
+}
+
+// Read from the label, so the face never says something the words don't.
+export function feeling({ signal, label }: Presence): Feeling | undefined {
+  if (signal === "review" && label !== "Review needed") return "stuck";
+  if (label === "Team paused") return "asleep";
+  if (label === "Writing a reply") return "writing";
 }
 
 // Losing the connection says nothing about the work itself.

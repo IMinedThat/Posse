@@ -1,9 +1,11 @@
+import { included } from "../controller/providers.ts";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { step, stuck, teamwork, type Team } from "./presence.ts";
 type Bot = { id: string; name: string; auth: string };
 export type TeamWork = {
   bots: Bot[];
+  face: (bot: string) => ReactNode;
   act: (body: object) => Promise<boolean>;
   busy: boolean;
   error: string;
@@ -17,7 +19,7 @@ const named = (bots: Bot[]) => (id: string) =>
 // it in that bot's chat.
 function Steps({
   team,
-  work: { bots, act, busy, remaining, jump },
+  work: { bots, face, act, busy, remaining, jump },
   summary,
 }: {
   team: Team;
@@ -36,6 +38,7 @@ function Steps({
         const status = step(team, i, name);
         const text = (
           <>
+            {i < last && face(s.bot)}
             <b>{who}</b>
             <small data-problem={stuck(s.status) || undefined}>{status}</small>
             {i < last && <span>{s.text}</span>}
@@ -91,7 +94,7 @@ function Steps({
                   {bots
                     .filter(
                       (b) =>
-                        b.auth === "none" &&
+                        included(b.auth) &&
                         b.id !== s.bot &&
                         b.id !== team.steps[last].bot,
                     )

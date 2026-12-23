@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { outcome } from "./cadence.ts";
+import { outcome } from "../controller/cadence.ts";
 type Turn = { prompt: string; text: string; status: string; detail: string };
 export function mask(text: string) {
   return text

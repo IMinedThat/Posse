@@ -1,5 +1,10 @@
-import { ArrowUpRight, Inbox, MessageCircleQuestion } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type MouseEvent, type ReactNode } from "react";
+import {
+  ArrowUpRight,
+  ChevronDown,
+  Inbox,
+  MessageCircleQuestion,
+} from "lucide-react";
 import { Activity, type Schedule } from "./routines.tsx";
 import type { Task } from "./tasks.tsx";
 import type { Team } from "./presence.ts";
@@ -13,6 +18,11 @@ export function ActivityPane({
   bot,
   team,
   work,
+  about,
+  answering,
+  mark,
+  level,
+  choose,
   inbox,
   latest,
   decisions,
@@ -26,6 +36,12 @@ export function ActivityPane({
   bot: string;
   team?: Team;
   work: TeamWork;
+  about?: string;
+  answering: string;
+  mark: ReactNode;
+  // How long it thinks, when the person chose.
+  level?: string;
+  choose: (e: MouseEvent<HTMLElement>) => void;
   inbox: number;
   latest: string;
   decisions: Decision[];
@@ -66,10 +82,42 @@ export function ActivityPane({
       ))}
       {open && progress}
       {work.error && <small role="alert">{work.error}</small>}
+      {about && <About text={about} />}
       <Activity {...{ bot, latest, jump, reveal, edit }}>
         {computer}
+        <button
+          className="runs-on"
+          title="Choose what answers"
+          onClick={choose}
+        >
+          Runs on
+          <span>
+            {mark}
+            {answering}
+            {level && <small>{level}</small>}
+          </span>
+          <ChevronDown />
+        </button>
         {!open && progress}
       </Activity>
+    </>
+  );
+}
+
+function About({ text }: { text: string }) {
+  const [open, expand] = useState(false);
+  const long = text.length > 150 || text.split("\n").length > 4;
+  return (
+    <>
+      <h5>About</h5>
+      <div className="about" data-open={open || !long || undefined}>
+        <p>{text}</p>
+        {long && (
+          <button aria-expanded={open} onClick={() => expand(!open)}>
+            {open ? "Show less" : "Show more"}
+          </button>
+        )}
+      </div>
     </>
   );
 }

@@ -1,4 +1,5 @@
 import { transaction } from "./database.ts";
+import { includedAuth } from "./providers.ts";
 
 export function reorder(
   ids: string[],
@@ -43,11 +44,13 @@ export async function layout(id: string, input: Record<string, unknown>) {
     }
     if (input.op === "feature") {
       await c.query(
-        "UPDATE roster_settings SET featured=$1, revision=revision+1",
-        [settings.featured === id ? null : id],
+        "UPDATE roster_settings SET featured=$1,revision=revision+1 WHERE featured IS DISTINCT FROM $1",
+        [id],
       );
       return 200;
     }
+    // The main bot keeps its place until another bot takes the role.
+    if (settings.featured === id) return 409;
     const folder = input.folder;
     if (
       folder !== undefined &&
@@ -82,11 +85,9 @@ export async function layout(id: string, input: Record<string, unknown>) {
         [target.category, id],
       );
     const featured =
-      settings.featured === id
-        ? null
-        : target.id && settings.featured === target.id && !input.after
-          ? id
-          : settings.featured;
+      target.id && settings.featured === target.id && !input.after
+        ? id
+        : settings.featured;
     const previous = {
       order: ids,
       id,
@@ -127,6 +128,9 @@ export async function lifecycle(id: string, input: Record<string, unknown>) {
       (rows[0].lifecycle === "active") === (state === "active")
     )
       return 409;
+    // Replace the main bot before deleting it. Pausing or archiving keeps the
+    // role, so restoring the bot brings it back.
+    if (state === "deleted" && settings.featured === id) return 424;
     return transition(
       c,
       [id],
@@ -139,6 +143,14 @@ export async function lifecycle(id: string, input: Record<string, unknown>) {
 }
 
 type Client = import("pg").PoolClient;
+// The only bot in an empty list becomes the main one. An owner who runs several
+// bots without a main one keeps that choice.
+export async function claimMain(c: Client, id: string) {
+  await c.query(
+    "UPDATE roster_settings SET featured=$1 WHERE featured IS NULL AND NOT EXISTS(SELECT FROM conversations WHERE lifecycle='active' AND id<>$1)",
+    [id],
+  );
+}
 export async function groupAction(
   input: Record<string, unknown>,
   shared: (id: string) => boolean,
@@ -245,7 +257,7 @@ async function transition(
     const changed = await c.query(
       `WITH stopped AS (
       UPDATE runs SET status=CASE WHEN status='review' THEN 'denied' ELSE 'cancelled' END
-      WHERE conversation=$1 AND id::text=$2 AND status IN ('queued','running','review') AND auth='none' AND tool_request IS NULL AND (file_grant IS NULL OR status='review') RETURNING id,status)
+      WHERE conversation=$1 AND id::text=$2 AND status IN ('queued','running','review') AND auth IN ${includedAuth} AND tool_request IS NULL AND (file_grant IS NULL OR status='review') RETURNING id,status)
       INSERT INTO events(run,kind,value) SELECT id,status,'Stopped when deleting bot' FROM stopped`,
       [ids[0], stop],
     );
@@ -266,15 +278,12 @@ async function transition(
         await c.query("DELETE FROM devices WHERE conversation=$1", [id]);
         await c.query("DELETE FROM sources WHERE conversation=$1", [id]);
       }
-      await c.query(
-        "UPDATE roster_settings SET featured=NULL WHERE featured=$1",
-        [id],
-      );
     }
     await c.query("UPDATE conversations SET lifecycle=$2 WHERE id=$1", [
       id,
       state,
     ]);
+    if (state === "active") await claimMain(c, id);
   }
   return 200;
 }

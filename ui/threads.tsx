@@ -114,9 +114,11 @@ export function SideChat({
   close,
   revision,
   generation,
+  plan,
 }: {
   scope: string;
   bot: string;
+  plan: boolean;
   side: Side;
   select: (side: Side) => void;
   close: () => void;
@@ -235,7 +237,9 @@ export function SideChat({
       ) : (
         <h3>Side chat</h3>
       )}
-      <small>Local only · Uses this thread and the selected exchange.</small>
+      <small>
+        {!plan && "Local only · "}Uses this thread and the selected exchange.
+      </small>
       {!id && side.anchor && !rewind && (
         <label>
           <input
@@ -243,7 +247,7 @@ export function SideChat({
             checked={review}
             onChange={(e) => second(e.target.checked)}
           />
-          Review with a different local model
+          Get an independent review
         </label>
       )}
       {!id && review && (
@@ -282,7 +286,8 @@ export function SideChat({
                 running: "Thinking",
                 cancelled: "Stopped",
                 interrupted: "Interrupted. Ask again.",
-                error: "Couldn’t finish. Check the local model and ask again.",
+                error:
+                  "Couldn’t finish. Check this bot’s connection and ask again.",
               }[t.status] ?? (t.reply ? "" : t.status)}
             </small>
           )}
@@ -319,7 +324,7 @@ export function SideChat({
             write("");
           } catch {
             fail(
-              "Check the bot’s local model and wait for any active reply to finish.",
+              "Check this bot’s connection and wait for any active reply to finish.",
             );
           } finally {
             lock(false);

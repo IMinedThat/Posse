@@ -42,8 +42,6 @@ if [ "$(uname)" = Darwin ]; then
   node deploy/release/channel.mjs "$app" || block "release update channel mismatch"
   node deploy/mac/rust-notices.mjs --verify "$app/Contents/Resources" || block "Rust notice inventory failed"
   node deploy/mac/npm-notices.mjs --verify "$app/Contents/Resources" || block "npm notice inventory failed"
-  python3 -I deploy/mac/models.py --verify "$app/Contents/Resources" || block "local inference inventory failed"
-  python3 -I deploy/mac/python-notices.py --signed "$app/Contents/Resources" || block "Python notices failed"
   python3 -I deploy/mac/tools.py --signed "$app/Contents/Resources" || block "Mac tool notices failed"
   python3 -I deploy/release/privacy.py "$app" || block "application metadata check failed"
   python3 -I lab/mac-native.py --check "$app" || block "native architecture review failed"

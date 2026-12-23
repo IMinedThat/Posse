@@ -1,13 +1,18 @@
 /* A compact conversation rail and a persistent bot profile frame the thread. */
 :root:not([data-appearance="light"]) [data-live] {
   --canvas: #121212;
-  --rail: #0b0b0b;
-  --paper: #232323;
-  --composer: #232323;
-  --mine: #424242;
-  --selected: #252525;
-  --hairline: #181818;
+  --rail: #0d0d0d;
+  --paper: #1f1f1f;
+  --composer: #1c1c1c;
+  --mine: #ececee;
+  --mine-ink: #161616;
+  --selected: #262626;
+  --hairline: #1d1d1d;
+  --rim: #f5f5f51c;
+  --raised: linear-gradient(#242424, #1c1c1c);
   --muted: #aaa;
+  --bot-accent: #4a83ea;
+  --review-text: #f9b04a;
 }
 [data-live] .search[hidden] {
   display: none;
@@ -17,49 +22,57 @@
   gap: 8px;
 }
 [data-live] .new-chat > button,
-[data-live] .details:not(.room-details) .bar button[aria-label="Hide details"],
-[data-live] .direct header button[aria-label="Share"],
-[data-live] .direct .chat-name {
-  background: var(--paper);
-  color: inherit;
-  border: 1px solid var(--edge, #ffffff09);
-  border-radius: 28px;
-  height: 34px;
-  padding: 7px;
+[data-live] .details:not(.room-details) .bar button,
+[data-live] .details .mail-link,
+[data-live] .direct header > button:not(.model) {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   justify-content: center;
   align-items: center;
+  color: var(--ink-soft);
+  background: var(--paper);
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 0.5px var(--rim);
 }
 [data-live] .new-chat > button:hover,
-[data-live] .direct header button:hover,
+[data-live] .details:not(.room-details) .bar button:hover,
+[data-live] .details .mail-link:hover,
+[data-live] .direct header > button:not(.model):hover,
 [data-live] .profile-id:hover {
   background: var(--selected, #333);
 }
 [data-live] .bar {
-  height: 52px;
+  height: 60px;
   color: var(--ink-soft);
 }
 [data-live] .chief {
   position: relative;
-  padding: 5px 7px 6px;
-  margin: 12px auto 0;
-  width: 96px;
-  border-radius: 12px;
-  gap: 3px;
+  padding: 8px 7px 6px;
+  margin: 4px auto 0;
+  width: 112px;
+  border-radius: 14px;
+  gap: 6px;
 }
 .chief-star {
   position: absolute;
-  top: 48px;
-  right: 13px;
+  top: 49px;
+  right: 22px;
   border-radius: 50%;
-  background: #eda533;
-  border: 2px solid var(--rail);
-  padding: 3px;
+  background: #f0a03c;
+  box-shadow: 0 0 0 2.5px var(--rail);
+  padding: 5px;
 }
 .chief-star svg {
   display: block;
   color: white;
-  width: 9px;
-  height: 9px;
+  width: 10px;
+  height: 10px;
+}
+/* The large face and the title already say who is open. */
+[data-live] .chief.active:not(:hover) {
+  background: none;
 }
 .chief > span:last-child {
   white-space: nowrap;
@@ -69,21 +82,26 @@
 }
 [data-live] .section-title {
   text-transform: none;
-  font-size: 13px;
+  font-size: 12px;
+  line-height: 16px;
   letter-spacing: 0;
   font-weight: 500;
-  margin-top: 14px;
+  padding: 6px 9px;
+  margin: 8px 0 0;
 }
 [data-live] .row {
-  height: 56px;
+  height: 54px;
+  margin-bottom: 4px;
+  padding: 9px;
   border-radius: 12px;
   gap: 10px;
+  line-height: 19px;
   font-weight: 500;
 }
 [data-live] .row small {
   font-weight: 400;
   font-size: 13px;
-  margin-top: 2px;
+  margin-top: 0;
 }
 [data-live] .row time {
   display: none;
@@ -106,15 +124,16 @@
 }
 [data-live] footer .market-link {
   order: 2;
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   position: relative;
   padding: 0;
   border-radius: 50%;
+  box-shadow: inset 0 0 0 0.5px var(--rim);
 }
 [data-live] footer :is(.initials, svg) {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   background: var(--paper);
   padding: 8px;
   font-size: 13px;
@@ -128,47 +147,40 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 54px;
+  height: 60px;
+  justify-content: flex-end;
   border: none;
   background: linear-gradient(
     var(--canvas) 35%,
     color-mix(in srgb, var(--canvas) 70%, transparent) 70%,
     transparent
   );
-  gap: 5px;
+  gap: 8px;
 }
-[data-live] .direct header .chat-name {
+[data-live] .direct header > button.chat-name {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  padding: 5px 12px 5px 8px;
-  max-width: 48%;
-  gap: 7px;
+  width: auto;
+  height: 40px;
+  margin: 0;
+  padding: 0 14px 0 8px;
+  max-width: 44%;
+  gap: 8px;
   font-size: 14px;
-  backdrop-filter: blur(16px);
+  border-radius: 20px;
 }
-[data-live] .direct header [aria-label="Share"] {
-  margin-left: auto;
-  padding: 6px 15px;
-  font-size: 14px;
-}
-[data-live] .direct header [aria-label="Search this chat"] {
-  color: var(--muted);
+[data-live] .direct header > :is(.mobile, .model) {
+  margin-right: auto;
 }
 [data-live] .direct header .screen-toggle {
   position: relative;
-  margin-left: auto;
-  padding: 8px;
-  color: var(--ink-soft);
-}
-[data-live] .direct header .screen-toggle + [aria-label="Share"] {
-  margin-left: 0;
 }
 .screen-toggle svg {
   width: 18px;
   height: 18px;
 }
-[data-live] .direct header .screen-toggle[aria-pressed="true"] {
+[data-live] .direct header > .screen-toggle[aria-pressed="true"]:not(.model) {
   background: var(--selected, #333);
   color: var(--ink);
 }
@@ -177,8 +189,8 @@
 .screen-toggle[data-state="paused"]::after {
   content: "";
   position: absolute;
-  top: 5px;
-  right: 4px;
+  top: 7px;
+  right: 6px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -188,13 +200,6 @@
   border-radius: 1px;
   background: var(--review, #f2b04a);
 }
-[data-live] .direct header .local-model {
-  order: -1;
-  max-width: 19%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 [data-live] .direct header .model {
   max-width: 18%;
   text-overflow: ellipsis;
@@ -202,8 +207,8 @@
   white-space: nowrap;
 }
 [data-live] .direct article {
-  padding: 60px max(16px, calc((100% - var(--thread-width, 940px)) / 2)) 10px;
-  scroll-padding-top: 62px;
+  padding: 68px max(16px, calc((100% - var(--thread-width, 940px)) / 2)) 10px;
+  scroll-padding-top: 68px;
   gap: 4px;
 }
 /* 4px inside one speaker's run, 16px when the speaker changes. */
@@ -216,45 +221,128 @@
 }
 [data-live] .direct .turn .mine,
 [data-live] .direct .response .reply {
-  max-width: min(76%, 550px);
-  padding: 8px 13px;
-  border-radius: 17px;
+  max-width: min(80%, 600px);
+  padding: 8px 14px;
+  border-radius: 19px;
+}
+[data-live] .mine {
+  color: var(--mine-ink);
+  background: linear-gradient(
+    var(--mine),
+    color-mix(in srgb, var(--mine) 91%, black)
+  );
+}
+[data-live] .mine .sent-quote {
+  color: inherit;
+}
+[data-live] .direct .response .reply,
+[data-live] .direct .turn .bubble {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+}
+/* Bubbles in one speaker's run tuck into each other. */
+[data-live] .direct .response:has(+ .response) .reply {
+  border-end-start-radius: 6px;
+}
+[data-live] .direct .response + .response .reply {
+  border-start-start-radius: 6px;
 }
 [data-live] .direct .composer {
   width: calc(100% - 32px);
   max-width: var(--thread-width, 940px);
   align-self: center;
-  border: 1px solid var(--edge, #393939);
-  margin: 7px 0 max(13px, env(safe-area-inset-bottom));
-  padding: 6px;
+  border: 1px solid var(--edge, #2e2e2e);
+  margin: 7px 0 max(16px, env(safe-area-inset-bottom));
+  padding: 7px;
+}
+@media (min-width: 681px) {
+  [data-live] .direct .composer > button:not(.model-chip, [role="alert"]) {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+  [data-live] .direct .composer textarea {
+    min-height: 28px;
+    padding: 3px 2px 4px;
+    font-size: 15px;
+  }
+}
+[data-live] .direct .composer > button:not(.model-chip, [role="alert"]) {
+  padding: 0;
+  justify-content: center;
+}
+[data-live]
+  .direct
+  .composer
+  > button:last-child:not(.model-chip, .type-by-voice) {
+  color: var(--mine-ink);
+  background: var(--mine);
+}
+[data-live] .direct .composer > .model-chip {
+  height: 28px;
+  max-width: 34%;
+  padding: 0 6px 0 8px;
+  gap: 6px;
+  color: var(--muted);
+  background: none;
+  border-radius: 14px;
+  font-size: 13px;
+}
+[data-live] .direct .composer > .model-chip:hover {
+  color: var(--ink-soft);
+  background: var(--selected);
+}
+.model-chip small {
+  flex: none;
+  margin: 0;
+  font-size: 12px;
+  opacity: 0.75;
+}
+.model-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-chip svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.model-chip .mark {
+  width: 14px;
+  height: 14px;
 }
 [data-live] .details:not(.room-details) {
   background: var(--canvas);
-  padding: 0 13px;
+  padding: 0 16px;
   border-color: var(--hairline);
 }
 [data-live] .details:not(.room-details) > .bar {
-  height: 52px;
+  height: 60px;
+  margin: 0 -4px;
+  justify-content: space-between;
 }
+/* Beside the settings button. */
 [data-live] .details .mail-link {
-  left: 10px;
+  left: 56px;
   right: auto;
-  top: 10px;
+  top: 12px;
 }
 [data-live] .details .profile-id {
   flex-direction: column;
   justify-content: center;
-  gap: 12px;
+  gap: 14px;
   width: 100%;
   border-radius: 15px;
-  margin-bottom: 9px;
+  margin-bottom: 8px;
 }
 .profile-id .face {
-  width: 64px;
-  height: 68px;
+  width: 76px;
+  height: 76px;
 }
 .profile-id b {
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 500;
   max-width: 100%;
   overflow-wrap: anywhere;
@@ -283,16 +371,84 @@
 [data-live] .profile .desktop-tile {
   width: 100%;
   gap: 10px;
-  margin: 16px 0 0;
-  padding: 7px 8px 7px 15px;
-  background: var(--paper);
-  border-radius: 13px;
+  margin: 8px 0 0;
+  padding: 7px 8px 7px 12px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  border-radius: 12px;
   text-align: left;
   font-size: 14px;
   color: inherit;
 }
 [data-live] .profile .desktop-tile:hover {
   background: var(--selected);
+}
+[data-live] .about {
+  padding: 11px 12px 8px;
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+}
+.about p {
+  max-width: none;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  white-space: pre-line;
+  font-size: 13px;
+  line-height: 18px;
+}
+.about:not([data-open]) p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.about button {
+  margin: 4px auto 0;
+  padding: 3px 9px;
+  color: var(--muted);
+  font-size: 13px;
+}
+[data-live] .profile .runs-on {
+  width: 100%;
+  height: 44px;
+  margin: 8px 0 0;
+  padding: 0 12px;
+  gap: 6px;
+  color: inherit;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  border-radius: 12px;
+  font-size: 14px;
+}
+[data-live] .profile .runs-on:hover {
+  background: var(--selected);
+}
+.runs-on span {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--ink-soft);
+}
+.runs-on span small {
+  margin: 0;
+  color: var(--muted);
+}
+.runs-on svg {
+  flex: none;
+  width: 12px;
+  color: var(--muted);
+}
+.runs-on .mark {
+  width: 14px;
+  height: 14px;
+  color: var(--ink);
 }
 .desktop-tile > svg {
   width: 16px;
@@ -322,8 +478,8 @@
 .decision {
   width: 100%;
   gap: 10px;
-  padding: 10px 12px 10px 15px;
-  border-radius: 13px;
+  padding: 10px 12px;
+  border-radius: 12px;
   text-align: left;
   font-size: 14px;
   font-weight: 500;
@@ -360,15 +516,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-[data-live]
-  .direct
-  header:not(:hover, :focus-within)
-  [aria-label="Search this chat"] {
-  opacity: 0;
-}
 [data-live] .direct header .chat-name .face {
-  width: 21px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
 }
 [data-live] .shade:has(.preferences) {
   backdrop-filter: none;
@@ -392,7 +542,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin: 16px 9px 7px;
+  margin: 16px 12px 7px;
   font-size: 13px;
   text-transform: none;
   min-height: 25px;
@@ -433,8 +583,9 @@
 }
 [data-live] .profile .no-routines,
 .activity-list {
-  border-radius: 13px;
-  background: var(--paper);
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
   padding: 5px 7px;
   overflow: hidden;
 }
@@ -505,7 +656,7 @@
   border-radius: 50%;
 }
 .schedule-line button[aria-checked="true"] {
-  background: var(--bot-accent, #ab7845);
+  background: var(--bot-accent, #4a83ea);
   justify-content: flex-start;
 }
 .activity-list .show-all {
@@ -520,15 +671,15 @@
 }
 @media (min-width: 901px) {
   main[data-live] {
-    --roster: clamp(208px, var(--left-width, 19vw), min(400px, 100vw - 596px));
+    --roster: clamp(208px, var(--left-width, 280px), min(400px, 100vw - 596px));
     --inspector: clamp(
       264px,
-      var(--right-width, 21.5vw),
+      var(--right-width, 320px),
       min(490px, 100vw - var(--roster) - 332px)
     );
   }
   main[data-live]:not(.wide):not([data-docked]) {
-    --roster: clamp(208px, var(--left-width, 26vw), 400px);
+    --roster: clamp(208px, var(--left-width, 280px), 400px);
   }
   [data-live] .direct article {
     font-size: 15px;
@@ -587,19 +738,18 @@
     border-radius: 14px;
     background: var(--control, #242424);
   }
-  [data-live] .direct header .local-model {
-    display: none;
-  }
-  [data-live] .direct header .chat-name {
+  [data-live] .direct header > button.chat-name {
     max-width: 42%;
     left: 44%;
     font-size: 13px;
   }
-  [data-live] .direct header [aria-label="Share"] {
-    padding: 6px 9px;
-    font-size: 12px;
-  }
   [data-live] .direct header [aria-label="Search this chat"] {
+    display: none;
+  }
+}
+/* A phone keeps the box for typing. The same choice is in the details. */
+@media (max-width: 680px) {
+  [data-live] .direct .composer > .model-chip {
     display: none;
   }
 }
@@ -631,24 +781,23 @@
 [data-live] aside:first-child {
   --signal-edge: var(--rail);
 }
-.row.active,
-.chief.active {
+.row.active {
   --signal-edge: var(--selected);
 }
 .chat-name {
   --signal-edge: var(--paper);
 }
 .chat-name .signal {
-  transform: scale(0.8);
+  scale: 0.8;
   transform-origin: 100% 100%;
 }
 .profile-id .signal {
   right: 2px;
-  transform: scale(1.3);
+  scale: 1.3;
 }
 /* The status line borrows its height from the margin so the list stays put. */
 [data-live] .chief {
-  margin-bottom: 23px;
+  margin-bottom: 26px;
 }
 [data-live] .chief:has(small) {
   margin-bottom: 4px;
@@ -689,18 +838,19 @@
 }
 [data-live] .row small {
   color: var(--muted);
-  line-height: 1.32;
+  line-height: 18px;
+}
+[data-live] :is(.row, .chief)[data-status="review"] small {
+  color: var(--review-text);
+  opacity: 1;
 }
 [data-live] .row.active small {
   color: var(--ink-soft);
   opacity: 0.8;
 }
 [data-live] .chief {
-  font-size: 12px;
-}
-[data-live] .chief-star {
-  right: 12px;
-  top: 48px;
+  font-size: 13px;
+  line-height: 18px;
 }
 [data-live] .chief > span:not(.chief-star, .face) {
   max-width: 100%;
@@ -732,14 +882,11 @@
   height: 16px;
 }
 .more-unread[data-direction="up"] {
-  top: 60px;
+  top: 66px;
   bottom: auto;
 }
 .more-unread[data-direction="up"] svg {
   transform: rotate(180deg);
-}
-[data-live] .direct header button.chat-name {
-  color: var(--ink-soft);
 }
 [data-live] .direct header .chat-name b {
   min-width: 0;
@@ -810,7 +957,8 @@
 }
 [data-live] .profile h5 {
   font-size: 13px;
-  margin: 20px 10px 9px;
+  font-weight: 400;
+  margin: 18px 12px 8px;
 }
 [data-live] .profile .entry span {
   min-width: 0;
@@ -853,10 +1001,11 @@
   }
 }
 
-/* Light appearance follows the narrower, quieter layout of the Posse demo. */
+/* Light appearance changes colors only. Both share one layout. */
 :root[data-appearance="light"] [data-live] {
   --paper: #f2f2f3;
   --mine: #242425;
+  --mine-ink: #fff;
   --canvas: #fcfcfc;
   --rail: #f7f7f7;
   --composer: white;
@@ -865,75 +1014,14 @@
   --muted: #656569;
   --hairline: #eeeeef;
   --edge: #e5e5e6;
+  --rim: #00000014;
+  --raised: linear-gradient(#f6f6f7, #f1f1f2);
   --focus-edge: #c2c2c4;
-  --bot-accent: #2487f5;
-  --thread-width: 660px;
-}
-:root[data-appearance="light"] [data-live] .mine {
-  color: white;
-}
-:root[data-appearance="light"] [data-live] .mine .sent-quote {
-  color: #eee;
+  --bot-accent: #2475d8;
+  --review-text: #874608;
 }
 :root[data-appearance="light"] [data-live] .direct .composer {
   box-shadow: 0 2px 12px #0000000a;
-}
-:root[data-appearance="light"] [data-live] .direct .turn .mine,
-:root[data-appearance="light"] [data-live] .direct .response .reply {
-  max-width: min(76%, 445px);
-}
-:root[data-appearance="light"]
-  [data-live]
-  :is(.activity-list, .desktop-tile:not(:hover)) {
-  background: transparent;
-}
-:root[data-appearance="light"] [data-live] .activity-list {
-  padding: 0;
-}
-:root[data-appearance="light"] [data-live] .desktop-tile {
-  padding-left: 8px;
-}
-:root[data-appearance="light"] [data-live] .section-title {
-  font-size: 12px;
-  margin: 12px 0 3px;
-}
-:root[data-appearance="light"] [data-live] .row {
-  height: 49px;
-  gap: 7px;
-}
-:root[data-appearance="light"]
-  [data-live]
-  .row
-  .face:where(:not(.members > *)) {
-  width: 31px;
-  height: 32px;
-}
-:root[data-appearance="light"] [data-live] .row small {
-  font-size: 12px;
-}
-:root[data-appearance="light"] [data-live] .bar {
-  height: 44px;
-}
-:root[data-appearance="light"] [data-live] .new-chat button,
-:root[data-appearance="light"] [data-live] .direct .chat-name,
-:root[data-appearance="light"]
-  [data-live]
-  .details
-  .bar
-  button[aria-label="Hide details"] {
-  background: white;
-  border-color: transparent;
-  box-shadow: 0 1px 5px #00000008;
-}
-@media (min-width: 1100px) {
-  :root[data-appearance="light"] main[data-live].wide {
-    --roster: clamp(208px, var(--left-width, 16.5vw), 400px);
-    --inspector: clamp(
-      264px,
-      var(--right-width, 19vw),
-      min(490px, 100vw - var(--roster) - 332px)
-    );
-  }
 }
 @media (min-width: 641px) {
   [data-live] aside:first-child {
@@ -943,9 +1031,384 @@
 .face[data-symbol] svg {
   transform: none !important;
 }
+/* Heads rest at a slight tilt and straighten when something has their eye. */
+.face > svg {
+  rotate: var(--tilt, -13deg);
+}
+.face[data-symbol] > svg {
+  rotate: -6deg;
+}
+.face[data-symbol][data-look] > svg {
+  rotate: 0deg;
+}
+.face .symbol-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
 .face[data-symbol]:not([data-still]) .symbol-eyes {
   transform: translate(var(--look-x, 0), var(--look-y, 0));
-  transition: transform 110ms ease-out;
+}
+/* These two have little room around the eyes. */
+.face[data-symbol]:is([data-symbol="11"], [data-symbol="12"]):not([data-still])
+  .symbol-eyes {
+  transform: translate(
+    calc(var(--look-x, 0px) * 0.4),
+    calc(var(--look-y, 0px) * 0.4)
+  );
+}
+.face[data-look] .symbol-eyes {
+  rotate: 20deg;
+}
+.face[data-cheer] > svg {
+  rotate: 0deg;
+}
+.face:is([data-cheer], [data-mood="asleep"]) .symbol-eyes {
+  opacity: 0;
+}
+.face[data-symbol][data-mood="asleep"] > svg {
+  rotate: 7deg;
+}
+.face[data-symbol][data-mood="stuck"] > svg {
+  rotate: 10deg;
+}
+/* Doubt narrows one eye. */
+.face[data-mood="stuck"] .symbol-eyes rect:last-child {
+  scale: 1 0.5;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+/* Letters rise past the top corner, clear of the face itself. */
+.snore {
+  position: absolute;
+  left: 80%;
+  bottom: 74%;
+  width: 0;
+  height: 0;
+  color: var(--ink-soft, #bbb);
+  pointer-events: none;
+}
+.snore i {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  font:
+    700 11px/1 ui-rounded,
+    system-ui,
+    sans-serif;
+}
+.snore i:last-child {
+  left: 7px;
+  bottom: 7px;
+  font-size: 8px;
+}
+.profile-id .snore i,
+.greeting .snore i {
+  font-size: 17px;
+}
+:is(.profile-id, .greeting) .snore i:last-child {
+  left: 11px;
+  bottom: 11px;
+  font-size: 12px;
+}
+.face > .lids {
+  position: absolute;
+  inset: 0;
+}
+/* A moving face says "working" by itself. Photos and still faces need the mark. */
+.face[data-mood]:not([data-still], [data-photo])
+  > .signal[data-signal="working"] {
+  opacity: 0;
+}
+.thinking-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12%;
+}
+.thinking-dots i {
+  width: 20%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--bot-accent, currentColor);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .face:not([data-still]) > svg {
+    transition: rotate 90ms linear;
+  }
+  .face[data-symbol]:not([data-still]) > svg {
+    transition: rotate 0.22s ease-out;
+  }
+  .face[data-symbol]:not([data-still]) .symbol-eyes {
+    transition:
+      transform 110ms ease-out,
+      rotate 0.22s ease-out;
+  }
+  .face[data-mood="working"]:not([data-still], [data-look]) {
+    &[data-symbol] > svg {
+      animation: lean 5.2s ease-in-out calc(var(--seed) * -0.9s) infinite;
+    }
+    .symbol-eyes {
+      animation: read 5.2s ease-in-out calc(var(--seed) * -0.9s) infinite;
+    }
+  }
+  .face[data-mood="writing"]:not([data-still], [data-look]) .symbol-eyes {
+    animation: jot 1.3s ease-in-out infinite;
+  }
+  .face[data-mood="asleep"]:not([data-still]) > :is(svg, img) {
+    animation: breathe 3.7s ease-in-out calc(var(--seed, 0) * -0.7s) infinite;
+  }
+  .face:not([data-still]) > .snore i {
+    animation: drift 3.7s ease-out calc(var(--seed, 0) * -0.7s) infinite;
+  }
+  .face:not([data-still]) > .snore i:last-child {
+    animation-delay: calc(var(--seed, 0) * -0.7s - 2.8s);
+  }
+  .face[data-mood="stuck"]:not([data-still]):is([data-symbol], [data-photo])
+    > :is(svg, img) {
+    animation: search 2.7s ease-in-out 2;
+  }
+  .face:not([data-still]) > :is(svg, img) {
+    [data-gesture="cheer"] > & {
+      animation: hop 0.95s ease-in-out;
+    }
+    [data-gesture="wake"] > & {
+      animation: start 0.6s ease-out;
+    }
+    [data-gesture="nod"] > & {
+      animation: nod 0.5s ease-in-out;
+    }
+    [data-gesture="turn"]:is([data-symbol], [data-photo]) > & {
+      animation: turn 0.9s ease-in-out;
+    }
+  }
+  .thinking-dots:not([data-still]) i {
+    animation: bounce 1.1s ease-in-out infinite;
+  }
+  .thinking-dots i:nth-child(2) {
+    animation-delay: 0.14s;
+  }
+  .thinking-dots i:nth-child(3) {
+    animation-delay: 0.28s;
+  }
+  [data-live] .row:is([data-status="working"], [data-status="computer"]) small {
+    color: transparent;
+    background: linear-gradient(
+        100deg,
+        var(--muted) 35%,
+        var(--ink-soft) 50%,
+        var(--muted) 65%
+      )
+      100% 0 / 260% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+    animation: shimmer 2s linear infinite;
+  }
+}
+/* Asleep: a slow breath, with letters floating off. */
+@keyframes breathe {
+  50% {
+    scale: 1.035 0.965;
+    translate: 0 2%;
+  }
+}
+@keyframes drift {
+  0% {
+    opacity: 0;
+    transform: translate(-3px, 5px) scale(0.6);
+  }
+  30%,
+  65% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(3px, -6px) scale(1.05);
+  }
+}
+@keyframes start {
+  22% {
+    translate: 0 -11%;
+    scale: 0.94 1.09;
+  }
+  55% {
+    translate: 0 2%;
+    scale: 1.05 0.95;
+  }
+}
+@keyframes nod {
+  25%,
+  75% {
+    translate: 0 6%;
+    scale: 1.02 0.96;
+  }
+  50% {
+    translate: 0 0;
+  }
+}
+@keyframes turn {
+  25%,
+  75% {
+    scale: 0.08 1.03;
+  }
+  50% {
+    scale: 1 1.03;
+  }
+}
+@keyframes search {
+  25% {
+    rotate: -13deg;
+  }
+  75% {
+    rotate: 13deg;
+  }
+}
+@keyframes jot {
+  0%,
+  100% {
+    translate: -8px 9px;
+  }
+  20%,
+  52% {
+    translate: -2px 12px;
+  }
+  36% {
+    translate: 1px 7px;
+  }
+  78% {
+    translate: 9px 9px;
+  }
+}
+/* Two lines read across, then a look up to think about them. */
+@keyframes read {
+  0%,
+  100% {
+    translate: -9px 3px;
+  }
+  22% {
+    translate: 9px 3px;
+  }
+  28% {
+    translate: -9px 8px;
+  }
+  52% {
+    translate: 9px 8px;
+  }
+  62%,
+  84% {
+    translate: 4px -9px;
+  }
+}
+@keyframes lean {
+  0%,
+  100% {
+    rotate: -4deg;
+  }
+  50% {
+    rotate: 4deg;
+  }
+  64%,
+  84% {
+    rotate: -10deg;
+  }
+}
+@keyframes hop {
+  14% {
+    translate: 0 6%;
+    scale: 1.1 0.88;
+  }
+  36% {
+    translate: 0 -14%;
+    scale: 0.95 1.06;
+  }
+  56% {
+    translate: 0 3%;
+    scale: 1.07 0.93;
+  }
+  74% {
+    translate: 0 -5%;
+    scale: 0.99 1.02;
+  }
+}
+@keyframes bounce {
+  0%,
+  60%,
+  100% {
+    translate: 0 25%;
+    opacity: 0.55;
+  }
+  28% {
+    translate: 0 -55%;
+    opacity: 1;
+  }
+}
+/* The bot list folded down to faces. */
+[data-live] .new-chat > .fold {
+  display: none;
+}
+@media (min-width: 901px) {
+  [data-live] .new-chat > .fold {
+    display: flex;
+  }
+  main[data-live][data-rail]:is(.wide, :not(.wide)) {
+    --roster: 88px;
+    .divider.left {
+      display: none;
+    }
+    #create-chat {
+      left: 12px;
+    }
+    > aside:first-child > .bar {
+      flex-direction: column;
+      justify-content: flex-start;
+      height: auto;
+      padding-top: 18px;
+      gap: 16px;
+    }
+    .new-chat {
+      flex-direction: column;
+    }
+    .chief {
+      width: 68px;
+      margin: 12px auto 4px;
+      padding: 4px;
+    }
+    .chief-star {
+      top: 45px;
+      right: 0;
+    }
+    :is(.row > div, .chief > span:not(.face, .chief-star), .chief > small),
+    .roster-section h4:has([aria-expanded="true"]),
+    .account-link > span + span,
+    .manage-section {
+      display: none;
+    }
+    .roster-section .section-title {
+      justify-content: center;
+      font-size: 0;
+      span {
+        margin: 0;
+        font-size: 12px;
+      }
+    }
+    .row {
+      position: relative;
+      width: 54px;
+      margin-inline: auto;
+    }
+    .row[data-update]::after {
+      position: absolute;
+      top: 6px;
+      right: 4px;
+    }
+    footer {
+      flex-direction: column;
+      padding-bottom: 12px;
+    }
+    footer .account-link {
+      flex: none;
+      width: auto;
+    }
+  }
 }
 .bot-menu {
   position: fixed;
@@ -989,7 +1452,7 @@
   background: var(--paper);
   display: grid;
   place-items: center;
-  flex: 0 0 34px;
+  flex: 0 0 36px;
 }
 [data-live] footer .market-link:hover {
   background: var(--selected);
@@ -1032,6 +1495,753 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+.call-slot {
+  display: contents;
+}
+/* A voice call sits on top of the message box, so the chat stays in view. */
+.call {
+  align-self: center;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 32px);
+  max-width: var(--thread-width, 940px);
+  box-sizing: border-box;
+  margin: 7px 0 0;
+  padding: 10px 12px 10px 10px;
+  border-radius: 26px;
+  background: var(--raised, var(--paper));
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+}
+[data-live] .call button,
+[data-live] .call select {
+  flex: none;
+  height: 38px;
+  border: 0;
+  border-radius: 19px;
+  background: var(--selected);
+  color: var(--ink-soft);
+}
+[data-live] .call button {
+  width: 38px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+[data-live] .call select {
+  width: auto;
+  max-width: 190px;
+  margin: 0;
+  padding: 0 12px;
+  font-size: 13px;
+  text-overflow: ellipsis;
+}
+[data-live] .call button:is([aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--ink, #eee);
+  color: var(--paper);
+}
+[data-live] .call .hang-up {
+  background: #e5484d;
+  color: #fff;
+}
+[data-live] .call .hang-up:hover {
+  background: #d13438;
+}
+[data-live] .call .caller {
+  position: relative;
+  width: 54px;
+  height: 54px;
+  margin-right: 4px;
+  background: none;
+  opacity: 1;
+  cursor: default;
+}
+.caller:enabled {
+  cursor: pointer;
+}
+.caller .face {
+  width: 44px;
+  height: 44px;
+}
+/* Grows with how loud you are. */
+.caller::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  border-radius: 50%;
+  background: var(--bot-accent);
+  opacity: 0;
+  scale: calc(0.86 + var(--level, 0) * 0.26);
+}
+.caller:is([data-phase="listening"], [data-phase="hearing"])::before {
+  opacity: calc(0.14 + var(--level, 0) * 0.3);
+}
+.caller-name {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  line-height: 19px;
+}
+.caller-name strong {
+  font-size: 15px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.caller-name > span {
+  display: flex;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.caller-name time {
+  font-variant-numeric: tabular-nums;
+}
+.caller-name [role="alert"] {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--review-text, #b25e00);
+}
+[data-live] .direct .composer > .type-by-voice {
+  position: relative;
+  color: var(--ink-soft);
+  background: none;
+}
+[data-live] .direct .composer > .type-by-voice[aria-pressed="true"] {
+  color: #fff;
+  background: #e5484d;
+  box-shadow: 0 0 0 calc(var(--level, 0) * 7px) #e5484d44;
+}
+.call-words,
+.call-settings {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 4px 8px 10px;
+  border-bottom: 0.5px solid var(--rim);
+  font-size: 14px;
+  line-height: 20px;
+}
+.call-words {
+  max-height: min(210px, 32vh);
+  overflow-y: auto;
+  color: var(--muted);
+}
+.call-words > * {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.call-words b {
+  margin-right: 4px;
+  font-weight: 550;
+  color: var(--ink-soft);
+}
+.call-words [data-now] {
+  color: var(--ink-soft);
+}
+[data-live] .call-settings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  margin: 0;
+}
+.call-settings label > span {
+  display: grid;
+}
+.call-settings small {
+  color: var(--muted);
+}
+.voice-picker,
+.voice-picker form {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.voice-picker label {
+  margin: 0;
+}
+[data-live] .call .voice-picker input {
+  min-width: 0;
+  height: 38px;
+}
+.voice-picker small {
+  line-height: 1.45;
+  color: var(--muted);
+}
+.voice-picker [role="alert"] {
+  color: var(--problem, #ffb598);
+}
+.voice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.call-settings .voice-picker {
+  gap: 4px;
+  padding-bottom: 6px;
+}
+.call-settings .voice-picker select {
+  min-width: 0;
+  max-width: 62%;
+}
+/* Work a bot does while you keep talking. */
+@keyframes call-work {
+  to {
+    rotate: 1turn;
+  }
+}
+.call-jobs {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 8px 2px;
+  border-top: 0.5px solid var(--rim);
+  list-style: none;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--ink-soft);
+}
+.call-jobs li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.call-jobs span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-jobs span::first-letter {
+  text-transform: uppercase;
+}
+.call-jobs small {
+  flex: none;
+  color: var(--muted);
+}
+.call-jobs i {
+  flex: none;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--rim);
+  border-top-color: var(--bot-accent);
+  border-radius: 50%;
+}
+.call-jobs [data-state="after"] i {
+  border-color: var(--rim);
+}
+[data-live] .call .voice-picker button {
+  width: auto;
+  height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+/* A finished call is one quiet line, like the time above a message. */
+.call-card {
+  align-self: center;
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  margin: 6px 0;
+}
+[data-live] .call-card > button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  height: auto;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+[data-live] .call-card > button:is(:hover, [aria-expanded="true"]) {
+  color: var(--ink-soft);
+}
+.call-card svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.call-card button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.call-card .length {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.call-card .call-words {
+  box-sizing: border-box;
+  width: min(440px, 100%);
+  max-height: 320px;
+  margin: 6px 0;
+  padding: 10px 16px 6px;
+  border: 0;
+  border-radius: 19px;
+  background: var(--raised, var(--paper));
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+}
+/* Another model answers from here on. */
+[data-live] .direct .turn .switched {
+  display: flex;
+  align-items: center;
+  align-self: center;
+  gap: 6px;
+  margin: 4px 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.switched svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+/* The bot's look back at a call. It folds away when there is nothing to say. */
+.call-review > .progress {
+  min-height: 0;
+  height: 44px;
+  overflow: clip;
+  overflow-clip-margin: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .call-review {
+    transition: opacity 0.2s ease-out;
+  }
+  .call-review .progress {
+    transition: height 0.3s ease-in-out;
+  }
+  .call-review .face {
+    animation: look-in 0.42s cubic-bezier(0.3, 1.5, 0.5, 1);
+  }
+  .call-review .progress [role="status"] {
+    animation:
+      slide-in 0.28s ease-out,
+      shimmer 2s linear infinite;
+  }
+  .call-review[data-step="settled"] .progress [role="status"] {
+    animation: slide-in 0.28s ease-out;
+    color: var(--muted);
+    background: none;
+  }
+}
+.call-review[data-step="leaving"] {
+  opacity: 0;
+}
+.call-review[data-step="leaving"] > .progress {
+  height: 0;
+}
+@keyframes look-in {
+  from {
+    opacity: 0;
+    scale: 0.4;
+  }
+}
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    translate: -5px 0;
+  }
+}
+/* The same call, seen from anywhere else. */
+main[data-live] {
+  position: relative;
+}
+.call.away {
+  position: absolute;
+  z-index: 1;
+  top: 62px;
+  right: 0;
+  left: 0;
+  grid-column: 2;
+  justify-self: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  width: max-content;
+  max-width: min(340px, 100% - 24px);
+  margin: 0;
+  padding: 5px;
+  box-shadow:
+    inset 0 0 0 0.5px var(--rim),
+    0 8px 24px #0004;
+}
+.call.away[data-review] {
+  box-shadow:
+    inset 0 0 0 1.5px var(--review-text, #b25e00),
+    0 8px 24px #0004;
+}
+[data-live] .call.away .return {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  width: auto;
+  height: 40px;
+  padding: 0 8px 0 0;
+  background: none;
+  text-align: left;
+}
+[data-live] .call.away .caller {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+}
+.call.away .caller .face {
+  width: 32px;
+  height: 32px;
+}
+.call.away .caller-name {
+  line-height: 16px;
+}
+.call.away .caller-name strong {
+  font-size: 13px;
+}
+.call.away .caller-name > span {
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  .call.away {
+    grid-column: 1;
+  }
+}
+@media (max-width: 480px) {
+  [data-live] .call:not(.away) {
+    gap: 6px;
+  }
+  [data-live] .call .caller {
+    margin-right: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .call-jobs li:not([data-state="after"]) i {
+    animation: call-work 0.9s linear infinite;
+  }
+  .call {
+    animation: answer 0.24s cubic-bezier(0.2, 0.9, 0.3, 1);
+    transform-origin: 90% 100%;
+  }
+  .caller::before {
+    transition:
+      scale 90ms linear,
+      opacity 90ms linear;
+  }
+  .face[data-mood="talking"]:not([data-still]) > :is(svg, img):not(.lids) {
+    animation: talk 0.62s ease-in-out infinite;
+  }
+}
+@keyframes answer {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+}
+@keyframes talk {
+  35% {
+    translate: 0 -3%;
+    scale: 0.985 1.025;
+  }
+  70% {
+    translate: 0 1.5%;
+    scale: 1.015 0.985;
+  }
+}
+/* Making a bot: its face, a name, how it looks. Everything else can wait. */
+[data-live] .shade.create-bot > [role="dialog"] {
+  width: min(440px, calc(100vw - 24px));
+  box-sizing: border-box;
+  padding: 0 24px 24px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden auto;
+}
+[data-live] .create-bot h2 {
+  order: -1;
+  flex: none;
+  margin: 0 32px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 56px;
+  letter-spacing: -0.1px;
+  text-align: center;
+}
+[data-live] .create-bot [role="dialog"] > .close {
+  position: absolute;
+  z-index: 1;
+  top: 13px;
+  right: 14px;
+  float: none;
+  margin: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+[data-live] .create-bot [role="dialog"] > .close.back {
+  right: auto;
+  left: 14px;
+}
+[data-live] .create-bot [role="dialog"] {
+  position: relative;
+}
+.new-bot {
+  display: grid;
+  gap: 18px;
+}
+.new-bot .hero-portrait {
+  display: grid;
+  place-items: center;
+  padding: 6px 0 4px;
+}
+.new-bot .hero-portrait .face {
+  width: 112px;
+  height: 112px;
+}
+.new-bot :is(label, .field) {
+  display: grid;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--muted);
+}
+[data-live] .create-bot .new-bot :is(input:not([type]), textarea) {
+  margin: 0;
+  padding: 12px 14px;
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--ink, #eee);
+  background: var(--paper);
+  border: 0;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+}
+.looks {
+  background: var(--paper);
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  padding: 12px;
+}
+[data-live] .looks .portraits {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  max-width: calc(var(--across, 7) * 50px);
+  margin: 0 auto;
+}
+[data-live] .create-bot .looks .portraits button:not(.close) {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: none;
+  border: 0;
+}
+.looks .portraits .face {
+  width: 36px;
+  height: 36px;
+}
+/* The ring follows each silhouette instead of boxing it. */
+.looks .portraits button[aria-pressed="true"] .face {
+  filter: drop-shadow(2px 0 var(--paper)) drop-shadow(-2px 0 var(--paper))
+    drop-shadow(0 2px var(--paper)) drop-shadow(0 -2px var(--paper))
+    drop-shadow(1.5px 0 var(--ring)) drop-shadow(-1.5px 0 var(--ring))
+    drop-shadow(0 1.5px var(--ring)) drop-shadow(0 -1.5px var(--ring));
+}
+.looks {
+  --ring: color-mix(in srgb, var(--ink, #eee) 48%, var(--paper));
+}
+[data-live] .looks .palette {
+  padding: 12px 0 0;
+  margin-top: 12px;
+  border-top: 1px solid var(--rim);
+}
+[data-live] .create-bot .looks .palette > div {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 0;
+}
+[data-live] .create-bot .looks .palette :is(button, input) {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 4px 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  box-shadow: inset 0 0 0 0.5px #8886;
+}
+[data-live] .looks .palette button[aria-pressed="true"] {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+/* Any other color, from the system picker. */
+[data-live] .create-bot .looks .palette input[type="color"] {
+  appearance: none;
+  cursor: pointer;
+  background: conic-gradient(
+    #ff6458,
+    #ffbf33,
+    #39da99,
+    #4aa8fa,
+    #9571ff,
+    #ff477f,
+    #ff6458
+  );
+  &::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  &::-webkit-color-swatch {
+    opacity: 0;
+    border: 0;
+  }
+  &[data-picked] {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+.new-bot .bot-advanced {
+  border: 0;
+  margin: -6px 0;
+}
+.new-bot .bot-advanced > summary {
+  width: fit-content;
+  padding: 6px 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.new-bot .bot-advanced > div {
+  display: grid;
+  gap: 14px;
+  padding: 8px 0 6px;
+}
+.new-bot .bot-advanced [type="checkbox"] {
+  width: auto;
+  margin: 0 8px 0 0;
+}
+.new-bot [role="alert"] {
+  font-size: 13px;
+  color: var(--problem, #ff8a7a);
+  text-align: center;
+}
+/* Stays in reach while the options scroll. */
+.new-bot .actions {
+  position: sticky;
+  bottom: -24px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin: 0 0 -24px;
+  padding: 6px 0 24px;
+  background: var(--surface, #191919);
+}
+[data-live] .create-bot .new-bot .actions button {
+  margin: 0;
+  height: 42px;
+  justify-content: center;
+  border-radius: 21px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.new-bot .actions button:disabled {
+  opacity: 0.45;
+}
+@media (max-width: 420px) {
+  [data-live] .shade.create-bot > [role="dialog"] {
+    padding-inline: 16px;
+  }
+  .looks {
+    padding-inline: 6px;
+  }
+  [data-live] .looks .portraits {
+    max-width: calc(var(--across, 7) * 44px);
+  }
+  [data-live] .create-bot .looks .portraits button:not(.close) {
+    width: 42px;
+  }
+  [data-live] .create-bot .looks .palette :is(button, input) {
+    margin: 4px 1px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-live] .shade.create-bot > [role="dialog"] {
+    animation: open 0.2s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  .new-bot [role="alert"] {
+    animation: refuse 0.36s ease-in-out;
+  }
+  .looks .portraits .face {
+    transition: scale 0.16s ease-out;
+  }
+  .looks .portraits button:hover .face {
+    scale: 1.1;
+  }
+  [data-live] .row[data-fresh] {
+    animation: glow 2.6s ease-out;
+  }
+  [data-live] .direct .turn:last-of-type > .mine {
+    animation: send 0.26s cubic-bezier(0.2, 0.9, 0.3, 1);
+    transform-origin: 100% 100%;
+  }
+  [data-live] .signal {
+    animation: pop 0.32s cubic-bezier(0.3, 1.5, 0.5, 1);
+  }
+}
+@keyframes open {
+  from {
+    opacity: 0;
+    scale: 0.965;
+  }
+}
+@keyframes refuse {
+  20%,
+  60% {
+    translate: -5px 0;
+  }
+  40%,
+  80% {
+    translate: 5px 0;
+  }
+}
+@keyframes glow {
+  0%,
+  35% {
+    background-color: color-mix(in srgb, var(--bot-accent) 32%, transparent);
+  }
+}
+@keyframes send {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    scale: 0.3;
+  }
 }
 /* "Group & engine" in the New bot form. */
 .bot-advanced {
@@ -1601,6 +2811,15 @@
 [data-live][data-fresh] .details .profile-id {
   display: none;
 }
+[data-live] .welcome .hello {
+  margin: 10px auto 0;
+  padding: 0;
+  max-width: 320px;
+  background: none;
+  color: var(--ink-soft);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
 [data-live] .welcome strong {
   color: var(--ink, #ededed);
 }
@@ -1651,4 +2870,252 @@ header .model[data-offline] {
 /* Fill only the capsule. The stand is an open line and turns into a blob. */
 .mic rect {
   fill: currentColor;
+}
+
+/* What arrived while this chat was closed. */
+.new-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 10px 0;
+  font-size: 12px;
+  font-weight: 550;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--bot-accent) 78%, var(--ink-soft));
+}
+.new-line::before,
+.new-line::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--bot-accent) 55%, transparent);
+}
+[data-live] .chat-more {
+  display: none;
+}
+/* On a phone the list and the chat are two full screens. Everything you tap
+   is at least 44 points, and the list keeps search under your thumb. */
+@media (max-width: 640px) {
+  [data-live] > aside:first-child .bar {
+    height: 68px;
+    padding: 0 16px;
+  }
+  [data-live] > aside:first-child .bar > .mobile,
+  [data-live] .new-chat > :is(.fold, [aria-label="Find a bot"]) {
+    display: none;
+  }
+  [data-live] .new-chat > [aria-label="Create"] {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+  }
+  [data-live] .new-chat > [aria-label="Create"] svg {
+    width: 22px;
+    height: 22px;
+  }
+  [data-live] > aside:first-child footer {
+    position: static;
+    height: 0;
+    min-height: 0;
+    padding: 0;
+    box-shadow: none;
+  }
+  [data-live] footer .account-link {
+    position: absolute;
+    top: 12px;
+    left: 16px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 0.5px var(--rim);
+  }
+  [data-live] footer .account-link > span:not(.initials) {
+    display: none;
+  }
+  [data-live] footer .account-link .initials {
+    width: 36px;
+    height: 36px;
+    font-size: 14px;
+  }
+  [data-live] > aside:first-child .roster {
+    padding: 0 10px 104px;
+    scroll-padding-bottom: 104px;
+  }
+  /* The rows fade out behind the search field. */
+  [data-live] > aside:first-child::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: calc(66px + env(safe-area-inset-bottom));
+    background: linear-gradient(transparent, var(--rail) 85%);
+    pointer-events: none;
+  }
+  [data-live] > aside:first-child .search,
+  [data-live] > aside:first-child .search[hidden],
+  [data-live] footer .market-link {
+    position: absolute;
+    z-index: 1;
+    bottom: calc(18px + env(safe-area-inset-bottom));
+    height: 48px;
+    border-radius: 24px;
+    background: var(--raised, var(--paper));
+    box-shadow: inset 0 0 0 0.5px var(--rim);
+  }
+  [data-live] > aside:first-child .search,
+  [data-live] > aside:first-child .search[hidden] {
+    display: flex;
+    left: 88px;
+    right: 24px;
+    margin: 0;
+    padding: 0 6px 0 18px;
+    gap: 10px;
+  }
+  [data-live] > aside:first-child .search > svg {
+    width: 19px;
+    height: 19px;
+  }
+  [data-live] > aside:first-child .search input {
+    font-size: 17px;
+  }
+  [data-live] footer .market-link {
+    left: 24px;
+    width: 48px;
+    background: #3a1f0c;
+    color: #fff;
+  }
+  :root[data-appearance="light"] [data-live] footer .market-link {
+    background: #ffe3cc;
+    color: #7a3a08;
+  }
+  .more-unread:not([hidden]) {
+    z-index: 1;
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+  [data-live] .chief {
+    width: 140px;
+    margin-top: 14px;
+    gap: 8px;
+    font-size: 14px;
+  }
+  [data-live] .chief .face {
+    width: 88px;
+    height: 88px;
+  }
+  .chief-star {
+    top: 75px;
+    right: 24px;
+    padding: 6px;
+  }
+  [data-live] .row {
+    height: 72px;
+    margin-bottom: 6px;
+    padding: 0 10px;
+    gap: 16px;
+    border-radius: 18px;
+    line-height: 22px;
+  }
+  [data-live] .row.active {
+    background: none;
+  }
+  [data-live] .row .face:where(:not(.members > *)) {
+    width: 44px;
+    height: 44px;
+  }
+  [data-live] .row > div {
+    flex: 1;
+    min-width: 0;
+    font-size: 17px;
+  }
+  [data-live] .row small {
+    margin-top: 2px;
+    font-size: 15px;
+    line-height: 20px;
+  }
+  [data-live] .row time {
+    display: block;
+    float: right;
+    margin: 0 0 0 10px;
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--muted);
+    opacity: 0.8;
+  }
+  /* The dot sits on the face, so the time keeps its place. */
+  [data-live] .row {
+    position: relative;
+  }
+  [data-live] .row[data-update]:after {
+    position: absolute;
+    top: 16px;
+    left: 48px;
+    width: 11px;
+    height: 11px;
+    box-shadow: 0 0 0 2.5px var(--rail);
+  }
+  [data-live] .roster[data-single] .section-title {
+    display: none;
+  }
+  [data-live] .section-title {
+    font-size: 13px;
+    padding-inline: 10px;
+  }
+  /* The chat. */
+  [data-live] .direct header {
+    height: 68px;
+    padding-inline: 16px;
+  }
+  [data-live] .direct header > button:not(.chat-name, .model) {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+  }
+  [data-live] .direct header > button:not(.chat-name, .model) svg {
+    width: 22px;
+    height: 22px;
+  }
+  [data-live]
+    .direct
+    header
+    > :is(
+      [aria-label="Share"],
+      [aria-label="Show details"],
+      .screen-toggle,
+      [aria-label="Search this chat"]
+    ) {
+    display: none;
+  }
+  [data-live] .direct header > button.chat-more {
+    display: grid;
+    margin-left: auto;
+  }
+  [data-live] .direct header > button.chat-name {
+    left: 50%;
+    height: 44px;
+    max-width: calc(100% - 144px);
+    padding: 0 14px 0 10px;
+    border-radius: 22px;
+    font-size: 17px;
+  }
+  [data-live] .direct header .chat-name b {
+    font-weight: 500;
+  }
+  [data-live] .direct article {
+    font-size: 17px;
+    line-height: 24px;
+  }
+  [data-live] .direct .composer > button {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+  }
+  [data-live] .direct .composer > .type-by-voice:not([aria-pressed="true"]) {
+    background: var(--selected);
+  }
+  .composer textarea::placeholder {
+    color: var(--muted);
+  }
 }

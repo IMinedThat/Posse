@@ -14,7 +14,11 @@ export async function checkPortrait(page, selector, out) {
     });
     await page.waitForTimeout(540);
     const center = await face.evaluate((node) => {
-      const eyes = [...node.querySelectorAll('svg mask path[fill="#000"], .symbol-eyes rect')];
+      const eyes = [
+        ...node.querySelectorAll(
+          'svg mask path[fill="#000"], .symbol-eyes rect',
+        ),
+      ];
       const rect = node.getBoundingClientRect();
       if (eyes.length !== 2) throw Error("Expected two eyes: " + eyes.length);
       const positions = eyes.map((eye) => {
@@ -37,11 +41,19 @@ export async function checkPortrait(page, selector, out) {
     right = await gaze(extent, 0, "right");
   const above = await gaze(0, -box.height * 0.34, "up"),
     below = await gaze(0, box.height * 0.34, "down");
-  const away = await gaze(-box.width, 0),
-    other = await gaze(box.width, 0);
+  // A face looks up from anywhere on its row or title, and rests beyond it.
+  const edge = await face.evaluate(
+    (node) => (node.closest("button") ?? node).getBoundingClientRect().right,
+  );
+  const away = await gaze(edge - cx + 12, 0),
+    other = await gaze(edge - cx + 90, 0);
   assert(
     Math.abs(away[0] - other[0]) < box.width * 0.04,
-    "rests outside portrait",
+    "rests outside its row",
+  );
+  assert(
+    Math.abs(away[1] - below[1]) > box.height * 0.05,
+    "looks up while at rest",
   );
   console.log(selector, { left, right, above, below });
   assert(right[0] - left[0] > box.width * 0.08, "eyes follow horizontally");

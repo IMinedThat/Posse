@@ -288,6 +288,9 @@ section {
   background: var(--canvas, #090909);
 }
 article {
+  /* ui/reading.ts keeps the reader's place. The browser's own attempt looks
+     like someone scrolling. */
+  overflow-anchor: none;
   flex: 1;
   padding: 10px 14px;
   gap: 5px;
@@ -1577,11 +1580,7 @@ header b,
 .find-chat { color:var(--subtle,#bbb); font-size:13px; }
 [data-live] .chief {padding:8px; margin:15px auto 26px; border-radius:12px;}
 [data-live] .row {border-radius:11px;}
-[data-live] header .model,[data-live] header .local-model {font-size:12px; padding:4px 6px;}
-@media (hover:hover) {
-  header .local-model:not(:focus-visible) {opacity:0;}
-  header:hover .local-model {opacity:1;}
-}
+[data-live] header .model {font-size:12px; padding:4px 6px;}
 [data-live] .welcome { padding:24px 0; }
 .welcome > .face {width:52px; height:56px;}
 .welcome h2 {margin:10px 0; font-size:22px; font-weight:500; letter-spacing:-.55px;}
@@ -1606,8 +1605,7 @@ header b,
 .no-routines button {background:var(--control,#242424);color:var(--ink,#eee);padding:8px 13px;border:1px solid var(--edge,#333);}
 @media(max-width:640px) {
   #create-chat {inset:38px 9px auto auto;}
-  [data-live] header .local-model {font-size:11px; max-width:32%; overflow:hidden; white-space:nowrap;}
-  [data-live] .details .bar {height:44px;}
+    [data-live] .details .bar {height:44px;}
   .mail-link {top:6px;}
 }
 

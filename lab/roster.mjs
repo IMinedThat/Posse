@@ -9,8 +9,10 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
     const item = (name) => page.getByRole("menuitem", { name, exact: true });
     await item("Edit bot").waitFor();
     assert.equal(await page.getByRole("menuitem").count(), 4);
-    if (/^Mark|Snooze|notifications/.test(label)) await item("More").click();
-    if (/primary$|^(Pin|Unpin) bot/.test(label)) await item("Organize").click();
+    if (/^Mark|Snooze|notifications|^Archive$/.test(label))
+      await item("More").click();
+    if (/main bot$|^(Pin|Unpin) bot/.test(label))
+      await item("Organize").click();
     await item(label).click();
   };
   await row("scout").click({ button: "right" });
@@ -134,14 +136,16 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
   await click("Save changes");
   await page.getByText(/^Saved/).waitFor();
   await click("Close");
-  await page.locator('.chief [data-symbol="11"]').waitFor();
+  await page.locator(".chief [data-symbol] [data-glass]").waitFor();
   assert.equal((await list()).bots[0].color, "#27c5be");
   const history = await (
     await request("/preferences", { op: "profileHistory" })
   ).json();
   assert.equal(history[0].name, "Chief of Staff");
-  assert.notEqual(history[0].avatar, 11);
-  const composer = page.getByPlaceholder("Message Chief of Staff");
+  const screen = (await list()).bots[0].avatar;
+  assert.ok([11, 14].includes(screen));
+  assert.notEqual(history[0].avatar, screen);
+  const composer = page.getByLabel("Message Chief of Staff");
   await composer.fill("Change your role to Coordinator");
   await click("Send");
   assert.equal(
@@ -158,7 +162,7 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
   await click("Preview this version");
   await click("Discard");
   await page.keyboard.press("Escape");
-  assert.equal((await list()).bots[0].avatar, 11);
+  assert.equal((await list()).bots[0].avatar, screen);
   await click("Add");
   assert.deepEqual(
     await page.locator(".add-sheet button:not([aria-label])").allTextContents(),
@@ -203,7 +207,7 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
   );
   await page.locator(".skill > summary").click();
   await click("Use in chat");
-  const editor = page.getByPlaceholder("Message Chief of Staff");
+  const editor = page.getByLabel("Message Chief of Staff");
   assert.match(await editor.inputValue(), /Open the list/);
   await editor.fill("/open the list");
   await page.getByRole("option", { name: /Task Export list/ }).click();
@@ -361,7 +365,7 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
   assert.equal(await editor.inputValue(), "Keep me with Chief");
   await click("Undo");
   await page.locator('.chief[data-placement="main"]').waitFor();
-  await menu("scout", "Make primary");
+  await menu("scout", "Make main bot");
   await page.locator('.chief[data-placement="scout"]').waitFor();
   await editor.fill("Watch me export a report, then do it every Friday.");
   await click("Send");
@@ -397,12 +401,14 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
     .first()
     .waitFor();
   for (const id of ["main", "scout"]) {
-    await menu(id, "Delete bot");
     if (id === "main") {
+      await menu(id, "Delete bot");
       await page.getByText("What’s connected").click();
       await page.getByText("Active routines · 1").waitFor();
+      await click("Stop and delete");
     }
-    await click(id === "main" ? "Stop and delete" : "Delete bot");
+    // Scout is the main bot now. It can be archived but not deleted.
+    else await menu(id, "Archive");
     await row(id).waitFor({ state: "detached" });
     assert.equal(
       (await request("/send?conversation=" + id, { text: "must not run" }))
@@ -412,12 +418,14 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
   }
   await page.getByText("Create a bot", { exact: true }).waitFor();
   await stop();
-  await start();
+  // First-run setup must leave the bots of an existing workspace alone.
+  await start(true);
   await page.reload();
   await page.getByText("Create a bot", { exact: true }).waitFor();
   const empty = await list();
   assert.equal(empty.bots.length, 0);
   assert.equal(empty.inactive.length, 2);
+  assert.equal(empty.welcome, false);
   const result = await request("/bots", {
     op: "create",
     name: "New",
@@ -480,10 +488,8 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
   assert.equal((await request("/bots", pause)).status, 409);
   assert.equal((await list()).bots.length, 0);
   assert.equal((await list()).inactive[0].lifecycle, "paused");
+  console.log("Task picker and workspace pause without either starter passed");
   console.log(
-    "Task picker and workspace pause after deleting both starters passed",
-  );
-  console.log(
-    "Both starter deletions, restart with no bots, fresh identity and safe restore passed",
+    "Starter deletion, archived main bot, restart with no bots, fresh identity and safe restore passed",
   );
 }

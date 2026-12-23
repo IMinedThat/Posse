@@ -49,12 +49,11 @@ export async function testChoice({
     const before = await identity("chief");
     await settings();
     await page.locator('[data-page="Model"]').click();
-    await page.route("**/models?*", (route) => route.abort(), { times: 1 });
-    await click("Refresh models");
-    await page.getByText(/Couldn’t refresh models/).waitFor();
-    assert.ok(await page.getByLabel("Model for Chief of Staff").isEnabled());
-    await click("Refresh models");
-    await page.getByText("2 installed", { exact: true }).waitFor();
+    // What this Mac has is looked up again each time.
+    await page
+      .getByRole("listbox", { name: "Model for Chief of Staff" })
+      .locator('[data-model="qwen-0.5b"]:enabled')
+      .waitFor();
     // People pick a model. The engine behind it is never a question.
     assert.equal(await page.getByLabel(/^Engine/).count(), 0);
     await key("Escape");
@@ -78,7 +77,7 @@ export async function testChoice({
       await click(avatar + " avatar");
       await page.getByLabel("Instructions", { exact: true }).fill(instructions);
       await click("Save changes");
-      await page.getByPlaceholder("Message " + name).waitFor();
+      await page.getByLabel("Message " + name).waitFor();
       await page.getByText(/^Saved/).waitFor();
       await click("Close");
     };
@@ -157,7 +156,7 @@ export async function testChoice({
     assert.equal(await page.title(), "(1) Posse");
     await alert.focus();
     await key("Enter");
-    await page.getByPlaceholder("Message Researcher").waitFor();
+    await page.getByLabel("Message Researcher").waitFor();
     assert.ok((await page.locator(".turn .reply").innerText()).length > 0);
     await alert.waitFor({ state: "hidden" });
     history = async (conversation) =>
@@ -181,7 +180,7 @@ export async function testChoice({
   await stop();
   await start();
   await page.reload();
-  await page.getByPlaceholder("Message Writer").waitFor();
+  await page.getByLabel("Message Writer").waitFor();
   await page
     .locator("article")
     .getByText("Cancelled", { exact: true })
@@ -190,7 +189,7 @@ export async function testChoice({
   assert.deepEqual(await history("scout"), b);
   assert.equal(await alert.count(), 0);
   await key("Control+2");
-  await page.getByText(question, { exact: true }).waitFor();
+  await page.locator("article").getByText(question, { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await settings();
   await click("Change avatar");

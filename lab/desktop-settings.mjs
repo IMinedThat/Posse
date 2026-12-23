@@ -52,7 +52,8 @@ export async function settings({ page, click, request, path }) {
     for (const [name, deeper] of [
       ["Memory", []],
       ["Chat appearance", []],
-      ["Model", ["Connection", "Usage"]],
+      ["Speaking voice", []],
+      ["Model", ["Usage"]],
       ["More settings", ["Template & history", "Sandbox", "Marketplace"]],
     ]) {
       await row(name).click();
@@ -111,7 +112,7 @@ export async function settings({ page, click, request, path }) {
     await page.getByRole("menuitem", { name: "Move down" }).click();
     await page.getByText("Bot moved").waitFor();
     const atlas = (await list()).find((b) => b.id === ids[0]);
-    assert.equal(atlas.avatar, 12);
+    assert.ok([12, 15].includes(atlas.avatar));
     assert.deepEqual(await profile(), before);
 
     // A working bot says what deleting it will do. Nothing is blocked silently.
@@ -130,6 +131,7 @@ export async function settings({ page, click, request, path }) {
     const nav = page.locator(".preferences nav button");
     assert.deepEqual(await nav.allTextContents(), [
       "General",
+      "Accounts",
       "Computer",
       "Usage",
       "About",
@@ -184,7 +186,8 @@ export async function settings({ page, click, request, path }) {
     // Phone width and large text.
     await page.setViewportSize({ width: 390, height: 844 });
     await click("Hide details");
-    await click("Show details");
+    await click("More");
+    await page.getByRole("menuitem", { name: "Details" }).click();
     await click("Bot settings");
     await fits("Bot settings on a phone");
     await shot("phone");

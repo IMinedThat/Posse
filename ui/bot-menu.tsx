@@ -22,8 +22,11 @@ import {
   ChevronLeft,
   Ellipsis,
   Pencil,
+  Info,
+  Monitor,
   Search,
   Trash2,
+  Upload,
 } from "lucide-react";
 
 export function MarketplaceIcon() {
@@ -50,6 +53,8 @@ export type Anchor = {
   // Open upward from here when there is no room below a button.
   above?: number;
   source: HTMLElement;
+  // Opened from the chat on a phone, where these have no buttons.
+  extra?: ("Details" | "Share chat" | "Watch screen")[];
 };
 export function menuTrigger(key: string, open: (a: Anchor) => void) {
   function trigger(e: MouseEvent | KeyboardEvent, x = 0, y = 0) {
@@ -214,6 +219,11 @@ export function Menu({
   );
 }
 
+const extras = {
+  Details: Info,
+  "Share chat": Upload,
+  "Watch screen": Monitor,
+};
 export function BotMenu({
   muted,
   pinned,
@@ -231,19 +241,28 @@ export function BotMenu({
 }) {
   const pages: Record<string, Items> = {
     "Bot actions": [
+      ...(props.anchor.extra ?? []).map(
+        (label) => [label, extras[label]] as const,
+      ),
       ["Edit bot", Pencil],
       ["Organize", Folder],
       ["More", Ellipsis],
-      ["Delete bot", Trash2],
+      featured ? ["Replace main bot…", Star] : ["Delete bot", Trash2],
     ],
-    Organize: [
-      [pinned ? "Unpin bot" : "Pin bot", Pin],
-      [featured ? "Clear primary" : "Make primary", Star],
-      ["Move to…", Folder],
-      ["Move up", ArrowUp],
-      ["Move down", ArrowDown],
-      ["Duplicate", Copy],
-    ],
+    // The main bot has a fixed place, so there is nothing to pin or move.
+    Organize: featured
+      ? [
+          ["Move to…", Folder],
+          ["Duplicate", Copy],
+        ]
+      : [
+          [pinned ? "Unpin bot" : "Pin bot", Pin],
+          ["Make main bot", Star],
+          ["Move to…", Folder],
+          ["Move up", ArrowUp],
+          ["Move down", ArrowDown],
+          ["Duplicate", Copy],
+        ],
     More: [
       ...((muted
         ? [["Unmute notifications", Bell]]

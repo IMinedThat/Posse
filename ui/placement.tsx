@@ -5,9 +5,10 @@ export function usePlacement(
 ) {
   const cleanup = useRef(() => {});
   useEffect(() => () => cleanup.current(), []);
-  return (key: string) => ({
+  return (key: string, fixed = false) => ({
     "data-placement": key,
     onPointerDown(e: PointerEvent<HTMLButtonElement>) {
+      if (fixed) return;
       if (e.button !== 0 || e.ctrlKey || !e.isPrimary) return;
       cleanup.current();
       const node = e.currentTarget,

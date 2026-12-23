@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "./bots.tsx";
-import { cadence, clock, day, outcome } from "./cadence.ts";
+import { cadence, clock, day, outcome } from "../controller/cadence.ts";
 import {
   moveRequest,
   movePreview,

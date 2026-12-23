@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool, transaction } from "./database.ts";
 import { independentReview, delegation } from "./delegation.ts";
+import { included } from "./providers.ts";
 import { plain } from "./routines.ts";
 
 type Enqueue = (
@@ -53,8 +54,7 @@ async function lockMembers(c: PoolClient, members: string[]) {
     [members],
   );
   return (
-    bots.rowCount === members.length &&
-    bots.rows.every((b) => b.auth === "none")
+    bots.rowCount === members.length && bots.rows.every((b) => included(b.auth))
   );
 }
 async function statuses(c: PoolClient, p: Plan) {
@@ -214,7 +214,7 @@ export async function teamAction(
           status: 403,
           body: {
             error:
-              "Choose local bots for every step, including the coordinator.",
+              "A bot that uses an API key can’t join a team, because every step would be billed. Choose bots on this Mac’s model, ChatGPT or Claude.",
           },
         };
       if (
@@ -266,7 +266,7 @@ export async function teamAction(
       if (chat) {
         await c.query(
           `INSERT INTO runs(id,conversation,prompt,status,engine,model,identity_revision,auth,restricted,team_task)
-          SELECT $1,c.id,$2,'coordinating',b.engine,b.model,b.identity_revision,'none',true,$2 FROM conversations c JOIN bots b ON b.id=c.bot WHERE c.id=$3`,
+          SELECT $1,c.id,$2,'coordinating',b.engine,coalesce(b.remote_model,b.model),b.identity_revision,b.auth,true,$2 FROM conversations c JOIN bots b ON b.id=c.bot WHERE c.id=$3`,
           [id, p.goal, source],
         );
         const names = (

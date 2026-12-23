@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { delegation } from "./delegation.ts";
+import { included } from "./providers.ts";
 
 export function dailyBrief(prompt: string) {
   return /^(?:(?:give|send) me (?:a |my )?)?(?:local |my )?(?:daily|morning) brief(?:ing)?[.!]?$/i.test(
@@ -56,7 +57,7 @@ export async function resolveTeam(
   const members = bots.filter(
     (b) => b.id === source || parsed.steps.some((s) => s.bot === b.id),
   );
-  if (members.some((b) => b.auth !== "none")) return null;
+  if (members.some((b) => !included(b.auth))) return null;
   return {
     names: members.filter((b) => b.id !== source).map((b) => b.name),
     binding: JSON.stringify(

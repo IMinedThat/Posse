@@ -264,6 +264,38 @@
   font-size: 14px;
   margin: 9px 0;
 }
+.connections .tool-choice label input {
+  flex: none;
+  width: auto;
+  margin: 0;
+  accent-color: var(--action, #fff);
+}
+.connections .tool-choice {
+  max-height: 260px;
+  overflow: auto;
+}
+.connections .shelf-note {
+  display: block;
+  margin: -4px 0 8px;
+}
+.action-card .tool-fields {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0 12px;
+}
+.connections .service-login {
+  margin: 14px 0;
+}
+.connections .tool-fields .tool-check {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.connections .tool-fields .tool-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
 [data-live] .connections .grant-picker label input[type="checkbox"] {
   width: 16px;
   height: 16px;
@@ -464,10 +496,7 @@
     overflow: auto;
   }
 }
-[data-live]
-  .drawer
-  [role="dialog"]
-  > button.bot-alert-setting:not(.close) {
+[data-live] .drawer [role="dialog"] > button.bot-alert-setting:not(.close) {
   background: var(--paper);
   border: none;
   border-radius: 12px;

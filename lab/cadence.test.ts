@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cadence, outcome } from "../ui/cadence.ts";
+import { cadence, outcome } from "../controller/cadence.ts";
 
 test("A schedule reads as a cadence and a local clock time", () => {
   const wall = "2090-10-10T08:00";

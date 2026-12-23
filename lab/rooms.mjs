@@ -60,7 +60,7 @@ export async function testRooms({ page, click, request, path, start, stop }) {
       .click();
   await page.getByLabel("Role for AI Scout").fill("Geographer");
   await click("Create group");
-  const input = page.getByPlaceholder("Message Weekend plans");
+  const input = page.getByLabel("Message Weekend plans");
   await input.waitFor();
   const room = (await list())[0].id;
   const read = async () => (await call("read", { room })).json();
@@ -126,7 +126,7 @@ export async function testRooms({ page, click, request, path, start, stop }) {
   await page.getByLabel("Ask", { exact: true }).selectOption("scout");
   await input.fill("Tell me more about it.");
   await page.locator("button.chief").click();
-  await page.getByPlaceholder("Message Chief of Staff").waitFor();
+  await page.getByLabel("Message Chief of Staff").waitFor();
   await page.locator(".room-row", { hasText: "Weekend plans" }).click();
   assert.equal(await input.inputValue(), "Tell me more about it.");
   assert.equal(
@@ -263,7 +263,7 @@ export async function testRooms({ page, click, request, path, start, stop }) {
     await click("Show details");
     await click("Delete group chat");
     await click("Delete permanently");
-    await page.getByPlaceholder("Message Chief of Staff").waitFor();
+    await page.getByLabel("Message Chief of Staff").waitFor();
     assert.deepEqual(await list(), []);
     assert.equal(
       (await db.query("SELECT * FROM runs WHERE round_id IS NOT NULL"))

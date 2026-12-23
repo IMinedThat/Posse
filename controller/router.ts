@@ -1,4 +1,5 @@
 import { safeTask } from "./procedure-check.ts";
+import { included } from "./providers.ts";
 // Route owner instructions only. No chat history, memory or tool output enters ranking.
 export type Member = {
   id: string;
@@ -35,8 +36,7 @@ export function canRoute(s: string) {
 export function route(s: string, source: string, members: Member[]) {
   const explicit = team.exec(request(s));
   const owner = members.find((m) => m.id === source);
-  if (!explicit && (!owner?.auto_team || (owner.auth && owner.auth !== "none")))
-    return;
+  if (!explicit && (!owner?.auto_team || !included(owner.auth))) return;
   if (
     !explicit &&
     /["“”`]|https?:\/\/|\b(?:private|confidential|alone|yourself|no delegation)\b/i.test(
@@ -51,7 +51,7 @@ export function route(s: string, source: string, members: Member[]) {
   if (!explicit && (parts.length === 1 || !task.test(goal))) return;
   const error = {
     error:
-      "Give your team one to four short text tasks. Check that another local bot is available.",
+      "Give your team one to four short text tasks. Check that another bot is available that doesn’t use an API key.",
   };
   if (
     !safeTask(goal) ||
@@ -62,7 +62,7 @@ export function route(s: string, source: string, members: Member[]) {
   )
     return explicit ? error : undefined;
   const candidates = members
-    .filter((m) => m.id !== source && (!m.auth || m.auth === "none"))
+    .filter((m) => m.id !== source && included(m.auth))
     .sort((a, b) => a.id.localeCompare(b.id));
   if (!candidates.length) return explicit ? error : undefined;
   const steps: { bot: string; text: string; after: number[] }[] = [];

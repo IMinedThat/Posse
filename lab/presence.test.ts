@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   action,
   describe,
+  feeling,
   presence,
   planFor,
   step,
@@ -27,6 +28,7 @@ test("One presentation per state, with a decision ahead of ordinary work", () =>
       "Working with Quill and Patch",
     ],
     [{ turn: { status: "working", text: "" } }, "working", "Thinking"],
+    [{ turn: { status: "reviewing" } }, "working", "Reviewing the call"],
     [{ turn: { status: "working", text: "Hi" } }, "working", "Writing a reply"],
     [{ group: true }, "working", "Working in a group"],
     [{}, "", ""],
@@ -173,4 +175,21 @@ test("A stalled plan outranks the turn that is still coordinating", () => {
     label: "Patch couldn’t finish",
     stale: false,
   });
+});
+
+test("a face shows only what its label says", () => {
+  const face = (input: Parameters<typeof presence>[0]) =>
+    feeling(presence(input));
+  assert.equal(face({ failed: "error" }), "stuck");
+  assert.equal(face({ status: "review" }), undefined);
+  assert.equal(face({ turn: { status: "working", text: "Hi" } }), "writing");
+  assert.equal(face({ turn: { status: "working" } }), undefined);
+  assert.equal(face({}), undefined);
+  const plan = (state: Teamwork["state"], label: string) =>
+    face({
+      turn: { status: "coordinating" },
+      team: { state, label, count: "" },
+    });
+  assert.equal(plan("paused", "Team paused"), "asleep");
+  assert.equal(plan("attention", "Quill couldn’t finish"), "stuck");
 });

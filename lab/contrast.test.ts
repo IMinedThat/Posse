@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { eyeColor } from "../ui/contrast.ts";
+import { bubbleColor, eyeColor } from "../ui/contrast.ts";
 
 test("avatar eyes maintain at least 4.5:1 across all 24-bit tints", () => {
   const values = Array.from({ length: 256 }, (_, i) =>
@@ -20,3 +20,22 @@ test("avatar eyes maintain at least 4.5:1 across all 24-bit tints", () => {
       }
     }
 });
+
+test("bubbles in a bot's color stay readable with white text", () => {
+  const steps = ["00", "33", "66", "99", "cc", "ff"];
+  for (const r of steps)
+    for (const g of steps)
+      for (const b of steps) {
+        const color = bubbleColor("#" + r + g + b);
+        if (color) assert.equal(whiteRatio(color) >= 4.5, true, color);
+        else assert.ok(r === g && g === b, "only neutrals have no color");
+      }
+  assert.equal(bubbleColor("#fafafa"), undefined);
+});
+function whiteRatio(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const x = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+  });
+  return 1.05 / (0.05 + 0.2126 * r + 0.7152 * g + 0.0722 * b);
+}

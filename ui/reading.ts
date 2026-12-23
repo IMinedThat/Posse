@@ -74,6 +74,17 @@ function restore(pane: HTMLElement, place: Place) {
   return true;
 }
 
+const sizeOf = (box: HTMLElement) => box.scrollHeight + "/" + box.clientHeight;
+// What can scroll the thread by hand. Pressing Send or opening a card can't.
+const inputs = ["wheel", "touchmove", "pointerdown", "keydown"];
+const scrolls = (e: Event, box: HTMLElement) =>
+  e instanceof KeyboardEvent
+    ? /^(Page|Home|End|Arrow| )/.test(e.key) &&
+      !(e.target as Element).closest?.("input, textarea, [contenteditable]")
+    : e.type === "pointerdown"
+      ? e.target === box // The scrollbar.
+      : box.contains(e.target as Node);
+
 // Only the reader moves the anchor. Taking a new one after each reflow would
 // drift by a line whenever the wrap changes.
 //
@@ -99,11 +110,15 @@ export function useReading(
   // position is our own. Any other one belongs to the reader, even mid-stream.
   const put = useRef(-1);
   const last = useRef(0);
+  // The thread's size at that moment, and when the reader last scrolled it.
+  const size = useRef("");
+  const touched = useRef(-Infinity);
   function move(box: HTMLElement, saved?: Place) {
     if (saved) {
       if (!restore(box, saved)) return false;
     } else box.scrollTop = box.scrollHeight;
     put.current = last.current = box.scrollTop;
+    size.current = sizeOf(box);
     return true;
   }
   useLayoutEffect(() => {
@@ -137,21 +152,26 @@ export function useReading(
   useLayoutEffect(() => {
     const box = end.current?.parentElement;
     if (!box || group) return;
-    const size = new ResizeObserver(() => {
+    const sizes = new ResizeObserver(() => {
       const saved = places.current.get(key);
       if (!saved && held.current) return;
       move(box, saved);
     });
     const watch = () => {
-      for (const child of box.children) size.observe(child);
+      for (const child of box.children) sizes.observe(child);
     };
     const added = new MutationObserver(watch);
     added.observe(box, { childList: true });
-    size.observe(box);
+    sizes.observe(box);
     watch();
+    const touch = (e: Event) => {
+      if (scrolls(e, box)) touched.current = performance.now();
+    };
+    for (const x of inputs) addEventListener(x, touch, { passive: true });
     return () => {
+      for (const x of inputs) removeEventListener(x, touch);
       added.disconnect();
-      size.disconnect();
+      sizes.disconnect();
     };
   }, [key, group]);
   useEffect(() => {
@@ -168,6 +188,16 @@ export function useReading(
       const up = scrollTop < last.current;
       last.current = scrollTop;
       if (settling.current || Math.abs(scrollTop - put.current) < 1) return;
+      // A thread that shrinks and grows again pulls the pane up by itself. The
+      // new size is about to be handled above, so nobody has scrolled.
+      if (
+        up &&
+        !held.current &&
+        !places.current.has(key) &&
+        sizeOf(box) !== size.current &&
+        performance.now() - touched.current > 1000
+      )
+        return;
       put.current = -1;
       // Scrolling up means reading. Coming back only has to get close.
       const place =

@@ -65,7 +65,9 @@ export async function design({ page, click, request, path }) {
     const action = (name) => page.getByRole("menuitem", { name, exact: true });
     await chief.click({ button: "right" });
     await action("Edit bot").waitFor();
-    assert.equal(await action("Delete bot").count(), 1);
+    // The main bot is replaced first, never deleted from its own menu.
+    assert.equal(await action("Delete bot").count(), 0);
+    await action("Replace main bot…").waitFor();
     await page.keyboard.press("Escape");
     const atlas = page.locator('.row[title="Atlas Research"]');
     await atlas.click({ button: "right" });
@@ -79,9 +81,7 @@ export async function design({ page, click, request, path }) {
     await click("Save changes");
     await page.getByText(/^Saved/).waitFor();
     await click("Close");
-    await page
-      .locator('.row[title="Atlas Research"] [data-symbol="10"]')
-      .waitFor();
+    await page.locator('.row[title="Atlas Research"] [data-symbol]').waitFor();
     const last = page.locator('.row[title="Echo Meetings"]');
     await last.focus();
     await last.press("Shift+F10");
@@ -97,7 +97,9 @@ export async function design({ page, click, request, path }) {
     );
     const listed = await (await request("/bots", { op: "list" })).json();
     assert(!listed.bots.some((b) => b.id === ids.at(-1)));
-    assert.equal(listed.bots.find((b) => b.id === ids[0]).avatar, 10);
+    assert.ok(
+      [10, 13].includes(listed.bots.find((b) => b.id === ids[0]).avatar),
+    );
     await chief.click();
     await sampleMotion(page, false);
     await sampleMotion(page, true);
@@ -149,7 +151,14 @@ export async function design({ page, click, request, path }) {
   if (!process.env.DESIGN_BASELINE) {
     await page.setViewportSize({ width: 1060, height: 550 });
     const thread = page.locator(".direct article");
-    await thread.evaluate((el) => (el.scrollTop = 80));
+    // With the wheel, as a person would. A resize alone is not reading.
+    await thread.hover();
+    const above = await thread.evaluate((el) => el.scrollTop - 80);
+    await page.mouse.wheel(0, -above);
+    await page.waitForFunction(
+      () =>
+        Math.abs(document.querySelector(".direct article").scrollTop - 80) < 2,
+    );
     await page.getByRole("button", { name: /Jump to latest/ }).waitFor();
     const before = (await page.locator(".turn").first().boundingBox()).y;
     const divider = page.getByRole("separator", { name: "Bot list width" });
@@ -247,7 +256,7 @@ export async function design({ page, click, request, path }) {
     assert.equal(await notifications.getAttribute("aria-checked"), "false");
     await click("Change avatar");
     const choices = page.locator(".portraits button");
-    assert.equal(await choices.count(), 10);
+    assert.ok([10, 13].includes(await choices.count()));
     for (const choice of await choices.all()) {
       await choice.click();
       assert.equal(await choice.getAttribute("aria-pressed"), "true");

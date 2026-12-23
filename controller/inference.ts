@@ -1,7 +1,32 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-export type Message = { role: string; content: string };
+export type Picture = { type: string; data: string };
+export type Message = { role: string; content: string; images?: Picture[] };
+// Something a model may use while it answers.
+export type Tool = {
+  write?: boolean;
+  name: string;
+  description: string;
+  parameters: Record<string, any>;
+  // Whose it is, as the person knows it.
+  service: string;
+  run: (args: Record<string, unknown>, signal: AbortSignal) => Promise<string>;
+};
+export type Extras = {
+  tools?: Tool[];
+  // The search that comes with the plan.
+  web?: boolean;
+  // Sites the person named, which may be opened.
+  sites?: string[];
+  // Answer fast rather than deeply.
+  quick?: boolean;
+  // How long to think, when the person chose.
+  effort?: string;
+  // OpenAI's Trusted Access for Cyber. OpenAI decides who may use a level.
+  cyber?: string;
+  doing?: (what: string) => void;
+};
 export type Usage = {
   input: number;
   output: number;
@@ -9,7 +34,24 @@ export type Usage = {
   truncated?: boolean;
 };
 import { headers, keyAuth, type Provider } from "./providers.ts";
+import { standInParts } from "./stand-in.ts";
 export type Source = { provider?: Provider; apiKey: string; model: string };
+export const claudePicture = ({ type, data }: Picture) => ({
+  type: "image",
+  source: { type: "base64", media_type: type, data },
+});
+export const openaiMessage = ({ role, content, images }: Message) => ({
+  role,
+  content: images?.length
+    ? [
+        ...images.map(({ type, data }) => ({
+          type: "input_image",
+          image_url: `data:${type};base64,${data}`,
+        })),
+        { type: "input_text", text: content },
+      ]
+    : content,
+});
 export async function* generate(
   messages: Message[],
   path: string,
@@ -41,7 +83,12 @@ export async function* generate(
               .filter((m) => m.role !== "system")
               .map((m) => ({
                 role: m.role === "assistant" ? "model" : "user",
-                parts: [{ text: m.content }],
+                parts: [
+                  ...(m.images ?? []).map(({ type, data }) => ({
+                    inlineData: { mimeType: type, data },
+                  })),
+                  { text: m.content },
+                ],
               })),
             generationConfig: { maxOutputTokens: 2048 },
           }),
@@ -87,7 +134,12 @@ export async function* generate(
           model: source.model,
           max_tokens: 2048,
           system: messages[0].content,
-          messages: messages.slice(1),
+          messages: messages.slice(1).map(({ role, content, images }) => ({
+            role,
+            content: images?.length
+              ? [...images.map(claudePicture), { type: "text", text: content }]
+              : content,
+          })),
         }),
       });
       if (!response.ok) throw Error("Provider rejected request");
@@ -122,7 +174,7 @@ export async function* generate(
         ...auth,
       },
       body: JSON.stringify({
-        input: messages,
+        input: messages.map(openaiMessage),
         model: source.model,
         store: false,
         max_output_tokens: 2048,
@@ -152,6 +204,11 @@ export async function* generate(
           if (part.type === "output_text") yield part.text;
     return;
   }
+  if (process.env.TEST_WORKSPACE === "1") {
+    yield* standInParts(messages, signal);
+    meter({ input: 40, output: 20, cached: 0 });
+    return;
+  }
   const linux = process.env.PERSONAL_AI_DATABASE === "container";
   const child = spawn(
     linux ? ".lab/env/bin/python" : ".lab/model/bin/python",
@@ -171,7 +228,9 @@ export async function* generate(
   );
   child.stderr.resume();
   child.stdin.on("error", () => {});
-  child.stdin.end(JSON.stringify(messages));
+  child.stdin.end(
+    JSON.stringify(messages.map(({ role, content }) => ({ role, content }))),
+  );
   try {
     for await (const line of createInterface({ input: child.stdout })) {
       const value = JSON.parse(line);

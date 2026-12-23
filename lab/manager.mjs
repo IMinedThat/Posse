@@ -23,7 +23,7 @@ export async function fixture() {
       "-subj",
       "/CN=fixture.example.test",
       "-addext",
-      "subjectAltName=DNS:fixture.example.test,DNS:mcp.composio.dev",
+      "subjectAltName=DNS:fixture.example.test,DNS:mcp.composio.dev,DNS:mcp.notion.com,DNS:mcp.kiwi.com",
       "-keyout",
       key,
       "-out",
@@ -32,9 +32,126 @@ export async function fixture() {
     { stdio: "ignore" },
   );
   let dispatches = 0;
+  // Stands in for two library services. Neither real one is contacted.
+  const library = { live: "", signedOut: 0, asked: [], version: 1 };
+  async function stand(req, res) {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const answer = (body, status = 200) =>
+      res
+        .writeHead(status, { "content-type": "application/json" })
+        .end(JSON.stringify(body));
+    const notion = req.headers.host === "mcp.notion.com",
+      home = "https://mcp.notion.com";
+    if (notion && req.url === "/.well-known/oauth-protected-resource/mcp")
+      return answer({ resource: home + "/mcp", authorization_servers: [home] });
+    if (notion && req.url === "/.well-known/oauth-authorization-server")
+      return answer({
+        issuer: home,
+        authorization_endpoint: home + "/authorize",
+        token_endpoint: home + "/token",
+        registration_endpoint: home + "/register",
+        revocation_endpoint: home + "/revoke",
+        code_challenge_methods_supported: ["S256"],
+      });
+    if (notion && req.url === "/register")
+      return answer({ client_id: "test-client" }, 201);
+    if (notion && req.url === "/revoke") {
+      library.signedOut++;
+      return answer({});
+    }
+    if (notion && req.url === "/token") {
+      // Every pass is already old, so each use renews it.
+      library.live = "person:grant:" + randomUUID();
+      return answer({
+        token_type: "bearer",
+        access_token: library.live,
+        refresh_token: "renew-" + randomUUID(),
+        expires_in: 1,
+      });
+    }
+    if (notion && req.headers.authorization !== "Bearer " + library.live)
+      return answer({}, 401);
+    const { id, method, params } = JSON.parse(raw);
+    if (!id) return res.writeHead(202).end();
+    const read = { readOnlyHint: true };
+    const words = { type: "string", description: "What to look for." };
+    const tools = notion
+      ? [
+          {
+            name: "notion-fetch",
+            description: "Read one page. Needs its address.",
+            inputSchema: {
+              type: "object",
+              properties: { id: words },
+              required: ["id"],
+            },
+            annotations: read,
+          },
+          {
+            name: "notion-search",
+            description: "Search pages. Version " + library.version,
+            inputSchema: {
+              type: "object",
+              properties: {
+                query: words,
+                page_size: { type: "integer" },
+                ...(library.version > 1 && { sort: { enum: ["new", "old"] } }),
+              },
+              required: ["query"],
+            },
+            annotations: read,
+          },
+          {
+            name: "notion-create-pages",
+            inputSchema: { type: "object" },
+            annotations: { readOnlyHint: false },
+          },
+        ]
+      : [
+          {
+            name: "search-flight",
+            description: "Search flights",
+            inputSchema: { type: "object", properties: { flyFrom: words } },
+            annotations: read,
+          },
+        ];
+    if (method === "tools/call") library.asked.push(params);
+    const leg = {
+      route: ["LIS", "FCO"],
+      departureTime: "2027-02-05T10:00:00",
+      arrivalTime: "2027-02-05T14:05:00",
+      stops: 0,
+      segments: [{ carrierName: "Sample Air" }],
+    };
+    const text = notion
+      ? "Launch plan: May 4"
+      : JSON.stringify({
+          query: "Lisbon to Rome",
+          itineraries: [
+            { priceFormatted: "46 USD", outbound: leg, bookingUrl: "kiwi" },
+          ],
+        });
+    answer({
+      jsonrpc: "2.0",
+      id,
+      result:
+        method === "initialize"
+          ? {
+              protocolVersion: params.protocolVersion,
+              serverInfo: { name: "Test", version: "1" },
+              capabilities: { tools: {} },
+            }
+          : method === "tools/list"
+            ? { tools }
+            : { content: [{ type: "text", text }] },
+    });
+  }
   const server = createServer(
     { cert: readFileSync(cert), key: readFileSync(key) },
     async (req, res) => {
+      if (["mcp.notion.com", "mcp.kiwi.com"].includes(req.headers.host))
+        return stand(req, res);
       if (
         req.headers.host === "mcp.composio.dev"
           ? req.headers["x-api-key"] !== token ||
@@ -98,6 +215,7 @@ export async function fixture() {
   await once(server, "listening");
   return {
     token,
+    library,
     dispatches: () => dispatches,
     env: { MCP_TEST_PORT: String(server.address().port), MCP_TEST_CA: cert },
     close() {

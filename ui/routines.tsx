@@ -1,5 +1,5 @@
 import { delivery, type PendingMessage } from "../mobile/expo/outbox.ts";
-import { cadence } from "./cadence.ts";
+import { cadence } from "../controller/cadence.ts";
 import { states, Recent, type Task } from "./tasks.tsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bell, Clock3, Plus, X } from "lucide-react";
@@ -431,13 +431,13 @@ export function Editor({
             placeholder="America/New_York"
           />
         </label>
-        <label>
-          Local model
+        <label hidden={!models.length}>
+          Model
           <select
             value={r.local_model ?? ""}
             onChange={(e) => set({ ...r, local_model: e.target.value || null })}
           >
-            <option value="">Bot default</option>
+            <option value="">What this bot uses</option>
             {models.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.label}

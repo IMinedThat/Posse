@@ -1,4 +1,6 @@
 import { api } from "./bots.tsx";
+import { say, voiceOf } from "./speech.ts";
+import { speakable } from "./voice.ts";
 import { taskAccess } from "./integrations.tsx";
 import type { Skill } from "./teach.tsx";
 import { AnswerInfo, openAnswerInfo } from "./answer-info.tsx";
@@ -11,6 +13,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type RefObject,
   type ReactNode,
 } from "react";
@@ -33,17 +36,26 @@ import {
 import { lazy, Suspense } from "react";
 const Formatted = lazy(() => import("./formatted.tsx"));
 
-let playing: SpeechSynthesisUtterance | null = null;
+const small = matchMedia("(max-width: 640px)");
+export const usePhone = () =>
+  useSyncExternalStore(
+    (change) => {
+      small.addEventListener("change", change);
+      return () => small.removeEventListener("change", change);
+    },
+    () => small.matches,
+  );
+let playing: (() => void) | undefined;
 // The app was called AnyBot until December 2026. These stored names stay, or
 // drafts, chat appearance and preferences would be lost.
-function saved(key: string) {
+export function saved(key: string) {
   try {
     return localStorage.getItem("anybot." + key);
   } catch {
     return null;
   }
 }
-function save(key: string, value: string) {
+export function save(key: string, value: string) {
   try {
     localStorage.setItem("anybot." + key, value);
   } catch {
@@ -195,6 +207,7 @@ export function MessageField({
   limit: number;
   disabled?: boolean;
 }) {
+  const phone = usePhone();
   const fallback = useRef<HTMLTextAreaElement>(null);
   const ref = field ?? fallback;
   useLayoutEffect(() => {
@@ -368,7 +381,7 @@ export function MessageField({
         }
         ref={ref}
         rows={1}
-        placeholder={"Message " + name}
+        placeholder={(phone ? "Ask " : "Message ") + name}
         aria-label={"Message " + name}
         value={value}
         maxLength={limit}
@@ -478,49 +491,26 @@ export function ReplyBubble({
     return text;
   }
   const [reading, read] = useState(false);
-  const own = useRef<SpeechSynthesisUtterance | null>(null);
-  useEffect(
-    () => () => {
-      if (own.current && playing === own.current) {
-        playing = null;
-        window.speechSynthesis.cancel();
-      }
-      own.current = null;
-    },
-    [text],
-  );
+  const own = useRef<() => void>(undefined);
+  useEffect(() => () => own.current?.(), [text]);
   function speak() {
-    const speech = window.speechSynthesis;
-    const voice = speech
-      .getVoices()
-      .find(
-        (v) =>
-          v.localService && v.lang.startsWith(navigator.language.split("-")[0]),
-      );
-    if (!voice) {
-      set("No local voice available");
-      return;
-    }
-    if (playing) {
-      const old = playing;
-      playing = null;
-      speech.cancel();
-      old.onend?.call(old, new Event("end") as SpeechSynthesisEvent);
-    }
-    if (reading) return;
-    const line = new SpeechSynthesisUtterance(text);
-    line.voice = voice;
-    own.current = line;
-    playing = line;
-    read(true);
-    line.onend = line.onerror = () => {
-      if (playing === line) playing = null;
-      if (own.current === line) {
-        own.current = null;
-        read(false);
-      }
+    if (own.current) return own.current();
+    // One reply at a time.
+    playing?.();
+    const stop = () => {
+      quiet();
+      own.current = undefined;
+      if (playing === stop) playing = undefined;
+      read(false);
     };
-    speech.speak(line);
+    const quiet = say(
+      speakable(text, true),
+      voiceOf(bot ?? "main"),
+      Number(voiceOf("speed")) || 1,
+      { problem: set, end: stop },
+    );
+    own.current = playing = stop;
+    read(true);
   }
   useEffect(() => {
     if (status) {
@@ -548,7 +538,7 @@ export function ReplyBubble({
           ["Copy message link", Link2] as const,
         ]
       : []),
-    ...("speechSynthesis" in window ? [["Read aloud", Volume2] as const] : []),
+    ["Read aloud", Volume2],
   ];
   function choose(action: string) {
     if (action === "Reply details") openAnswerInfo(message!);

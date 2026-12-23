@@ -1,5 +1,5 @@
 use std::io::{self, Read};
-use tauri::{webview::DownloadEvent, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{webview::{DownloadEvent, PermissionKind, PermissionResponse}, Manager, WebviewUrl, WebviewWindowBuilder};
 
 fn main() {
     // The local launcher passes the workspace key by pipe, never in argv.
@@ -46,6 +46,11 @@ fn main() {
                         _=>()
                     }
                     true
+                })
+                // macOS still asks the person once before any sound is heard.
+                .on_permission_request(|_, kind| match kind {
+                    PermissionKind::Microphone => PermissionResponse::Allow,
+                    _ => PermissionResponse::Default,
                 })
                 .inner_size(1220., 860.)
                 .min_inner_size(370., 540.)

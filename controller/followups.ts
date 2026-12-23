@@ -1,5 +1,6 @@
 import { patterns, dismissPattern } from "./patterns.ts";
 import { pool, transaction } from "./database.ts";
+import { included, includedAuth } from "./providers.ts";
 import { plain } from "./routines.ts";
 import type { PoolClient } from "pg";
 export async function followups(
@@ -51,7 +52,7 @@ export async function followups(
     return { status: 400 };
   return transaction(async (c) => {
     const valid = await c.query(
-      "SELECT FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.id=$1 AND c.generation=$2 AND b.identity_revision=$3 AND c.lifecycle='active' AND b.auth='none' FOR UPDATE",
+      `SELECT FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.id=$1 AND c.generation=$2 AND b.identity_revision=$3 AND c.lifecycle='active' AND b.auth IN ${includedAuth} FOR UPDATE`,
       [bot, generation, revision],
     );
     if (!valid.rowCount) return { status: 409 };
@@ -104,7 +105,7 @@ export async function drain(
       )
         return;
       if (
-        bot.auth !== "none" ||
+        !included(bot.auth) ||
         bot.generation !== item.generation ||
         bot.identity_revision !== item.revision ||
         Date.now() - item.created.getTime() > 3600000

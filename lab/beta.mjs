@@ -29,7 +29,7 @@ export async function beta({ page, click, request, start, stop, path }) {
   assert.equal(headers.get("referrer-policy"), "no-referrer");
   assert.equal(headers.get("x-content-type-options"), "nosniff");
   assert.equal(
-    (await fetch(endpoint + "/oauth/linear?state=missing&code=test")).status,
+    (await fetch(endpoint + "/oauth/connect?state=missing&code=test")).status,
     400,
   );
   const dialog = page.getByRole("dialog");
@@ -69,33 +69,35 @@ export async function beta({ page, click, request, start, stop, path }) {
   await dialog.getByLabel("Choose collaborators automatically").click();
   await wait(async () => (await prefs()).auto_team);
   await click("Close");
-  await click("Bot settings");
-  await page.locator('[data-page="Model"]').click();
-  await click("Connection");
-  await dialog.locator("select").first().selectOption("gemini");
-  await dialog
-    .getByPlaceholder("Google Gemini API key")
+  // Without a keychain a key needs a passphrase. One key serves every bot.
+  await click("Settings");
+  await page.locator(".preferences nav").getByText("Accounts").click();
+  const google = page.getByRole("group", { name: "Google Gemini API" });
+  await google.getByRole("button", { name: "Add key" }).click();
+  await google
+    .getByLabel("Google Gemini API key")
     .fill("AIza" + "a".repeat(35));
-  await dialog.getByPlaceholder(/Vault passphrase/).fill("disposable fixture");
-  await click("Save encrypted key");
-  await wait(async () => (await prefs()).geminiUnlocked);
-  assert.equal((await prefs("scout")).geminiUnlocked, false);
+  await google.getByLabel("Passphrase").fill("disposable fixture");
+  await google.getByRole("button", { name: "Connect Google Gemini" }).click();
+  await wait(async () => (await prefs()).keys.gemini.unlocked);
+  assert.ok((await prefs("scout")).keys.gemini.unlocked);
   await click("Close");
   await click("Marketplace");
   await dialog.getByPlaceholder("Find integrations").fill("Linear");
   await dialog.locator(".connection").first().click();
-  assert.equal(
-    await dialog.getByLabel("Server URL").inputValue(),
-    "https://mcp.linear.app/mcp/readonly",
-  );
+  // Linear offers Composio first. Reading only goes straight to Linear.
+  await dialog.getByRole("button", { name: "Connect read only" }).click();
+  await dialog.getByRole("button", { name: "Sign in to Linear" }).waitFor();
   await click("Close");
   await stop();
   await start();
   await page.reload();
-  await page.getByText("Local · Automatic").last().waitFor();
+  await page.getByText("Qwen 2.5").last().waitFor();
   const settings = await prefs();
   assert.ok(
-    settings.auto_team && settings.geminiStored && !settings.geminiUnlocked,
+    settings.auto_team &&
+      settings.keys.gemini.stored &&
+      !settings.keys.gemini.unlocked,
   );
   assert.equal(settings.facts[0].id, fact.id);
   console.log(

@@ -1,19 +1,29 @@
 import { desktopLogin } from "./login.ts";
-import { extras } from "./preset.ts";
+import { avatars, extras } from "./preset.ts";
 import { inheritConnectors } from "./integrations.ts";
+import { usual } from "./adopt.ts";
+import { claimMain } from "./layout.ts";
 import { randomUUID } from "node:crypto";
 import { transaction, pool } from "./database.ts";
 import { binary, engines, standard } from "./cli.ts";
 import { knowledge, editKnowledge } from "./knowledge.ts";
-import { CatalogError, keyAuth, discover } from "./providers.ts";
 import {
-  subscriptionModels,
-  credentials,
-  account,
-  vault,
-  scope,
-  apiKey,
-} from "./accounts.ts";
+  CatalogError,
+  isCyber,
+  isEffort,
+  keyAuth,
+  discover,
+} from "./providers.ts";
+import { credentials, vault, scope, apiKey, everyone } from "./accounts.ts";
+import {
+  standIn,
+  chatgptModels,
+  chatgptSignin,
+  chatgptSignout,
+  manageUsage,
+} from "./chatgpt.ts";
+import { claudeModels, claudeSignin, claudeSignout } from "./claude.ts";
+import { includedAuth } from "./providers.ts";
 const valid = (s: unknown, n: number): s is string =>
   typeof s === "string" &&
   !!s.trim() &&
@@ -21,7 +31,7 @@ const valid = (s: unknown, n: number): s is string =>
   !/[\p{Cc}\p{Cf}]/u.test(s);
 export async function roster() {
   const { rows } = await pool.query(
-    `SELECT c.id,c.generation,b.identity_revision,b.name,b.color,b.role_label,c.private_display,c.lifecycle,s.featured,s.folders,s.workspace_id,s.revision AS layout_revision,b.avatar,b.engine,b.category,b.auth,b.model,b.remote_model,b.auto_model,
+    `SELECT c.id,c.generation,b.identity_revision,b.name,b.color,b.role_label,c.private_display,c.lifecycle,s.featured,s.welcomed,s.folders,s.workspace_id,s.revision AS layout_revision,b.avatar,b.engine,b.category,b.auth,b.model,b.remote_model,b.auto_model,
        latest.created,latest.preview
      FROM conversations c JOIN bots b ON c.bot=b.id CROSS JOIN roster_settings s
      LEFT JOIN LATERAL (
@@ -50,7 +60,7 @@ export async function roster() {
     folders: layout.folders,
     bots: rows
       .filter((b) => b.lifecycle === "active")
-      .map(({ folders, workspace_id, ...bot }) => bot),
+      .map(({ folders, workspace_id, welcomed, ...bot }) => bot),
     inactive: rows
       .filter((b) => b.lifecycle !== "active")
       .map(({ id, name, lifecycle, generation, identity_revision }) => ({
@@ -60,10 +70,17 @@ export async function roster() {
         generation,
         identity_revision,
       })),
-    featured: rows[0]?.featured,
+    // A paused main bot keeps the role, but it isn't in the list to show.
+    featured:
+      rows.find((b) => b.id === b.featured && b.lifecycle === "active")?.id ??
+      null,
+    welcome: rows[0]?.welcomed === false,
     revision: layout.layout_revision,
     engines: engines(),
   };
+}
+export async function endWelcome() {
+  await pool.query("UPDATE roster_settings SET welcomed=true");
 }
 export async function newBot(
   input: Record<string, unknown>,
@@ -91,7 +108,7 @@ export async function newBot(
     typeof engine !== "string" ||
     !binary(engine) ||
     typeof avatar !== "number" ||
-    ![0, 1, 2, 6, 7, 8, 9, 10, 11, 12].includes(avatar) ||
+    !avatars.includes(avatar) ||
     !valid(category, 40) ||
     category.trim() === "Group chats"
   )
@@ -132,7 +149,16 @@ export async function newBot(
           "INSERT INTO skill_versions(conversation,id,version,name,steps,origin) VALUES($1,gen_random_uuid(),1,$2,$3,'Imported')",
           [id, skill.name, skill.steps],
         );
+      // It answers with the plan the others use, not with a lesser model.
+      const plan = await usual(c);
+      if (plan)
+        await c.query("UPDATE bots SET auth=$2,remote_model=$3 WHERE id=$1", [
+          id,
+          plan.auth,
+          plan.model,
+        ]);
       await inheritConnectors(c, id);
+      await claimMain(c, id);
     });
   } catch (e) {
     if ((e as { code?: string }).code === "23505") return { status: 422 };
@@ -144,6 +170,7 @@ export async function newBot(
 export async function preferences(
   bot: string,
   input: Record<string, unknown>,
+  origin = "",
 ): Promise<{ status: number; body?: unknown }> {
   const { op, passphrase, value, revision, category } = input;
   if (op === "desktopLogin") return desktopLogin(input.enabled);
@@ -229,6 +256,7 @@ export async function preferences(
     ).rows[0];
     return template ? { status: 200, body: template } : { status: 404 };
   }
+  if (op === "accounts") return { status: 200, body: await credentials(bot) };
   if (op === "list") {
     const settings = (
       await pool.query(
@@ -281,6 +309,26 @@ export async function preferences(
       return { status: result.rowCount ? 200 : 409 };
     });
   }
+  // Both count from the next reply, so they may change while one is running.
+  if (
+    (op === "effort" || op === "cyber") &&
+    (value === null || (op === "effort" ? isEffort : isCyber)(value)) &&
+    typeof input.remote === "string"
+  ) {
+    const result = await pool.query(
+      `UPDATE bots SET ${op}=$1,effort_revision=nextval('events_seq_seq')
+       FROM conversations c WHERE bots.id=c.bot AND c.id=$2 AND bots.auth=ANY($4) AND bots.remote_model=$3`,
+      [
+        value,
+        bot,
+        input.remote,
+        op === "effort" ? ["chatgpt", "claude"] : ["chatgpt"],
+      ],
+    );
+    return result.rowCount
+      ? { status: 200, body: { ok: true } }
+      : { status: 409 };
+  }
   if (
     op === "automaticModel" &&
     typeof input.enabled === "boolean" &&
@@ -322,14 +370,24 @@ export async function preferences(
     return { status: result.rowCount ? 200 : 409 };
   }
   if (typeof op !== "string") return { status: 400 };
-  if (["signin", "signout"].includes(op))
-    return { status: await account(bot, op) };
   const provider = input.provider === undefined ? "api-key" : input.provider;
+  // The Claude login belongs to Claude Code. Disconnecting only stops Posse
+  // from using it.
+  if (provider === "claude" && op === "signin")
+    return { status: await claudeSignin(input.another === true) };
+  if (provider === "claude" && op === "signout")
+    return { status: claudeSignout() };
+  if (op === "signin") return { status: await chatgptSignin(origin) };
+  if (op === "manageUsage") return { status: await manageUsage() };
+  if (op === "signout") return { status: await chatgptSignout() };
   if (op === "discover") {
-    if (process.env.TEST_WORKSPACE === "1") return { status: 403 };
+    if (process.env.TEST_WORKSPACE === "1" && !standIn())
+      return { status: 403 };
     try {
       if (provider === "chatgpt")
-        return { status: 200, body: { models: await subscriptionModels(bot) } };
+        return { status: 200, body: { models: await chatgptModels() } };
+      if (provider === "claude")
+        return { status: 200, body: { models: await claudeModels() } };
       if (!keyAuth(provider)) return { status: 400 };
       const key = apiKey(bot, provider);
       if (!key) return { status: 403 };
@@ -350,7 +408,8 @@ export async function preferences(
       value.startsWith("sk-ant-") !== (provider === "anthropic"))
   )
     return { status: 400 };
-  return { status: await vault(scope(bot, provider), op, passphrase, value) };
+  const whose = input.everyone === true ? everyone : bot;
+  return { status: await vault(scope(whose, provider), op, passphrase, value) };
 }
 
 // A room owns its replies. Keep the saved speaker label, but remove the
@@ -459,7 +518,7 @@ export async function deletionImpact(id: string) {
     await pool.query(
       `
  SELECT
-   (SELECT id FROM runs WHERE conversation=c.id AND status IN ('queued','running','review') AND auth='none' AND tool_request IS NULL AND (file_grant IS NULL OR status='review') ORDER BY created LIMIT 1) AS stoppable,
+   (SELECT id FROM runs WHERE conversation=c.id AND status IN ('queued','running','review') AND auth IN ${includedAuth} AND tool_request IS NULL AND (file_grant IS NULL OR status='review') ORDER BY created LIMIT 1) AS stoppable,
    (SELECT count(*)::int FROM runs WHERE conversation=c.id AND status IN ('coordinating','queued','running','review','writing')) AS busy,
    (SELECT count(*)::int FROM routines WHERE conversation=c.id AND enabled) AS schedules,
    (SELECT count(*)::int FROM routines WHERE conversation=c.id AND calendar_digest IS NOT NULL) AS calendars,

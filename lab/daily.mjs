@@ -19,9 +19,9 @@ export async function daily({ page, click, request, path, start, stop }) {
     await click("New bot");
     await page.getByPlaceholder("Bot name").fill(name);
     await click("Create bot");
-    const input = page.getByPlaceholder("Message " + name);
+    const input = page.getByLabel("Message " + name);
     await input.waitFor();
-    await page.getByText("Local · Automatic", { exact: true }).waitFor();
+    await page.locator(".model-chip", { hasText: "Qwen 2.5" }).waitFor();
     const bot = (await list()).bots.find((b) => b.name === name);
     assert.equal(bot.engine, "codex");
     await setEngine(path, bot.id, engine.id);
@@ -93,19 +93,29 @@ export async function daily({ page, click, request, path, start, stop }) {
     .getByText(/^Cloud · /)
     .first()
     .waitFor();
+  // Connecting was the permission, so a message goes without another question.
+  // Test workspaces stop short of the provider itself.
   const field = page.locator(".composer textarea");
   await field.fill("Do not transmit");
   await click("Send");
-  await page.getByText("Send once", { exact: true }).waitFor();
-  await click("Cancel");
+  await page
+    .getByText("Check the connection and model in Bot settings.", {
+      exact: false,
+    })
+    .first()
+    .waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 0);
   await stop();
   await start();
   await page.goto(pathToFileURL(path + "open.html").href);
   const settings = await get();
-  assert.equal(settings.stored, true);
-  assert.equal(settings.unlocked, false);
+  assert.equal(settings.keys["api-key"].stored, true);
+  assert.equal(settings.keys["api-key"].unlocked, false);
   assert.equal(settings.memory, "My favorite color is teal.");
-  assert.equal(settings.usage.length, 1);
+  assert.deepEqual(settings.usage.map((u) => [u.auth, u.measured]).sort(), [
+    ["api-key", "0"],
+    ["none", "1"],
+  ]);
   assert.deepEqual(
     (await list()).bots.slice(2).map((b) => b.id),
     keys,
@@ -128,7 +138,7 @@ export async function daily({ page, click, request, path, start, stop }) {
     403,
   );
   assert.equal((await prefs("forget")).status, 200);
-  assert.equal((await get()).stored, false);
+  assert.equal((await get()).keys["api-key"].stored, false);
   assert.equal(
     (
       await request("/connection" + suffix, {
@@ -158,7 +168,7 @@ export async function daily({ page, click, request, path, start, stop }) {
   ).json();
   assert.equal(state.teams[0].steps[0].bot, keys[0]);
   await plan.getByRole("button", { name: "Writer codex · Done" }).click();
-  await page.getByPlaceholder("Message Writer codex").waitFor();
+  await page.getByLabel("Message Writer codex").waitFor();
   console.log("Custom delegation and return summary passed");
   console.log(
     "Memory, history, usage, credential locking, consent and local return passed",

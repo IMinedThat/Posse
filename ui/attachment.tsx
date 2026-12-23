@@ -2,8 +2,18 @@ import { DocumentReview } from "./document-review.tsx";
 import { useEffect, useRef, useState } from "react";
 import { FileText, X } from "lucide-react";
 import { api } from "./bots.tsx";
-type FileDraft = { id: string; name: string; body: string; extracted: boolean };
-export function useAttachment(bot: string) {
+type FileDraft = {
+  id: string;
+  name: string;
+  body: string;
+  extracted: boolean;
+  picture?: boolean;
+  // A small look at a picture that was just added.
+  look?: string;
+};
+// What the model on this Mac reads of a file. Others get all of it.
+const locally = 8000;
+export function useAttachment(bot: string, local: boolean) {
   const [files, update] = useState<Record<string, FileDraft[] | undefined>>({});
   const [errors, fail] = useState<Record<string, string>>({});
   const [loading, set] = useState<Record<string, boolean>>({});
@@ -11,6 +21,8 @@ export function useAttachment(bot: string) {
   const reads = useRef(new Set<string>());
   const file = files[bot];
   function remove(id?: string) {
+    for (const f of file ?? [])
+      if (f.look && (!id || f.id === id)) URL.revokeObjectURL(f.look);
     if (id) void api("documents", bot, { op: "discard", id }).catch(() => {});
     update((prev) => {
       const remain = prev[bot]?.filter((f) =>
@@ -54,7 +66,11 @@ export function useAttachment(bot: string) {
                 ? "Storage limit reached."
                 : "Choose TXT, Markdown, CSV, JSON, PDF, PNG or JPEG."),
           );
-        update((prev) => ({ ...prev, [bot]: [...(prev[bot] ?? []), result] }));
+        const look = result.picture ? URL.createObjectURL(f) : undefined;
+        update((prev) => ({
+          ...prev,
+          [bot]: [...(prev[bot] ?? []), { ...result, look }],
+        }));
         completed++;
       }
       fail((prev) => ({ ...prev, [bot]: "" }));
@@ -71,8 +87,17 @@ export function useAttachment(bot: string) {
     remove,
     attach,
     reading: loading[bot],
-    context:
-      file?.map((f) => "File: " + f.name + "\n" + f.body).join("\n\n") ?? "",
+    // What is said when files are sent without a word.
+    caption: file
+      ? "Here’s " +
+        (file.length > 1
+          ? file
+              .slice(0, -1)
+              .map((f) => f.name)
+              .join(", ") + " and "
+          : "") +
+        file.at(-1)!.name
+      : "",
     preview: (
       <>
         {loading[bot] && <small>Reading locally…</small>}
@@ -102,45 +127,27 @@ export function useAttachment(bot: string) {
           <div key={f.id} className="file-preview">
             <details>
               <summary>
-                <FileText />
-                {f.name} · {f.body.length} characters
+                {f.look ? <img src={f.look} alt="" /> : <FileText />}
+                {f.name}
               </summary>
               <small>
-                {f.extracted
-                  ? "Review the extracted text. Images and layout won’t be sent."
-                  : "Only this text goes to the model."}{" "}
-                The original and searchable text stay in Library after sending.
+                {f.picture
+                  ? local
+                    ? "The model on this Mac can’t see pictures. It only gets the words found in it."
+                    : "Your bot sees this picture."
+                  : f.body.length > locally && local
+                    ? "The model on this Mac reads the first 8,000 characters."
+                    : "Your bot reads this text." +
+                      (f.extracted ? " Images and layout stay out." : "")}{" "}
+                The original goes to Library.
               </small>
-              {f.body.length > 2500 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    update((prev) => ({
-                      ...prev,
-                      [bot]: prev[bot]?.map((item) =>
-                        item.id === f.id
-                          ? { ...item, body: item.body.slice(0, 2500) }
-                          : item,
-                      ),
-                    }))
-                  }
-                >
-                  Include first 2,500 characters only
-                </button>
+              {f.body && (!f.picture || local) && (
+                <textarea
+                  readOnly
+                  aria-label={"Text in " + f.name}
+                  value={f.body}
+                />
               )}
-              <textarea
-                aria-label={"Text to include from " + f.name}
-                value={f.body}
-                onChange={(e) => {
-                  const body = e.target.value;
-                  update((prev) => ({
-                    ...prev,
-                    [bot]: prev[bot]?.map((item) =>
-                      item.id === f.id ? { ...item, body } : item,
-                    ),
-                  }));
-                }}
-              />
             </details>
             <button
               type="button"
@@ -154,6 +161,65 @@ export function useAttachment(bot: string) {
       </>
     ),
   };
+}
+// Files that came with a message that was already sent.
+export function SentFiles({
+  bot,
+  files,
+}: {
+  bot: string;
+  files: { id: string; name: string }[];
+}) {
+  return (
+    <span className="sent-files">
+      {files.map((f) => (
+        <SentFile key={f.id} bot={bot} {...f} />
+      ))}
+    </span>
+  );
+}
+function SentFile({
+  bot,
+  id,
+  name,
+}: {
+  bot: string;
+  id: string;
+  name: string;
+}) {
+  const picture = /\.(png|jpe?g)$/i.exec(name)?.[1].toLowerCase();
+  const [look, show] = useState("");
+  useEffect(() => {
+    if (!picture) return;
+    let active = true;
+    let url = "";
+    api("documents", bot, { op: "get", id })
+      .then((data) => {
+        if (!active) return;
+        const bytes = Uint8Array.from(atob(data.encoded), (c) =>
+          c.charCodeAt(0),
+        );
+        url = URL.createObjectURL(
+          new Blob([bytes], {
+            type: picture === "png" ? "image/png" : "image/jpeg",
+          }),
+        );
+        show(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      URL.revokeObjectURL(url);
+    };
+  }, [bot, id]);
+  return look ? (
+    <img src={look} alt={name} title={name} />
+  ) : (
+    <span className="sent-file">
+      <FileText />
+      {name}
+    </span>
+  );
 }
 export function Documents({
   bot,

@@ -1,0 +1,191 @@
+import { execFile } from "node:child_process";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { promisify } from "node:util";
+import { pool } from "./database.ts";
+import { describe, fitting, type Exchange } from "./briefing.ts";
+import { keyAuth, onPlan } from "./providers.ts";
+import type { Message, Picture } from "./inference.ts";
+
+// How much of a chat goes along with a reply, in characters. A plan's models
+// read far more than the small ones on this Mac. An API key is billed for
+// everything that is sent, so it stays in between.
+type Room = {
+  chat: number;
+  exchanges: number;
+  file: number;
+  files: number;
+  pictures: number;
+};
+const room = (auth: string): Room =>
+  onPlan(auth)
+    ? { chat: 60000, exchanges: 200, file: 64000, files: 160000, pictures: 4 }
+    : keyAuth(auth)
+      ? { chat: 20000, exchanges: 20, file: 64000, files: 64000, pictures: 4 }
+      : { chat: 12000, exchanges: 20, file: 8000, files: 8000, pictures: 0 };
+type Upload = {
+  id: string;
+  turn: string;
+  name: string;
+  body: string;
+  picture: boolean;
+};
+const isPicture = (name: string) => /\.(?:png|jpe?g)$/i.test(name);
+async function uploads(conversation: string, turns: string[]) {
+  const { rows } = await pool.query(
+    `SELECT u.id,u.turn,u.name,coalesce((SELECT e.body FROM document_edits e WHERE e.upload=u.id ORDER BY e.version DESC LIMIT 1),u.searchable) AS body
+     FROM uploads u WHERE u.conversation=$1 AND u.turn=ANY($2::uuid[]) ORDER BY u.created,u.id`,
+    [conversation, turns],
+  );
+  return rows.map((row) => ({
+    ...row,
+    picture: isPicture(row.name),
+  })) as Upload[];
+}
+// A photo straight from a phone is larger than any model looks at.
+const ready = new Map<string, Picture>();
+const longest = 1568;
+async function picture(id: string): Promise<Picture | undefined> {
+  const known = ready.get(id);
+  if (known) return known;
+  const { name, original } = (
+    await pool.query("SELECT name,original FROM uploads WHERE id=$1", [id])
+  ).rows[0];
+  const type = /\.png$/i.test(name) ? "image/png" : "image/jpeg";
+  let result: Picture = { type, data: original.toString("base64") };
+  if (existsSync("/usr/bin/sips")) {
+    const folder = mkdtempSync(tmpdir() + "/posse-picture-");
+    try {
+      const from = folder + "/from",
+        to = folder + "/to.jpg";
+      writeFileSync(from, original, { mode: 0o600 });
+      const run = (args: string[]) =>
+        promisify(execFile)("/usr/bin/sips", args, { timeout: 15000 });
+      const { stdout } = await run([
+        "-g",
+        "pixelWidth",
+        "-g",
+        "pixelHeight",
+        from,
+      ]);
+      const sides = [...stdout.matchAll(/pixel(?:Width|Height): (\d+)/g)].map(
+        (m) => Number(m[1]),
+      );
+      if (sides.length !== 2) return;
+      if (Math.max(...sides) > longest || original.length > 3_000_000) {
+        await run([
+          ...(Math.max(...sides) > longest ? ["-Z", String(longest)] : []),
+          "-s",
+          "format",
+          "jpeg",
+          "-s",
+          "formatOptions",
+          "80",
+          from,
+          "--out",
+          to,
+        ]);
+        result = {
+          type: "image/jpeg",
+          data: readFileSync(to).toString("base64"),
+        };
+      }
+    } catch {
+      return;
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  } else if (original.length > 4_000_000) return;
+  if (ready.size >= 12) ready.delete(ready.keys().next().value!);
+  ready.set(id, result);
+  return result;
+}
+
+// Everything said before this message that fits, and the message itself with
+// what was attached to it.
+export async function conversationFor(
+  conversation: string,
+  auth: string,
+  before: Exchange[],
+  now: { id: string; text: string },
+): Promise<Message[]> {
+  const space = room(auth);
+  const sees = space.pictures > 0;
+  const earlier = before.slice(0, space.exchanges);
+  const files = await uploads(conversation, [
+    now.id,
+    ...earlier.flatMap((x) => (x.id ? [x.id] : [])),
+  ]);
+  const of = (turn?: string) => files.filter((f) => f.turn === turn);
+  const past = fitting(
+    earlier.map((x) => {
+      const own = of(x.id);
+      return own.length
+        ? {
+            ...x,
+            prompt:
+              x.prompt +
+              "\n\n" +
+              describe(own, sees, space.chat / 3, space.chat / 3),
+          }
+        : x;
+    }),
+    space.chat,
+  );
+  // The newest pictures only. Older ones were already talked about.
+  const shown = new Map<string, Picture>();
+  if (sees)
+    for (const f of [
+      ...of(now.id),
+      ...past.toReversed().flatMap((x) => of(x.id)),
+    ].filter((f) => f.picture)) {
+      if (shown.size >= Math.max(space.pictures, of(now.id).length)) break;
+      const image = await picture(f.id);
+      if (image) shown.set(f.id, image);
+    }
+  const message = (id: string | undefined, content: string): Message => {
+    const images = of(id).flatMap((f) => shown.get(f.id) ?? []);
+    return { role: "user", content, ...(images.length && { images }) };
+  };
+  const attached = of(now.id);
+  const missing = attached.filter((f) => f.picture && sees && !shown.has(f.id));
+  return [
+    ...past.flatMap((x) => [
+      message(x.id, x.prompt),
+      { role: "assistant", content: x.reply },
+    ]),
+    message(
+      now.id,
+      [
+        now.text,
+        attached.length &&
+          describe(
+            attached.filter((f) => !missing.includes(f)),
+            sees,
+            space.file,
+            space.files,
+          ),
+        missing.length &&
+          `The attached picture ${missing.map((f) => `“${f.name}”`).join(", ")} couldn’t be opened. Tell the person.`,
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+    ),
+  ];
+}
+export async function history(conversation: string, run: string, auth: string) {
+  return (
+    await pool.query(
+      `SELECT r.id,r.prompt,x.reply FROM (SELECT id,prompt,created FROM runs WHERE conversation=$1 AND id<>$2 AND NOT restricted AND status='done' ORDER BY created DESC LIMIT $3) r
+       JOIN LATERAL (SELECT string_agg(value,'' ORDER BY seq) AS reply FROM events WHERE run=r.id AND kind='text') x ON x.reply IS NOT NULL
+       ORDER BY r.created DESC`,
+      [conversation, run, room(auth).exchanges],
+    )
+  ).rows as Exchange[];
+}

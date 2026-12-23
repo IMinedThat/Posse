@@ -1,9 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { computerLease } from "./computer.ts";
-import { generate } from "./inference.ts";
-import { modelPath } from "./models.ts";
+import type { Message } from "./inference.ts";
 
 export class ComputerError extends Error {}
+// Whatever answers the bot, asked without tools or anything from its chats.
+export type Ask = (messages: Message[], signal: AbortSignal) => Promise<string>;
 type View = {
   title: string;
   heading?: string;
@@ -38,7 +39,7 @@ export function allowed(name: string) {
 async function choose(
   question: string,
   view: View,
-  model: string,
+  ask: Ask,
   signal: AbortSignal,
 ) {
   const links = view.controls
@@ -46,8 +47,7 @@ async function choose(
     .filter((c) => c.kind === "link" && allowed(c.name))
     .slice(0, 35);
   if (!links.length) return -1;
-  let answer = "";
-  for await (const part of generate(
+  const answer = await ask(
     [
       {
         role: "system",
@@ -67,14 +67,9 @@ async function choose(
           "\nBest link number:",
       },
     ],
-    modelPath(model),
     signal,
-    () => {},
-  )) {
-    answer += part;
-    if (/\d+\D/.test(answer) || answer.length > 16) break;
-  }
-  const selected = links[Number(answer.trim()) - 1];
+  );
+  const selected = links[Number(/^\s*(\d+)/.exec(answer)?.[1]) - 1];
   const exact = links.filter(
     (link) =>
       link.name.length >= 4 &&
@@ -106,7 +101,7 @@ export async function operate(
   id: string,
   tool: { shared: boolean; display: string },
   question: string,
-  model: string,
+  ask: Ask,
   report: (detail: string) => Promise<void>,
 ) {
   const lease = computerLease(bot, id, tool.shared, tool.display);
@@ -175,9 +170,8 @@ export async function operate(
                 : view.text;
       if (!text?.trim()) throw manual();
       if (transfer[1].toLowerCase() !== "copy") {
-        await progress("Preparing a local draft…");
-        let reply = "";
-        for await (const part of generate(
+        await progress("Preparing a draft…");
+        text = await ask(
           [
             {
               role: "system",
@@ -186,12 +180,8 @@ export async function operate(
             },
             { role: "user", content: text.slice(0, 3600) },
           ],
-          modelPath(model),
           signal,
-          () => {},
-        ))
-          reply += part;
-        text = reply;
+        );
       }
       await draft(text.trim());
       answers.push("I verified the draft in a new, unsaved editor tab.");
@@ -309,7 +299,7 @@ export async function operate(
               ]);
               if (seen.has(snapshot)) break;
               seen.add(snapshot);
-              index = await choose(goal, view, model, signal);
+              index = await choose(goal, view, ask, signal);
             }
             if (index < 0) break;
             const label = view.controls[index].name;

@@ -194,6 +194,12 @@ export async function lifecycleTest({ page, request, path, start, crash }) {
         revision: bot.identity_revision,
         layout: roster.revision,
       };
+      if (roster.featured === id) {
+        // The main bot refuses, even with consent. An older workspace may have
+        // no main bot, so its bots can all be deleted.
+        assert.equal((await call(id, { ...payload, stop })).status, 424);
+        await db.query("UPDATE roster_settings SET featured=NULL");
+      }
       assert.equal(
         (await call(id, { ...payload, stop: randomUUID() })).status,
         409,

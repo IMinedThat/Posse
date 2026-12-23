@@ -46,20 +46,27 @@ function snapshot(model: (typeof models)[number]) {
     model.revision,
   );
 }
+// A test workspace has a stand-in for them (stand-in.ts), or none at all.
+export const testing = () => process.env.TEST_WORKSPACE === "1";
 export function catalog() {
   return models.map((m) => ({
     id: m.id,
     label: m.label,
-    installed: linux
-      ? existsSync(snapshot(m))
-      : [
-          "model.safetensors",
-          "config.json",
-          "tokenizer.json",
-          "tokenizer_config.json",
-        ].every((f) => existsSync(join(snapshot(m), f))),
+    installed: testing()
+      ? process.env.TEST_NO_LOCAL !== "1"
+      : linux
+        ? existsSync(snapshot(m))
+        : [
+            "model.safetensors",
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+          ].every((f) => existsSync(join(snapshot(m), f))),
   }));
 }
+// Most people use a plan and have no model on this computer. Nothing may then
+// offer one or count on it.
+export const hasLocal = () => catalog().some((m) => m.installed);
 export function available(
   engine: string,
   model: string,

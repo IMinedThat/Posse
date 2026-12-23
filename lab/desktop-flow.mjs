@@ -128,7 +128,7 @@ async function reading({ page, click, db, sends, shot }) {
   await page.reload();
   await page.locator(".turn").nth(15).waitFor();
   await page.locator(".schedule-line").nth(2).waitFor();
-  const field = page.getByPlaceholder("Message Chief of Staff");
+  const field = page.getByLabel("Message Chief of Staff");
   const half = "Before you publish, could you check that the";
   await field.fill(half);
   const pane = page.locator(".direct article");
@@ -345,6 +345,43 @@ async function presence(context) {
   await page.locator(".chief").click();
   await penny.getByText("Review needed").waitFor();
 
+  // A failed reply shows on the face as well as in words.
+  const juno = page.locator('.row[title="Juno Travel"]');
+  const flights = await seed(db, ids[3], "Find flights", "", 401, "running");
+  await juno.locator('[data-mood="working"]').waitFor();
+  await settle(db, flights, "error", "error");
+  await juno.locator('[data-mood="stuck"]').waitFor();
+  await juno.getByText("Couldn’t reply").waitFor();
+
+  // Nobody touches the window for a few minutes, so idle bots doze off.
+  await page.evaluate(() => {
+    const later = window.setTimeout;
+    window.setTimeout = (run, wait, ...rest) =>
+      later(run, wait === 180_000 ? 50 : wait, ...rest);
+  });
+  await page.mouse.move(702, 502);
+  const sleeper = page.locator('.row[title="AI Scout"] .face');
+  await sleeper.locator(".lids").waitFor();
+  assert.equal(await juno.locator(".lids").count(), 0);
+  assert(
+    await sleeper.evaluate((face) => {
+      const [body, eyes] = [face, face.querySelector(".lids path")].map((n) =>
+        n.getBoundingClientRect(),
+      );
+      return (
+        eyes.left > body.left &&
+        eyes.right < body.right &&
+        eyes.top > body.top &&
+        eyes.bottom < body.bottom
+      );
+    }),
+    "closed eyes sit on the face",
+  );
+  await shot("asleep");
+  await page.reload();
+  await sleeper.waitFor();
+  await penny.getByText("Review needed").waitFor();
+
   // Motion is decoration. Without it every mark is still there.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.waitForTimeout(200);
@@ -361,7 +398,7 @@ async function presence(context) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
 
   // Losing the controller says nothing about the work.
-  const field = page.getByPlaceholder("Message Chief of Staff");
+  const field = page.getByLabel("Message Chief of Staff");
   await field.fill("Keep this draft");
   const long = await seed(db, "main", "Compare both plans", "", 400, "running");
   await line.getByText("Thinking", { exact: true }).waitFor();

@@ -1,5 +1,6 @@
 import { catalog } from "./models.ts";
 import { pool, transaction } from "./database.ts";
+import { included, onPlan } from "./providers.ts";
 import { plain } from "./routines.ts";
 import type { PoolClient } from "pg";
 const uuid = (s: unknown): s is string =>
@@ -31,13 +32,16 @@ export async function threads(
              (SELECT r.id::text || ':' || r.status FROM runs r
               WHERE r.side_id=t.id AND r.conversation=t.conversation
               ORDER BY r.created DESC,r.id DESC LIMIT 1) AS latest
-             FROM side_threads t WHERE t.conversation=$1 ORDER BY t.created DESC`,
+             FROM side_threads t WHERE t.conversation=$1 AND NOT EXISTS(SELECT FROM calls WHERE id=t.id) ORDER BY t.created DESC`,
             [bot],
           )
         ).rows,
       },
     };
   if (!uuid(thread)) return { status: 400 };
+  // A call keeps its own record.
+  if ((await pool.query("SELECT FROM calls WHERE id=$1", [thread])).rowCount)
+    return { status: 409 };
   if (op === "rename") {
     const { name, previous } = input;
     if (
@@ -72,15 +76,13 @@ export async function threads(
   )
     return { status: 400 };
   return transaction(async (c) => {
-    if (
-      !(
-        await c.query(
-          "SELECT FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.id=$1 AND c.lifecycle='active' AND b.auth='none' FOR UPDATE",
-          [bot],
-        )
-      ).rowCount
-    )
-      return { status: 403 };
+    const owner = (
+      await c.query(
+        "SELECT b.auth FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.id=$1 AND c.lifecycle='active' FOR UPDATE",
+        [bot],
+      )
+    ).rows[0];
+    if (!owner || !included(owner.auth)) return { status: 403 };
     if (op === "start") {
       if (
         anchor &&
@@ -102,26 +104,31 @@ export async function threads(
       ).rowCount
     )
       return { status: 409 };
+    const review = input.review === true;
     let reviewer: string | undefined;
-    if (input.review === true) {
+    if (review) {
       if (op !== "start" || !anchor || input.rewind === true)
         return { status: 400 };
       const original = (
         await c.query(
-          "SELECT model FROM runs WHERE conversation=$1 AND id=$2 AND status='done' AND auth='none' AND NOT restricted AND model IS NOT NULL",
+          "SELECT model,auth FROM runs WHERE conversation=$1 AND id=$2 AND status='done' AND NOT restricted AND model IS NOT NULL",
           [bot, anchor],
         )
       ).rows[0];
-      if (!original) return { status: 409 };
-      reviewer = catalog().find(
-        (m) => m.installed && m.id !== original.model,
-      )?.id;
-      if (!reviewer) return { status: 409 };
+      if (!original || !included(original.auth)) return { status: 409 };
+      // A plan's model takes a fresh look itself. On this Mac the other model
+      // does, since a small one rarely sees its own mistakes.
+      if (!onPlan(owner.auth)) {
+        reviewer = catalog().find(
+          (m) => m.installed && m.id !== original.model,
+        )?.id;
+        if (!reviewer) return { status: 409 };
+      }
     }
     const status = await enqueue(
       c,
       id,
-      reviewer
+      review
         ? "Independently review the preceding answer. Identify mistakes, flag uncertainty and suggest a correction. Stop after one pass. Criteria: " +
             text.trim()
         : text.trim(),
@@ -131,10 +138,10 @@ export async function threads(
       Number(revision),
     );
     if (status !== 202) return { status: 409 };
-    if (reviewer)
+    if (review)
       await c.query(
-        "UPDATE runs SET model=$2,fixed_model=true,selection='Independent review' WHERE id=$1",
-        [id, reviewer],
+        "UPDATE runs SET model=coalesce($2,model),fixed_model=true,selection='Independent review' WHERE id=$1",
+        [id, reviewer ?? null],
       );
     if (op === "start") {
       const context =
@@ -144,7 +151,7 @@ export async function threads(
                 `SELECT r.id FROM runs r JOIN runs a ON a.id=$2 AND a.conversation=r.conversation
         WHERE r.conversation=$1 AND r.status='done' AND r.side_id IS NULL AND r.round_id IS NULL
         AND NOT r.restricted AND r.tool_request IS NULL AND r.model IS NOT NULL
-        AND (r.created,r.id)<=(a.created,a.id) ORDER BY r.created DESC,r.id DESC LIMIT 6`,
+        AND (r.created,r.id)<=(a.created,a.id) ORDER BY r.created DESC,r.id DESC LIMIT 40`,
                 [bot, anchor],
               )
             ).rows.map((r) => r.id)
@@ -167,7 +174,7 @@ export async function threads(
 export async function contextForSideThread(bot: string, thread: string) {
   return (
     await pool.query(
-      `SELECT r.prompt,string_agg(e.value,'' ORDER BY e.seq) AS reply FROM runs r JOIN side_threads t ON t.conversation=r.conversation AND (r.side_id=t.id OR r.id=ANY(t.context_ids)) JOIN events e ON e.run=r.id AND e.kind='text' WHERE r.conversation=$1 AND t.id=$2 AND r.status='done' GROUP BY r.id ORDER BY r.created DESC LIMIT 6`,
+      `SELECT r.id,r.prompt,string_agg(e.value,'' ORDER BY e.seq) AS reply FROM runs r JOIN side_threads t ON t.conversation=r.conversation AND (r.side_id=t.id OR r.id=ANY(t.context_ids)) JOIN events e ON e.run=r.id AND e.kind='text' WHERE r.conversation=$1 AND t.id=$2 AND r.status='done' GROUP BY r.id ORDER BY r.created DESC LIMIT 200`,
       [bot, thread],
     )
   ).rows;

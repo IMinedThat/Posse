@@ -72,9 +72,7 @@ export async function testEngines({ page, click, request, path, start, stop }) {
         0,
       );
       if (bot === "main") {
-        await page
-          .getByPlaceholder("Message Chief of Staff")
-          .fill("Use a tool");
+        await page.getByLabel("Message Chief of Staff").fill("Use a tool");
         await click("Send");
         await page
           .getByLabel("Tool", { exact: true })
@@ -134,7 +132,7 @@ export async function testEngines({ page, click, request, path, start, stop }) {
         );
         assert.equal(await pending(), undefined);
         await page
-          .getByPlaceholder("Message Chief of Staff")
+          .getByLabel("Message Chief of Staff")
           .fill("Use Workspace clock");
         await click("Send");
         await page.getByPlaceholder("Ask about the result").fill(fields.text);
@@ -151,7 +149,7 @@ export async function testEngines({ page, click, request, path, start, stop }) {
           await db.query("SELECT id FROM runs WHERE conversation='main'")
         ).rows[0].id;
         await page
-          .getByText("Tool result", { exact: true })
+          .getByText("What it looked up", { exact: true })
           .waitFor({ timeout: 60000 });
       } else await post(route, fields, 202);
       const turn = await result(bot, fields.id);
@@ -170,7 +168,7 @@ export async function testEngines({ page, click, request, path, start, stop }) {
     assert.ok(tools.items.every((t) => t.source === "Tool"));
     const direct = page.waitForResponse((r) => r.url().includes("/tool-turn"));
     await page
-      .getByPlaceholder("Message Chief of Staff")
+      .getByLabel("Message Chief of Staff")
       .fill("Use Workspace clock to check the time");
     await click("Send");
     const approved = await direct;
@@ -264,23 +262,20 @@ export async function testEngines({ page, click, request, path, start, stop }) {
     await prefs("store", "api-key", "sk-disposable-fixture");
     await prefs("lock", "api-key");
     const state = await prefs("list");
-    assert.ok(state.anthropicUnlocked && !state.unlocked);
+    assert.ok(state.keys.anthropic.unlocked && !state.keys["api-key"].unlocked);
     assert.equal(
-      (await post("/preferences?conversation=scout", { op: "list" }))
-        .anthropicStored,
+      (await post("/preferences?conversation=scout", { op: "list" })).keys
+        .anthropic.stored,
       false,
     );
     await prefs("discover", "anthropic", undefined, 403);
     await page.goto(pathToFileURL(path + "open.html").href);
     await page
-      .getByText("Local · Automatic", { exact: true })
+      .locator(".model-chip", { hasText: "Qwen 2.5" })
       .first()
       .waitFor();
-    await click("Bot settings");
-    await page.locator('[data-page="Model"]').click();
-    await click("Connection");
-    const dialog = page.getByRole("dialog");
-    await dialog.locator("select").first().selectOption("anthropic");
+    // A list that can't be loaded says why, and the next look gets it.
+    const dialog = page.getByRole("dialog", { name: "Choose a model" });
     const errors = ["access", "limited", "empty"];
     await page.route("**/preferences?*", async (route) => {
       const input = route.request().postDataJSON();
@@ -291,35 +286,41 @@ export async function testEngines({ page, click, request, path, start, stop }) {
           status: 502,
           json: { catalog: errors.shift() },
         });
-      await route.fulfill({ json: { models: ["test-model"] } });
+      await route.fulfill({ json: { models: [{ id: "test-model" }] } });
     });
+    const look = async () => {
+      await page.waitForTimeout(300);
+      await click("Review model and connection");
+      await dialog.getByRole("tab", { name: "Anthropic API" }).click();
+    };
     for (const text of [
       "denied access",
       "limiting requests",
-      "No compatible models",
+      "doesn’t list any models",
     ]) {
-      await click("Find models");
-      await dialog.getByRole("alert").filter({ hasText: text }).waitFor();
+      await look();
+      await dialog.getByText(text).waitFor();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
     }
-    await click("Find models");
-    await page.getByLabel("Available models").selectOption("test-model");
-    assert.equal(
-      await page.getByLabel("Remote model ID").inputValue(),
-      "test-model",
-    );
-    await click("Apply connection");
-    await page.getByRole("dialog", { name: "Model" }).waitFor();
-    await click("Close");
+    await look();
+    await dialog.getByRole("option", { name: "test-model" }).click();
+    await dialog.waitFor({ state: "hidden" });
     await page
       .getByText(/^Cloud · /)
       .first()
       .waitFor();
     await page.locator(".composer textarea").fill("No remote inference");
     await click("Send");
-    await dialog.getByText(/Anthropic using test-model/).waitFor();
-    await click("Cancel");
+    await page
+      .getByText("Check the connection and model in Bot settings.", {
+        exact: false,
+      })
+      .first()
+      .waitFor();
+    assert.equal(await dialog.count(), 0);
     console.log(
-      "Connection picker and provider-specific confirmation passed with a fixture catalog",
+      "Connection picker and sending without a question passed with a fixture catalog",
     );
     const generation = (await post("/bots", { op: "list" })).bots.find(
       (b) => b.id === "main",
@@ -336,8 +337,39 @@ export async function testEngines({ page, click, request, path, start, stop }) {
     );
     await prefs("forget", "anthropic");
     const after = await prefs("list");
-    assert.ok(!after.anthropicStored && after.stored);
+    assert.ok(!after.keys.anthropic.stored && after.keys["api-key"].stored);
     console.log("Per-provider vault, bot scopes and cloud consent passed");
+    // Continue with ChatGPT, right in the menu, with a stand-in account.
+    const account = { canLogin: true, subscription: false, signing: false };
+    const steps = [];
+    await page.route("**/preferences?*", async (route) => {
+      const { op, provider } = route.request().postDataJSON();
+      if (op === "accounts") {
+        const answer = await (await route.fetch()).json();
+        return route.fulfill({ json: { ...answer, ...account } });
+      }
+      if (op === "discover" && provider !== "chatgpt") return route.abort();
+      steps.push(op);
+      if (op === "signin") account.signing = true;
+      if (op === "discover")
+        return route.fulfill({
+          json: { models: [{ id: "gpt-6.2-sol" }, { id: "gpt-5.5" }] },
+        });
+      return route.fulfill({ status: 202, json: {} });
+    });
+    await page.waitForTimeout(300);
+    await click("Review model and connection");
+    await dialog.getByRole("tab", { name: "ChatGPT" }).click();
+    await click("Continue with ChatGPT");
+    await dialog.getByText(/Finish on OpenAI’s page/).waitFor();
+    Object.assign(account, { signing: false, subscription: true });
+    // The models take the place of the button by themselves.
+    await dialog.getByRole("option", { name: "GPT-6.2 Sol" }).waitFor();
+    assert.deepEqual(steps, ["signin", "discover"]);
+    await page.unroute("**/preferences?*");
+    await page.goto("about:blank");
+    await page.goto(pathToFileURL(path + "open.html").href);
+    console.log("Continue with ChatGPT passed with a stand-in account");
     // An older workspace can hold bots on an engine this computer lacks. They
     // move by themselves, keeping their chat and model connection.
     const old = [];
@@ -392,15 +424,12 @@ export async function testEngines({ page, click, request, path, start, stop }) {
     );
     await db.end();
     await stop();
-    const { HOME, HF_HOME } = process.env;
-    process.env.HF_HOME = HF_HOME || HOME + "/.cache/huggingface";
+    const { HOME } = process.env;
     process.env.HOME = resolve(path);
     try {
       await start();
     } finally {
       process.env.HOME = HOME;
-      if (HF_HOME === undefined) delete process.env.HF_HOME;
-      else process.env.HF_HOME = HF_HOME;
     }
     db = await connect();
     const moved = await post("/bots", { op: "list" });

@@ -97,7 +97,7 @@ export async function testIntegrations({
           ).items.find((i) => i.provider === provider);
           assert.match(
             (await read(bot, updated, { args: {} }, 409)).error,
-            /definition changed/,
+            /tool changed/,
           );
         }
       }

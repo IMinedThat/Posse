@@ -328,3 +328,49 @@ main[data-live][data-docked] {
   text-underline-offset: 3px;
   font-size: 12px;
 }
+.file-preview summary img {
+  width: 34px;
+  height: 34px;
+  object-fit: cover;
+  border-radius: 7px;
+}
+/* What was attached sits above the words that came with it. */
+.sent-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px;
+  margin: 2px 0 7px;
+}
+.sent-files:last-child {
+  margin-bottom: 2px;
+}
+.sent-files img {
+  display: block;
+  max-width: min(220px, 100%);
+  max-height: 200px;
+  border-radius: 12px;
+}
+.sent-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.sent-file svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+a.url {
+  text-decoration: none;
+}
+a.url:hover,
+a.url:focus-visible {
+  text-decoration: underline;
+}

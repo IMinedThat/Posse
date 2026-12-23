@@ -15,11 +15,13 @@ import {
   Monitor,
   ChartNoAxesCombined,
   Keyboard,
+  KeyRound,
   ChevronRight,
   ChevronLeft,
   Search,
   MessagesSquare,
 } from "lucide-react";
+import { AccountsPage } from "./accounts.tsx";
 import { Appearance } from "./appearance.tsx";
 import { Notifications } from "./notifications.tsx";
 import { PageRow } from "./bot-settings.tsx";
@@ -78,24 +80,33 @@ export function useOptions() {
   }
   return { options, change, storageError };
 }
-// Four places people return to. The rest is one row deeper or one search away.
+// Five places people return to. The rest is one row deeper or one search away.
 const sections = [
   [
     "General",
     SlidersHorizontal,
     "appearance theme light dark grouping avatar motion startup name",
   ],
+  [
+    "Accounts",
+    KeyRound,
+    "chatgpt claude openai anthropic google gemini elevenlabs voice api key sign in connect plan provider model",
+  ],
   ["Computer", Monitor, "screens previews desktop"],
   ["Usage", ChartNoAxesCombined, "cost models tokens spend alert"],
   ["About", Info, "version licenses open source notices update"],
   ["Chats", MessagesSquare, "message text size enter keyboard local"],
   ["Bots", Bot, "model instructions memory pause inactive"],
-  ["Connectors", Blocks, "plugins integrations marketplace permissions"],
+  [
+    "Connectors",
+    Blocks,
+    "plugins integrations marketplace permissions connected apps composio gmail github google",
+  ],
   ["Notifications", Bell, "alerts banners"],
   ["Devices", Laptop, "pair mobile phone revoke"],
   ["Shortcuts", Keyboard, "keys commands"],
 ] as const;
-const primary = 4;
+const primary = 5;
 export type Template = {
   color?: string | null;
   role_label?: string;
@@ -303,6 +314,7 @@ export function SettingsMenu({
   market,
   usage,
   computer,
+  local,
   active,
   section,
   go,
@@ -313,9 +325,11 @@ export function SettingsMenu({
   pauseAll: () => void;
   restore?: () => void;
   edit: (i: number) => void;
-  market: () => void;
+  market: (apps?: boolean) => void;
   usage?: ReactNode;
   computer: () => void;
+  // Whether this computer has a model of its own.
+  local: boolean;
   active: string;
   section: string;
   go: (section: string) => void;
@@ -389,6 +403,7 @@ export function SettingsMenu({
           </small>
         )}
         {page === "About" && <About />}
+        {page === "Accounts" && <AccountsPage bot={active} />}
         {page === "General" && (
           <>
             <label className="display-name">
@@ -470,11 +485,13 @@ export function SettingsMenu({
                   ))}
                 </select>
               </label>
-              <Toggle
-                title="Answer simple cloud questions locally"
-                on={options.preferLocal}
-                toggle={() => change({ preferLocal: !options.preferLocal })}
-              />
+              {local && (
+                <Toggle
+                  title="Answer simple cloud questions locally"
+                  on={options.preferLocal}
+                  toggle={() => change({ preferLocal: !options.preferLocal })}
+                />
+              )}
               <Toggle
                 title="Enter sends a message"
                 on={options.sendOnEnter}
@@ -482,11 +499,11 @@ export function SettingsMenu({
               />
             </div>
             <small>
-              {options.preferLocal && (
+              {local && options.preferLocal && (
                 <>
                   Greetings and short definitions or facts use an installed
-                  model without chat history. These replies stay out of future
-                  provider context. Other cloud messages still need approval.
+                  model without chat history. These replies stay out of what
+                  later cloud messages include.
                   <br />
                 </>
               )}
@@ -562,7 +579,16 @@ export function SettingsMenu({
         )}
         {page === "Connectors" && (
           <>
-            <button className="setting-row" onClick={market}>
+            <button className="setting-row" onClick={() => market(true)}>
+              <Blocks />
+              Connected apps
+              <ChevronRight />
+            </button>
+            <small>
+              Set up Composio for Google Workspace and GitHub. Choose which bots
+              can read, draft or make changes.
+            </small>
+            <button className="setting-row" onClick={() => market()}>
               <Blocks />
               Manage connectors
               <ChevronRight />
@@ -609,8 +635,7 @@ export function SettingsMenu({
         {page === "Shortcuts" &&
           [
             ["Search chats", "K"],
-            ["Chief of Staff", "1"],
-            ["AI Scout", "2"],
+            ...bots.slice(0, 2).map((b, i) => [b.name, String(i + 1)]),
             ["Focus composer", "/"],
             ["Bot settings", ","],
             ["Send message", "Enter"],

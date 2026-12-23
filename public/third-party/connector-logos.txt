@@ -1,0 +1,50 @@
+Connector artwork identifies third-party services. Trademarks belong to
+their respective owners. No affiliation or endorsement is implied.
+
+SVG Logos by Gil Barbara and contributors, CC0 1.0
+https://github.com/gilbarbara/logos
+https://registry.npmjs.org/@iconify-json/logos/-/logos-1.2.21.tgz
+package/icons.json, converted to JSX with original view boxes
+github-icon, google-gmail-2020, google-drive-2020, google-calendar-2020, notion-icon, linear-icon, todoist-icon, airtable, sentry-icon, claude-icon, claude-code, hugging-face-icon, cloudflare-icon, aws, bun, nuxt-icon, langchain-icon, resend-icon, zapier-icon, model-context-protocol-icon, svelte-icon, microsoft-icon, openai-icon, composio-icon
+slack-icon, dropbox, microsoft-onedrive, box, asana-icon, monday-icon, salesforce, zendesk-icon, intercom-icon, typeform-icon, google-analytics, youtube-icon, linkedin-icon, reddit-icon, google-maps, gitlab-icon, figma
+
+Simple Icons contributors, CC0 1.0
+https://github.com/simple-icons/simple-icons/tree/16.41.0/icons
+googledocs.svg, googlesheets.svg, googleslides.svg, calendly.svg, grafana.svg, wolfram.svg (Wolfram supplies Facts and math), anthropic.svg, googlegemini.svg, qwen.svg, elevenlabs.svg, deepgram.svg
+googletasks.svg, googlemeet.svg, zoom.svg, trello.svg, jira.svg, confluence.svg, clickup.svg, hubspot.svg, stripe.svg, quickbooks.svg, mailchimp.svg, googlesearchconsole.svg, ticktick.svg, supabase.svg
+https://github.com/simple-icons/simple-icons/tree/10.4.0/icons
+microsoftoutlook.svg, microsoftteams.svg, microsoftexcel.svg, microsoftonenote.svg
+https://github.com/simple-icons/simple-icons/blob/13.0.0/icons/canva.svg
+Converted paths to JSX and applied solid fills.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Kiwi.com (Flights), public domain text logo, uploaded by Concus Cretus
+https://commons.wikimedia.org/wiki/File:Kiwi.com_logo.svg
+https://upload.wikimedia.org/wikipedia/commons/8/84/Kiwi.com_logo.svg
+Converted to JSX.
+
+Exa (Web search), icons/exa-color.svg, and Grok, icons/grok.svg, converted to JSX
+https://registry.npmjs.org/@lobehub/icons-static-svg/-/icons-static-svg-1.107.0.tgz
+https://github.com/lobehub/lobe-icons/blob/master/LICENSE
+
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

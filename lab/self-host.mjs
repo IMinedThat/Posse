@@ -13,7 +13,7 @@ try {
   await page.goto(base);
   await page.getByPlaceholder("Pairing code").fill(code);
   await page.getByRole("button", { name: "Pair", exact: true }).click();
-  await page.getByText("Local · Automatic", { exact: true }).first().waitFor();
+  await page.getByText("Qwen 2.5", { exact: true }).first().waitFor();
   const token = await page.evaluate(() => sessionStorage.workspace);
   assert.ok(token && /^[a-f0-9]{64}$/.test(token));
   const headers = { authorization: "Bearer " + token };
@@ -66,7 +66,7 @@ try {
     console.log("Linux OCR and PDF extraction passed");
   }
   if (process.argv.includes("--exercise") || process.argv.includes("--chat")) {
-    const input = page.getByPlaceholder("Message Chief of Staff");
+    const input = page.getByLabel("Message Chief of Staff");
     const count = await page.locator("p.reply").count();
     await input.fill("What is the capital of Italy? Reply in one word.");
     await page

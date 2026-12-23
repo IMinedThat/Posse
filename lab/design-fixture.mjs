@@ -54,7 +54,7 @@ export async function database(path) {
   assert.match(path, /^\.lab\/test-[a-f0-9-]+\/$/);
   const db = new Client({
     host: "127.0.0.1",
-    port: 55443,
+    port: process.env.NATIVE_SMOKE === "1" ? 55448 : 55443,
     database: "postgres",
     user: "postgres",
     password: readFileSync(path + "password", "utf8"),

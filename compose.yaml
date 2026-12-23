@@ -17,7 +17,6 @@ services:
     stop_grace_period: 45s
     environment:
       PAI_EXPO_PUSH: ${PAI_EXPO_PUSH:-0}
-      PAI_LINEAR_CLIENT_ID: ${PAI_LINEAR_CLIENT_ID:-}
     depends_on:
       database:
         condition: service_healthy

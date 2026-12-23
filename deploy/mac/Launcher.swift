@@ -29,7 +29,10 @@ if project != nil {
     command = ["/usr/bin/env", "node"]
     log = folder + "/.lab/desktop-launch.log"
 } else {
-    let data = home + "/Library/Application Support/Personal AI Preview"
+    // Builds from before the first download used another name.
+    let support = home + "/Library/Application Support/"
+    let earlier = support + "Personal AI Preview"
+    let data = FileManager.default.fileExists(atPath: earlier) ? earlier : support + "Posse"
     setenv("PATH", resources + "/bin:" + tools, 1)
     setenv("PERSONAL_AI_DATA", data, 1)
     command = [resources + "/bin/node"]

@@ -17,18 +17,25 @@ const origin =
     : "http://127.0.0.1:4318";
 const testRun = randomUUID();
 const path = ".lab/test-" + testRun + "/";
+const firstRun = process.argv.includes("--first-run");
 const managerTest = process.argv.includes("--manager");
-const fixture = managerTest
+const standIn = managerTest || process.argv.includes("--library");
+const onPlan = process.argv.includes("--plans");
+// A computer without a model of its own, as nearly everyone's is.
+const noLocal = process.argv.includes("--no-local");
+const fixture = standIn
   ? await (await import("./manager.mjs")).fixture()
-  : undefined;
+  : onPlan
+    ? await (await import("./plans.mjs")).fixture()
+    : undefined;
 let server, workerPid;
-async function start() {
+async function start(newInstall = firstRun || noLocal, extra = {}) {
   server = spawn(
     process.execPath,
     [
       "--import",
       "tsx",
-      ...(managerTest
+      ...(standIn
         ? ["--import", new URL("./fixture-route.mjs", import.meta.url).href]
         : []),
       "controller/main.ts",
@@ -39,6 +46,9 @@ async function start() {
         ...fixture?.env,
         POSSE_RECOVER: process.argv.includes("--personal") ? "1" : "0",
         TEST_WORKSPACE: "1",
+        ...(noLocal && { TEST_NO_LOCAL: "1" }),
+        ...extra,
+        TEST_FIRST_RUN: newInstall ? "1" : "0",
         TEST_RUN: testRun,
       },
       stdio: ["ignore", "pipe", "inherit", "ipc"],
@@ -74,6 +84,8 @@ async function crash() {
   process.kill(workerPid, "SIGKILL");
   assert.equal((await crashed)[0], 1);
 }
+const leaving = process.argv.includes("--voice-away");
+const voice = leaving || process.argv.includes("--voice");
 const browser = await chromium.launch();
 try {
   await start();
@@ -97,7 +109,7 @@ try {
     page.getByRole("button", { name, exact: true }).last().click();
   const wait = (text) => page.getByText(text, { exact: true }).last().waitFor();
   const send = async (text) => {
-    await page.getByPlaceholder("Message Chief of Staff").fill(text);
+    await page.getByLabel("Message Chief of Staff").fill(text);
     await click("Send");
     await wait(text);
   };
@@ -109,19 +121,49 @@ try {
       },
       body: JSON.stringify({ generation: 0, ...body }),
     });
-  await wait("Local · Automatic");
+  await wait(noLocal ? "Connect a model" : "Qwen 2.5");
   assert.equal((await fetch(origin + "/events")).status, 401);
   console.log("Local owner connected");
   // A new workspace needs one engine. These suites also cover an older one,
   // where AI Scout was made on Hermes.
-  assert.equal((await bot(request, "scout")).engine, "codex");
+  if (!firstRun && !noLocal)
+    assert.equal((await bot(request, "scout")).engine, "codex");
   if (
     ["--choice", "--integrations", "--tools"].some((flag) =>
       process.argv.includes(flag),
     )
   )
     await setEngine(path, "scout", "hermes");
-  if (stalled)
+  if (voice)
+    await (
+      await import("./voice-call.mjs")
+    )
+      .voiceCall({
+        page,
+        path,
+        request,
+        leaving,
+      })
+      .catch(async (error) => {
+        await page.screenshot({ path: ".lab/voice/failed.png" });
+        throw error;
+      });
+  else if (process.argv.includes("--calls"))
+    await (await import("./call-work.mjs")).callWork({ request, path });
+  else if (noLocal)
+    await (
+      await import("./no-local.mjs")
+    )
+      .noLocal({ page, click, request, start, stop })
+      .catch(async (error) => {
+        await page.screenshot({ path: ".lab/no-local-failed.png" });
+        throw error;
+      });
+  else if (firstRun)
+    await (
+      await import("./first-run.mjs")
+    ).firstRun({ page, click, request, start, stop });
+  else if (stalled)
     await (await import("./stream-recovery.mjs")).recoverStream({ page, send });
   else if (process.argv.includes("--endurance"))
     await (
@@ -135,7 +177,7 @@ try {
     });
     assert.equal(change.status, 200);
     await page.reload();
-    await wait("Local · Qwen 2.5 1.5B");
+    await wait("Qwen 2.5 1.5B");
     await send(
       "Write a numbered list of the integers 1 through 500 in order. Include every integer on a separate line.",
     );
@@ -228,6 +270,26 @@ try {
       token: fixture?.token ?? randomUUID(),
       live: !managerTest,
     });
+  else if (onPlan)
+    await (
+      await import("./plans.mjs")
+    )
+      .plans({ page, click, request, path, fixture })
+      .catch(async (error) => {
+        await page.screenshot({ path: ".lab/plans-failed.png" });
+        throw error;
+      });
+  else if (process.argv.includes("--accounts"))
+    await (
+      await import("./accounts.mjs")
+    )
+      .accounts({ page, click, request, path })
+      .catch(async (error) => {
+        await page.screenshot({ path: ".lab/accounts-failed.png" });
+        throw error;
+      });
+  else if (process.argv.includes("--library"))
+    await (await import("./library.mjs")).library({ page, request, fixture });
   else if (process.argv.includes("--catalog"))
     await (await import("./catalog.mjs")).catalog({ page, click });
   else if (process.argv.includes("--beta"))
@@ -458,10 +520,10 @@ try {
         .locator(".roster")
         .getByRole("button", { name: /AI Scout/ })
         .click();
-      await p.getByPlaceholder("Message AI Scout").waitFor();
+      await p.getByLabel("Message AI Scout").waitFor();
     };
     await selectScout(scoutTab);
-    const scoutInput = scoutTab.getByPlaceholder("Message AI Scout");
+    const scoutInput = scoutTab.getByLabel("Message AI Scout");
     const scoutSend = async (text) => {
       await scoutInput.fill(text);
       await scoutTab.getByRole("button", { name: "Send", exact: true }).click();
@@ -469,13 +531,22 @@ try {
     };
     const ask = "Name the capital of Italy in one word.";
     const chiefQuestion = "Write three sentences about the ocean.";
+    const asked = Date.now();
     await Promise.all([send(chiefQuestion), scoutSend(ask)]);
     for (const [tab, prompt] of [
       [scoutTab, ask],
       [page, chiefQuestion],
     ]) {
       const turn = tab.locator(".turn").filter({ hasText: prompt }).last();
-      await turn.locator("p.reply").waitFor();
+      await turn
+        .locator("p.reply")
+        // Two bots share the local model, and a busy Mac takes its time.
+        .waitFor({ timeout: 120000 })
+        .then(() => console.log("Replied after", Date.now() - asked, "ms"))
+        .catch(async (e) => {
+          console.error("Shown instead:", await turn.innerText());
+          throw e;
+        });
       await tab
         .getByRole("button", { name: "Stop", exact: true })
         .waitFor({ state: "hidden" });
@@ -544,14 +615,9 @@ try {
       (await request("/clear?conversation=scout", scoutNote)).status,
       409,
     );
-    await page
-      .getByPlaceholder("Message Chief of Staff")
-      .fill("draft for chief");
+    await page.getByLabel("Message Chief of Staff").fill("draft for chief");
     await selectScout(page);
-    assert.equal(
-      await page.getByPlaceholder("Message AI Scout").inputValue(),
-      "",
-    );
+    assert.equal(await page.getByLabel("Message AI Scout").inputValue(), "");
     await page
       .locator(".turn")
       .getByText(scoutNote.text, { exact: true })
@@ -603,7 +669,7 @@ try {
       .locator(".roster")
       .getByRole("button", { name: /AI Scout/ })
       .click();
-    await scoutTab.getByText("Local · Automatic").waitFor();
+    await scoutTab.locator(".model-chip", { hasText: "Qwen 2.5" }).waitFor();
     await scoutTab
       .locator(".turn")
       .getByText(scoutNote.text, { exact: true })
@@ -643,7 +709,7 @@ try {
     );
     await click("Chief of Staff");
     assert.equal(
-      await page.getByPlaceholder("Message Chief of Staff").inputValue(),
+      await page.getByLabel("Message Chief of Staff").inputValue(),
       "draft for chief",
     );
     await click("Library");
@@ -668,8 +734,12 @@ try {
     await settings.click();
     await scoutTab.locator('[data-page="Model"]').click();
     const larger = "qwen-1.5b";
-    assert.equal(await modelSelect.inputValue(), "auto");
-    if (await modelSelect.locator('option[value="qwen-1.5b"]').isEnabled()) {
+    const chosen = (id) =>
+      modelSelect
+        .locator(`[data-model="${id}"][aria-selected="true"]`)
+        .waitFor();
+    await chosen("auto");
+    if (await modelSelect.locator('[data-model="qwen-1.5b"]').isEnabled()) {
       const data = {
         model: larger,
         provider: "mlx",
@@ -687,14 +757,10 @@ try {
         ).status,
         400,
       );
-      await modelSelect.selectOption(larger);
-      await scoutTab
-        .getByRole("button", { name: "Cancel", exact: true })
-        .click();
-      await modelSelect.waitFor();
-      assert.equal(await modelSelect.inputValue(), "auto");
-      await modelSelect.selectOption(larger);
-      await use("Qwen 2.5 · 1.5B", modelSelect);
+      await modelSelect.locator('[data-model="qwen-1.5b"]').click();
+      await modelSelect.waitFor({ state: "hidden" });
+      await scoutTab.locator('[data-page="Model"]').click();
+      await chosen(larger);
       await close();
       await stop();
       await start();
@@ -702,7 +768,7 @@ try {
       await selectScout(scoutTab);
       await settings.click();
       await scoutTab.locator('[data-page="Model"]').click();
-      assert.equal(await modelSelect.inputValue(), larger);
+      await chosen(larger);
       await scoutTab
         .getByRole("button", { name: "Close", exact: true })
         .click();
@@ -711,7 +777,7 @@ try {
           await switchEngine("codex");
           await scoutTab.reload();
           await selectScout(scoutTab);
-          await scoutTab.getByText("Local · Qwen 2.5 1.5B").waitFor();
+          await scoutTab.getByText("Qwen 2.5 1.5B").first().waitFor();
         }
         const turnCount = await scoutTab.locator(".turn").count();
         await scoutSend("Answer in one word. What is the capital of Germany?");
@@ -730,10 +796,10 @@ try {
       }
       await click("Bot settings");
       await page.locator('[data-page="Model"]').click();
-      assert.equal(
-        await page.getByLabel("Model for Chief of Staff").inputValue(),
-        "auto",
-      );
+      await page
+        .getByLabel("Model for Chief of Staff")
+        .locator('[data-model="auto"][aria-selected="true"]')
+        .waitFor();
       await click("Close");
       console.log(
         "Independent model choice, restart, both engines and unavailable auth rejection passed",

@@ -108,6 +108,8 @@ try {
     await c.query(migration(38));
     await c.query(migration(39));
     await c.query(migration(40));
+    await c.query(migration(41));
+    await c.query(migration(42));
     assert.equal(
       (
         await c.query(

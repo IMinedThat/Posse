@@ -11,6 +11,7 @@ import { publishTime } from "./calendar.ts";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool, transaction } from "./database.ts";
+import { included } from "./providers.ts";
 export const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 const secret = () => randomBytes(24).toString("base64url");
@@ -208,7 +209,7 @@ export async function manage(
       }
       const p = input.proposal as Record<string, unknown>;
       if (
-        owner.auth !== "none" ||
+        !included(owner.auth) ||
         !p ||
         typeof p.id !== "string" ||
         !uuid.test(p.id) ||
@@ -520,7 +521,7 @@ export async function manage(
           [conversation],
         )
       ).rows[0];
-      if (!owner || owner.auth !== "none") return { status: 409 };
+      if (!owner || !included(owner.auth)) return { status: 409 };
       if (
         (
           await c.query(
@@ -692,7 +693,7 @@ export async function tick(
         }
         if (!r.mail_binding && r.local_model && !dailyBrief(r.prompt))
           await c.query(
-            "UPDATE runs SET model=$2,fixed_model=true WHERE id=$1",
+            "UPDATE runs SET model=$2,fixed_model=true,auth='none' WHERE id=$1",
             [run, r.local_model],
           );
         await c.query(
@@ -719,7 +720,7 @@ async function checkAccess(
   },
   auth?: string,
 ) {
-  if (auth !== "none") return "account changed";
+  if (!included(auth)) return "account changed";
   if (
     r.local_model &&
     !catalog().some((m) => m.installed && m.id === r.local_model)

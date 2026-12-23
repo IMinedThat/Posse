@@ -21,8 +21,6 @@ from pathlib import Path
 path = Path("README.md")
 text = path.read_text()
 for private, public in [
-    ("**In private development.** We plan to open the repository under Apache 2.0 at public beta.",
-     "**Source beta.** Posse is early. Many things still need work, so expect bugs and changes that break older setups. This preview is for one trusted owner on a private host."),
     ("The planned Apache 2.0 license", "The Apache 2.0 license"),
 ]:
     if text.count(private) == 1 and public not in text:

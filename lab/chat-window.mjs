@@ -9,6 +9,12 @@ export async function windowTest({ page, click, request, stop, start }) {
   await page.setViewportSize({ width: 1220, height: 800 });
   await page.locator(".composer").waitFor();
   await shot("home");
+  // Without speech recognition here, the microphone explains the system's own.
+  const deaf = /\/voice\?/;
+  await page.route(deaf, (route) => route.fulfill({ json: { ready: false } }));
+  await page.reload();
+  await button("Voice").waitFor();
+  assert.equal(await button("Start voice call").count(), 0);
   await click("Voice");
   const preview = page.getByLabel("Dictation preview");
   await preview.fill("discard this");
@@ -20,6 +26,7 @@ export async function windowTest({ page, click, request, stop, start }) {
   const editor = page.locator(".composer textarea");
   assert.equal(await editor.inputValue(), "review this");
   await editor.fill("");
+  await page.unroute(deaf);
   const checks = await page.evaluate(async () => {
     const headers = {
       authorization: "Bearer " + sessionStorage.workspace,
@@ -71,15 +78,13 @@ export async function windowTest({ page, click, request, stop, start }) {
   await page.locator('[data-page="Model"]').click();
   const choice = page.getByLabel("Model for Chief of Staff");
   await choice.waitFor();
-  assert.equal(await choice.inputValue(), "auto");
   for (const id of ["qwen-0.5b", "auto"]) {
-    await choice.selectOption(id);
-    await page.waitForFunction(
-      (value) =>
-        [...document.querySelectorAll(".bot-page select")].at(-1)?.value ===
-        value,
-      id,
-    );
+    await choice.locator(`[data-model="${id}"]`).click();
+    // Choosing goes back to the bot's settings.
+    await page.locator('[data-page="Model"]').click();
+    await choice
+      .locator(`[data-model="${id}"][aria-selected="true"]`)
+      .waitFor();
   }
   await click("Close");
   await click("Settings");
@@ -109,7 +114,7 @@ export async function windowTest({ page, click, request, stop, start }) {
   await click("Retry upload");
   await page.locator(".file-preview summary").click();
   assert.equal(
-    await page.getByLabel("Text to include from notes.md").inputValue(),
+    await page.getByLabel("Text in notes.md").inputValue(),
     "Meeting notes",
   );
   await page.locator(".row").filter({ hasText: "AI Scout" }).click();
@@ -133,7 +138,7 @@ export async function windowTest({ page, click, request, stop, start }) {
   await page.getByLabel("Message size").selectOption("Large");
   await shot("preferences-chat");
   await click("Close");
-  const composer = page.getByPlaceholder("Message Chief of Staff");
+  const composer = page.getByLabel("Message Chief of Staff");
   await composer.fill("Draft");
   await composer.press("Enter");
   assert.equal(await composer.inputValue(), "Draft\n");
@@ -180,10 +185,11 @@ export async function windowTest({ page, click, request, stop, start }) {
     .locator(".connection")
     .filter({ hasText: "Chief of Staff" })
     .waitFor();
-  assert.equal(
-    await page.locator(".connection").filter({ hasText: "AI Scout" }).count(),
-    0,
-  );
+  // Both bots share a row until the list refreshes.
+  await page
+    .locator(".connection")
+    .filter({ hasText: "AI Scout" })
+    .waitFor({ state: "detached" });
   await click("Close");
   const fold = button("My bots");
   await fold.click();
@@ -201,7 +207,7 @@ export async function windowTest({ page, click, request, stop, start }) {
     .press("ArrowLeft");
   assert((await pane.boundingBox()).width > original);
   await page.reload();
-  await page.getByText("Local · Automatic").waitFor();
+  await page.locator(".model-chip", { hasText: "Qwen 2.5" }).waitFor();
   assert((await pane.boundingBox()).width > original);
   await page.getByRole("separator", { name: "Details width" }).press("Home");
   await click("Settings");
@@ -251,18 +257,15 @@ export async function windowTest({ page, click, request, stop, start }) {
     buffer: Buffer.from("Paris is in France. OriginalAppendix"),
   });
   await page.locator(".file-preview").waitFor();
-  await page.locator(".file-preview summary").click();
-  await page
-    .getByLabel("Text to include from cities.txt")
-    .fill("Paris is in France.");
   await composer.fill("What city is mentioned?");
   await click("Send");
   await page
-    .locator(".turn .sent-quote")
-    .filter({ hasText: "Paris is in France." })
+    .locator(".turn .sent-files")
+    .filter({ hasText: "cities.txt" })
     .waitFor();
   await page.locator(".file-preview").waitFor({ state: "hidden" });
   await button("Reply").waitFor({ timeout: 60000 });
+  assert.match(await page.locator(".turn .reply").last().innerText(), /Paris/);
   const docs = (
     await (await request("/documents?conversation=main", { op: "list" })).json()
   ).files;
@@ -333,8 +336,8 @@ export async function windowTest({ page, click, request, stop, start }) {
   );
   await shot("with-document");
   await click("Marketplace");
-  await click("Official");
-  assert.equal(await page.locator(".market-grid .connection").count(), 9);
+  await click("For developers");
+  assert.equal(await page.locator(".market-grid .connection").count(), 19);
   await shot("market");
   await click("Close");
   await click("Bot settings");
@@ -342,15 +345,30 @@ export async function windowTest({ page, click, request, stop, start }) {
   await click("Close");
   await click("Create");
   await click("New bot");
+  await page.locator('[placeholder="Bot name"]:focus').waitFor();
+  assert(await button("Create bot").isDisabled(), "a bot needs a name");
+  assert.equal(await page.locator('.looks [aria-pressed="true"]').count(), 2);
+  await click("Cancel");
+  await click("Create");
+  await click("New bot");
+  // Every shape in the picker wears the chosen color.
+  await click("Mint");
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".looks .portraits svg")].every((face) =>
+      face.outerHTML.toLowerCase().includes("#39da99"),
+    ),
+  );
   await click("octopus avatar");
   await page.getByPlaceholder("Bot name").fill("Reel Edit");
+  await page.getByText("More options", { exact: true }).click();
   await page
     .getByPlaceholder("What should this bot focus on?")
     .fill("Help me plan my next short film.");
   await shot("new");
   await click("Create bot");
-  const input = page.getByPlaceholder("Message Reel Edit");
+  const input = page.getByLabel("Message Reel Edit");
   await input.waitFor();
+  await page.getByText("Hi, I’m Reel Edit.").waitFor();
   const created = (
     await (await request("/bots", { op: "list" })).json()
   ).bots.find((b) => b.name === "Reel Edit");

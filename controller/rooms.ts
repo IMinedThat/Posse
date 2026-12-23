@@ -2,6 +2,7 @@ import { roomResponder } from "./router.ts";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool, transaction } from "./database.ts";
+import { included, includedAuth } from "./providers.ts";
 import { plain } from "./routines.ts";
 
 type Enqueue = (
@@ -50,7 +51,7 @@ export async function roomAction(
     const clean = members.map(({ id, role }) => ({ id, role: role.trim() }));
     return transaction(async (c) => {
       const bots = await c.query(
-        "SELECT c.id FROM conversations c JOIN bots b ON b.id=c.bot WHERE c.lifecycle='active' AND c.id=ANY($1) AND b.auth='none' ORDER BY c.id FOR KEY SHARE OF c",
+        `SELECT c.id FROM conversations c JOIN bots b ON b.id=c.bot WHERE c.lifecycle='active' AND c.id=ANY($1) AND b.auth IN ${includedAuth} ORDER BY c.id FOR KEY SHARE OF c`,
         [clean.map((m) => m.id)],
       );
       if (bots.rowCount !== members.length) return bad;
@@ -143,7 +144,7 @@ export async function roomAction(
         if (summary || typeof data.lead !== "string" || !target) return bad;
         const roster = (
           await c.query(
-            "SELECT c.id,b.name FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.lifecycle='active' AND b.auth='none' AND c.id=ANY($1) ORDER BY c.id FOR UPDATE",
+            `SELECT c.id,b.name FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.lifecycle='active' AND b.auth IN ${includedAuth} AND c.id=ANY($1) ORDER BY c.id FOR UPDATE`,
             [participants.map((m) => m.id)],
           )
         ).rows;
@@ -170,7 +171,7 @@ export async function roomAction(
       ).rows;
       if (
         profiles.length !== chosen.length ||
-        profiles.some((b) => b.auth !== "none")
+        profiles.some((b) => !included(b.auth))
       )
         return { status: 403 };
       const question = summary ? last.question : (text as string).trim();

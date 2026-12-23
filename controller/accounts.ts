@@ -6,18 +6,18 @@ import {
 } from "node:crypto";
 import {
   existsSync,
-  mkdirSync,
   readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { execFile, spawn } from "node:child_process";
-import { promisify } from "node:util";
-import { createInterface } from "node:readline";
-import { Catalog, CatalogError, googleKey } from "./providers.ts";
+import { googleKey } from "./providers.ts";
+import { chatgptStatus } from "./chatgpt.ts";
+import { claudeStatus } from "./claude.ts";
+import { forgetCodex } from "./codex-login.ts";
+import { usable } from "./keychain.ts";
+import { sealed } from "./sealed.ts";
 import { root } from "./workspace.ts";
-import type { Message, Usage } from "./inference.ts";
 const unlocked = new Map<string, string>();
 const file = (bot: string) => root + "/vault-" + bot;
 export const scope = (bot: string, provider: string) =>
@@ -26,8 +26,43 @@ export const scope = (bot: string, provider: string) =>
     : provider === "anthropic"
       ? bot + "-anthropic"
       : bot;
+// A key saved under Accounts works for every bot. One that was saved for a
+// single bot before that still comes first there.
+export const everyone = "shared";
 export const apiKey = (bot: string, provider = "api-key") =>
-  unlocked.get(scope(bot, provider));
+  unlocked.get(scope(bot, provider)) ?? unlocked.get(scope(everyone, provider));
+// The Mac's keychain protects the keys, so nobody has to type a passphrase
+// after every restart. A computer without one still asks for it.
+const box = sealed<Record<string, string>>(root + "/keys.enc", "keys");
+let kept: Record<string, string> = {},
+  opening: Promise<void> | undefined;
+export function openKeys() {
+  // A keychain that can't be opened right now is asked again next time.
+  opening ??= box.load().then(
+    (found) => {
+      kept = found ?? {};
+      for (const [name, key] of Object.entries(kept)) unlocked.set(name, key);
+    },
+    (e) => {
+      opening = undefined;
+      throw e;
+    },
+  );
+  return opening;
+}
+let writing = Promise.resolve();
+function put(change: (keys: Record<string, string>) => void) {
+  const next = writing.then(async () => {
+    await openKeys();
+    const keys = { ...kept };
+    change(keys);
+    if (JSON.stringify(keys) === JSON.stringify(kept)) return;
+    await box.save(keys);
+    kept = keys;
+  });
+  writing = next.catch(() => {});
+  return next;
+}
 const derive = (text: string, salt: Buffer) =>
   new Promise<Buffer>((ok, fail) =>
     scrypt(
@@ -59,10 +94,30 @@ async function editVault(
   passphrase?: unknown,
   value?: unknown,
 ) {
-  if (op === "lock" || op === "forget") {
-    unlocked.delete(bot);
-    if (op === "forget") rmSync(file(bot), { force: true });
-    return 200;
+  const valid =
+    typeof value === "string" &&
+    (bot.endsWith("-gemini")
+      ? googleKey(value)
+      : /^sk-[\w-]{16,512}$/.test(value));
+  try {
+    if (op === "lock" || op === "forget") {
+      if (op === "forget") {
+        await put((keys) => delete keys[bot]);
+        rmSync(file(bot), { force: true });
+      }
+      unlocked.delete(bot);
+      return 200;
+    }
+    if (op === "store" && usable()) {
+      await openKeys();
+      if (existsSync(file(bot)) || kept[bot]) return 409;
+      if (!valid) return 400;
+      await put((keys) => (keys[bot] = value));
+      unlocked.set(bot, value);
+      return 200;
+    }
+  } catch {
+    return 503;
   }
   if (
     typeof passphrase !== "string" ||
@@ -72,13 +127,7 @@ async function editVault(
     return 400;
   if (op === "store") {
     if (existsSync(file(bot))) return 409;
-    if (
-      typeof value !== "string" ||
-      !(bot.endsWith("-gemini")
-        ? googleKey(value)
-        : /^sk-[\w-]{16,512}$/.test(value))
-    )
-      return 400;
+    if (!valid) return 400;
     const salt = randomBytes(16),
       nonce = randomBytes(12);
     const cipher = createCipheriv(
@@ -107,218 +156,65 @@ async function editVault(
     );
     decipher.setAAD(Buffer.from(bot));
     decipher.setAuthTag(b.subarray(28, 44));
-    unlocked.set(
-      bot,
-      Buffer.concat([
-        decipher.update(b.subarray(44)),
-        decipher.final(),
-      ]).toString(),
-    );
+    const key = Buffer.concat([
+      decipher.update(b.subarray(44)),
+      decipher.final(),
+    ]).toString();
+    unlocked.set(bot, key);
+    // That was the last time. The Mac remembers it from here on.
+    if (usable())
+      await put((keys) => (keys[bot] = key)).then(
+        () => rmSync(file(bot), { force: true }),
+        () => {},
+      );
     return 200;
   } catch {
     return 403;
   }
 }
-const authDir = (bot: string) => root + "/account-" + bot;
-function options(bot: string) {
-  const dir = authDir(bot);
-  mkdirSync(dir + "/work", { recursive: true, mode: 0o700 });
-  writeFileSync(
-    dir + "/config.toml",
-    'cli_auth_credentials_store = "keyring"\n',
-    { mode: 0o600 },
-  );
-  return {
-    cwd: dir + "/work",
-    env: {
-      PATH: process.env.PATH,
-      HOME: dir,
-      CODEX_HOME: dir,
-      LANG: "en_US.UTF-8",
-    },
-  };
-}
-const logins = new Map<string, ReturnType<typeof spawn>>();
-export function clearBotAccount(id: string) {
-  logins.get(id)?.kill();
-  for (const provider of ["api-key", "anthropic", "gemini"]) {
-    const key = scope(id, provider);
-    unlocked.delete(key);
-    rmSync(file(key), { force: true });
+export async function clearBotAccount(id: string) {
+  const names = ["api-key", "anthropic", "gemini"].map((p) => scope(id, p));
+  for (const name of names) {
+    unlocked.delete(name);
+    rmSync(file(name), { force: true });
   }
-  rmSync(authDir(id), { recursive: true, force: true });
-}
-export async function signedIn(bot: string) {
-  if (!existsSync(authDir(bot))) return false;
-  try {
-    const r = await promisify(execFile)("codex", ["login", "status"], {
-      ...options(bot),
-      timeout: 5000,
+  if (usable())
+    await put((keys) => {
+      for (const name of names) delete keys[name];
     });
-    return /logged in using chatgpt|logged in with chatgpt/i.test(
-      r.stdout + r.stderr,
-    );
-  } catch {
-    return false;
-  }
-}
-export async function account(bot: string, op: string) {
-  if (
-    op === "signin" &&
-    process.platform === "darwin" &&
-    process.env.TEST_WORKSPACE !== "1"
-  ) {
-    if (logins.has(bot)) return 409;
-    const child = spawn("codex", ["login"], {
-      ...options(bot),
-      stdio: "ignore",
-      timeout: 180000,
-    });
-    logins.set(bot, child);
-    child.on("error", () => {});
-    child.on("close", () => logins.delete(bot));
-    return 202;
-  }
-  if (op === "signout") {
-    logins.get(bot)?.kill();
-    try {
-      await promisify(execFile)("codex", ["logout"], {
-        ...options(bot),
-        timeout: 10000,
-      });
-      return 200;
-    } catch {
-      return 503;
-    }
-  }
-  return 400;
+  forgetCodex(id);
 }
 export async function credentials(bot: string) {
+  const [chatgpt, claude] = await Promise.all([
+    chatgptStatus(),
+    claudeStatus(),
+    openKeys().catch(() => {}),
+  ]);
+  const stored = (name: string) => existsSync(file(name)) || !!kept[name];
   return {
-    stored: existsSync(file(bot)),
-    geminiStored: existsSync(file(scope(bot, "gemini"))),
-    geminiUnlocked: !!apiKey(bot, "gemini"),
-    anthropicStored: existsSync(file(scope(bot, "anthropic"))),
-    anthropicUnlocked: !!apiKey(bot, "anthropic"),
-    unlocked: unlocked.has(bot),
-    subscription: await signedIn(bot),
-    signing: logins.has(bot),
+    ...claude,
+    ...chatgpt,
+    // Whether this computer keeps keys itself, without a passphrase.
+    remembers: usable(),
+    keys: Object.fromEntries(
+      (["api-key", "anthropic", "gemini"] as const).map((provider) => {
+        const own = scope(bot, provider),
+          all = scope(everyone, provider);
+        return [
+          provider,
+          {
+            // Whose key this bot would use: its own, or everyone's.
+            own: stored(own),
+            stored: stored(own) || stored(all),
+            unlocked: !!apiKey(bot, provider),
+          },
+        ];
+      }),
+    ) as Record<
+      "api-key" | "anthropic" | "gemini",
+      { own: boolean; stored: boolean; unlocked: boolean }
+    >,
     canLogin:
       process.platform === "darwin" && process.env.TEST_WORKSPACE !== "1",
   };
-}
-export async function subscription(
-  bot: string,
-  model: string,
-  messages: Message[],
-  signal: AbortSignal,
-) {
-  if (!(await signedIn(bot)) || signal.aborted) throw Error("Sign in required");
-  const proc = spawn(
-    "codex",
-    [
-      "exec",
-      "--ephemeral",
-      "--json",
-      "--skip-git-repo-check",
-      "--ignore-rules",
-      "--sandbox",
-      "read-only",
-      "--disable",
-      "shell_tool",
-      "--disable",
-      "unified_exec",
-      "--disable",
-      "plugins",
-      "-c",
-      'web_search="disabled"',
-      "-m",
-      model,
-      "-",
-    ],
-    { ...options(bot), signal, timeout: 120000 },
-  );
-  const exit = new Promise<number | null>((ok) => {
-    proc.once("error", () => ok(-1));
-    proc.once("close", ok);
-  });
-  proc.stderr.resume();
-  proc.stdin.on("error", () => {});
-  proc.stdin.end(
-    "Answer only in text. Do not use any tools. Conversation follows as JSON:\n" +
-      JSON.stringify(messages),
-  );
-  let text = "",
-    usage: Usage | undefined,
-    done = false;
-  for await (const line of createInterface({ input: proc.stdout })) {
-    let row;
-    try {
-      row = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (row.type === "item.completed" && row.item?.type === "agent_message")
-      text += row.item.text;
-    if (row.type === "turn.completed") {
-      done = true;
-      if (row.usage)
-        usage = {
-          input: row.usage.input_tokens,
-          output: row.usage.output_tokens,
-          cached: row.usage.cached_input_tokens ?? 0,
-        };
-    }
-  }
-  if ((await exit) !== 0 || !done || !text.trim())
-    throw Error("Subscription turn failed");
-  return { text, usage };
-}
-
-// Query the account's own Codex installation, without starting a thread or turn.
-export async function subscriptionModels(bot: string) {
-  if (!(await signedIn(bot))) throw new CatalogError("access");
-  const child = spawn("codex", ["app-server"], {
-    ...options(bot),
-    timeout: 15000,
-  });
-  child.stderr.resume();
-  child.stdin.on("error", () => {});
-  child.on("error", () => {});
-  function send(packet: object) {
-    child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...packet }) + "\n");
-  }
-  try {
-    send({
-      id: 1,
-      method: "initialize",
-      params: { clientInfo: { name: "personal_ai", version: "0.1.0" } },
-    });
-    const catalog = new Catalog();
-    let requestId = 1;
-    for await (const line of createInterface({ input: child.stdout })) {
-      const message = JSON.parse(line);
-      if (message.id !== requestId) continue;
-      if (message.error) break;
-      if (requestId === 1) {
-        send({ method: "initialized" });
-        send({ id: ++requestId, method: "model/list", params: { limit: 100 } });
-        continue;
-      }
-      for (const row of message.result.data) {
-        if (!row?.hidden) catalog.add(row?.model);
-      }
-      const cursor = catalog.next(message.result.nextCursor);
-      if (!cursor) return catalog.models();
-      send({
-        id: ++requestId,
-        method: "model/list",
-        params: { limit: 100, cursor },
-      });
-    }
-    throw Error("No models");
-  } finally {
-    child.stdin.end();
-    child.kill();
-  }
 }

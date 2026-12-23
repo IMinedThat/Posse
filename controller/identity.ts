@@ -1,4 +1,5 @@
 import { transaction } from "./database.ts";
+import { avatars } from "./preset.ts";
 
 export async function editIdentity(
   conversation: string,
@@ -26,7 +27,7 @@ export async function editIdentity(
     (color != null &&
       (typeof color !== "string" || !/^#[a-f0-9]{6}$/i.test(color))) ||
     typeof avatar !== "number" ||
-    ![0, 1, 2, 6, 7, 8, 9, 10, 11, 12].includes(avatar)
+    !avatars.includes(avatar)
   )
     return 400;
   try {

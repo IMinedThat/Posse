@@ -100,12 +100,25 @@ test("catalogs stay on the selected provider and discard malformed model IDs", a
       assert.equal(h.get("authorization"), anthropic ? null : "Bearer sk-test");
       assert.equal(init.redirect, "error");
       return Response.json({
-        data: [{ id: "b" }, { id: "bad name" }, { id: "a" }, { id: "a" }],
+        data: [
+          { id: "b" },
+          { id: "bad name" },
+          { id: "a", ...(anthropic && { display_name: "Model A" }) },
+          { id: "a" },
+          // It can't chat, so it isn't offered.
+          ...(anthropic ? [] : [{ id: "text-embedding-3-small" }]),
+        ],
       });
     },
   );
-  assert.deepEqual(await discover("api-key", "sk-test"), ["a", "b"]);
-  assert.deepEqual(await discover("anthropic", "sk-ant-test"), ["a", "b"]);
+  assert.deepEqual(await discover("api-key", "sk-test"), [
+    { id: "a" },
+    { id: "b" },
+  ]);
+  assert.deepEqual(await discover("anthropic", "sk-ant-test"), [
+    { id: "a", name: "Model A" },
+    { id: "b" },
+  ]);
   await assert.rejects(discover("api-key", "sk-ant-test"));
   await assert.rejects(discover("anthropic", "sk-test"));
   assert.equal(mock.mock.callCount(), 2);
@@ -196,7 +209,7 @@ test("Gemini sends only its scoped key, skips thought parts and meters usage", a
       });
     },
   );
-  assert.deepEqual(await discover("gemini", apiKey), ["example"]);
+  assert.deepEqual(await discover("gemini", apiKey), [{ id: "example" }]);
   const readings: Usage[] = [];
   let answer = "";
   for await (const chunk of generate(
@@ -272,10 +285,12 @@ test("model discovery follows only provider cursors and shares a deadline across
       );
     },
   );
-  assert.deepEqual(await discover("gemini", "AIza" + "a".repeat(35)), ["chat"]);
+  assert.deepEqual(await discover("gemini", "AIza" + "a".repeat(35)), [
+    { id: "chat" },
+  ]);
   assert.deepEqual(await discover("anthropic", "sk-ant-test"), [
-    "first",
-    "second",
+    { id: "first" },
+    { id: "second" },
   ]);
   assert.equal(mock.mock.callCount(), 4);
 });

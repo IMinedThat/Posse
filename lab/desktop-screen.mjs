@@ -28,7 +28,7 @@ export async function screen({ page, click, request, path }) {
     page.setViewportSize({ width, height }).then(() => page.waitForTimeout(80));
   const button = (name) => page.getByRole("button", { name, exact: true });
   const toggle = button("View Chief of Staff’s computer");
-  const field = page.getByPlaceholder("Message Chief of Staff");
+  const field = page.getByLabel("Message Chief of Staff");
   const status = page.locator(".desk-state");
   const says = (text) => status.filter({ hasText: text }).waitFor();
   const docked = () => page.locator("main[data-docked]").count();

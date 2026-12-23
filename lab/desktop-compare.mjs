@@ -102,6 +102,31 @@ export async function compare({ page, click, request, path }) {
     await page.reload();
     await page.locator(".turn").nth(3).waitFor();
     await shot("phone", 390, 844);
+    await click("Bots");
+    await shot("phone-home", 390, 844);
+    await page.locator('.row[title="Atlas Research"]').click();
+    await shot("phone-bot", 390, 844);
+    await click("More");
+    await page.getByRole("menuitem", { name: "Details" }).waitFor();
+    await page.getByRole("menuitem", { name: "Share chat" }).waitFor();
+    await shot("phone-more", 390, 844);
+    await page.keyboard.press("Escape");
+    // A reply that arrives while its chat is closed sits under a line.
+    assert.equal(await page.locator(".new-line").count(), 0);
+    await page.waitForTimeout(600);
+    await click("Bots");
+    await page.locator('.row[title="Penny Finance"]').click();
+    await seed(
+      db,
+      ids[0],
+      "Remember, we don’t need prices. Just compare the features.",
+      "Got it, skipping prices. I’ll line up the features side by side and flag anything only one of them has.",
+      0,
+    );
+    await click("Bots");
+    await page.locator('.row[title="Atlas Research"]').click();
+    await page.locator(".new-line").waitFor();
+    await shot("phone-new", 390, 844);
     if (process.env.COMPARE_WEBKIT === "1")
       execFileSync(
         "/usr/bin/swift",

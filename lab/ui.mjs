@@ -86,7 +86,7 @@ try {
     assert.equal(await p.getByLabel("Voice for bot").inputValue(), "Leo");
     assert.equal(await p.getByText("Daily review").count(), 0);
     if (width < 900) await click("Hide details");
-    await p.getByPlaceholder("Message Shorts").fill("Show me both");
+    await p.getByLabel("Message Shorts").fill("Show me both");
     await click("Send");
     await p.getByText("Show me both", { exact: true }).first().waitFor();
     assert.ok(

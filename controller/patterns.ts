@@ -1,13 +1,14 @@
 import { pool } from "./database.ts";
 import { safeTask } from "./procedure-check.ts";
+import { includedAuth } from "./providers.ts";
 
-// Only personal local messages are eligible. No model call, embeddings or second transcript.
+// Only personal messages are eligible. No model call, embeddings or second transcript.
 export async function patterns(bot: string, preferences: boolean) {
   const { rows } = await pool.query(
     `
  WITH recent AS (
  SELECT r.id,r.prompt,r.created FROM runs r
- WHERE conversation=$1 AND NOT restricted AND NOT suggestion_hidden AND auth='none'
+ WHERE conversation=$1 AND NOT restricted AND NOT suggestion_hidden AND auth IN ${includedAuth}
  AND side_id IS NULL AND round_id IS NULL AND team_task IS NULL AND tool_request IS NULL AND status='done'
  AND created>now()-interval '90 days' AND length(prompt) BETWEEN 10 AND 500
  AND prompt !~ '[[:cntrl:]]' AND left(prompt,1)<>'/'
@@ -33,7 +34,7 @@ export async function patterns(bot: string, preferences: boolean) {
 export async function dismissPattern(bot: string, id: string) {
   const changed = await pool.query(
     `UPDATE runs SET suggestion_hidden=true WHERE conversation=$1 AND NOT suggestion_hidden AND lower(trim(prompt))=(
- SELECT lower(trim(prompt)) FROM runs WHERE conversation=$1 AND id::text=$2 AND NOT restricted AND auth='none' AND status='done')`,
+ SELECT lower(trim(prompt)) FROM runs WHERE conversation=$1 AND id::text=$2 AND NOT restricted AND auth IN ${includedAuth} AND status='done')`,
     [bot, id],
   );
   return { status: changed.rowCount ? 200 : 409 };

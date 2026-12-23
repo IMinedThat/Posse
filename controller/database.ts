@@ -2,6 +2,7 @@ import { Pool, type PoolClient } from "pg";
 import { PgBoss } from "pg-boss";
 import { connection } from "./workspace.ts";
 import { readFileSync } from "node:fs";
+import { includedAuth } from "./providers.ts";
 export const pool = new Pool(connection);
 pool.on("error", () => console.error("Database connection lost"));
 // Prevent a second controller from treating live work as interrupted.
@@ -37,9 +38,13 @@ await transaction(async (c) => {
   await c.query(
     "CREATE TABLE IF NOT EXISTS migrations(version integer PRIMARY KEY)",
   );
+  const fresh = (
+    await c.query("SELECT to_regclass('public.bots') IS NULL AS n")
+  ).rows[0].n;
   for (const version of [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
     22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+    41, 42, 43, 44, 45, 46, 47, 48, 49,
   ]) {
     const applied = await c.query(
       "INSERT INTO migrations VALUES($1) ON CONFLICT DO NOTHING",
@@ -56,9 +61,19 @@ await transaction(async (c) => {
         ),
       );
   }
+  // A new workspace starts with one main bot and a short welcome. The live
+  // checks need the two starters that older workspaces have.
+  if (
+    fresh &&
+    (process.env.TEST_WORKSPACE !== "1" || process.env.TEST_FIRST_RUN === "1")
+  ) {
+    await c.query("DELETE FROM conversations WHERE id='scout'");
+    await c.query("DELETE FROM bots WHERE id='scout'");
+    await c.query("UPDATE roster_settings SET welcomed=false");
+  }
 });
 await pool.query(`
-WITH stale AS (UPDATE runs SET status='interrupted' WHERE status IN ('running','review') OR (status='queued' AND (auth<>'none' OR tool_request IS NOT NULL)) RETURNING id)
+WITH stale AS (UPDATE runs SET status='interrupted' WHERE status IN ('running','review') OR (status='queued' AND (auth NOT IN ${includedAuth} OR tool_request IS NOT NULL)) RETURNING id)
 INSERT INTO events(run,kind,value) SELECT id,'interrupted','Interrupted by restart. Review before resending.' FROM stale;
 `);
 export async function stop() {

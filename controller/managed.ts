@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
 import { ConnectionError, digest } from "./native.ts";
-import { inspect } from "./remote.ts";
+import { inspect, approved, changed, refusal, words } from "./remote.ts";
 
 export function nativeEngine(engine: string): engine is "codex" | "hermes" {
   return engine === "codex" || engine === "hermes";
@@ -18,12 +18,6 @@ export function capabilities(engine: string) {
   };
 }
 
-function verify(schema: string, expected: string | null) {
-  if (expected && expected !== schema)
-    throw new ConnectionError(
-      "The tool changed. Review the update before running again.",
-    );
-}
 // Fixed bundled executable only. No shell, inherited account environment or user command.
 async function clock(signal: AbortSignal, expected: string | null) {
   const child = spawn(process.execPath, [resolve("controller/clock.mjs")], {
@@ -60,7 +54,7 @@ async function clock(signal: AbortSignal, expected: string | null) {
     if (def.name !== "current_time" || !def.annotations.readOnlyHint)
       throw Error();
     const schema = digest(JSON.stringify(def));
-    verify(schema, expected);
+    if (expected && expected !== schema) throw new ConnectionError(changed);
     const result = (await call("tools/call", { name: def.name, arguments: {} }))
       .content[0].text;
     return { schema, result };
@@ -88,15 +82,10 @@ export async function managedRead(
     throw new ConnectionError(
       "Tool unavailable. Review the server’s current tools.",
     );
-  verify(tool.fingerprint, row.pin || row.schema_hash);
+  const known = row.pin || row.schema_hash;
+  if (known && !approved(tool, known)) throw new ConnectionError(changed);
   const response = await remote.call(row.tool, args);
-  if (response.isError)
-    throw new ConnectionError(
-      "The server rejected the read. Check access and inputs.",
-    );
-  const result = response.content
-    .filter((part: any) => part.type === "text")
-    .map((part: any) => part.text)
-    .join("\n");
+  const result = words(response);
+  if (response.isError) throw refusal(result);
   return { schema: tool.fingerprint, result };
 }

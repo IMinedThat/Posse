@@ -1,4 +1,5 @@
 import { roomResponder } from "../controller/router.ts";
+import { included } from "../controller/providers.ts";
 import { MessageField, ReplyBody } from "./chat.tsx";
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import {
@@ -51,8 +52,8 @@ async function request(data: object) {
         : r.status === 409
           ? "A bot is busy or the discussion changed. Review the latest replies and try again."
           : r.status === 403
-            ? "Only local bots can reply here. Change the connection in Bot settings."
-            : "Choose two to four local bots and use plain text without slash commands.",
+            ? "A bot that uses an API key can’t reply here, because every reply would be billed. Change its connection in Bot settings."
+            : "Choose two to four bots and use plain text without slash commands.",
     );
   return r.json();
 }
@@ -129,8 +130,8 @@ export function CreateRoom({
         onChange={(e) => type(e.target.value)}
       />
       <small>
-        Choose 2–4 local bots. Give each a role for this chat. Private
-        instructions, memories and tools stay out.
+        Choose 2–4 bots. Give each a role for this chat. Private instructions,
+        memories and tools stay out.
       </small>
       {bots.map((b) => {
         const m = members.find((x) => x.id === b.id);
@@ -139,7 +140,7 @@ export function CreateRoom({
             <button
               type="button"
               aria-pressed={!!m}
-              disabled={b.auth !== "none" || (!m && members.length === 4)}
+              disabled={!included(b.auth) || (!m && members.length === 4)}
               onClick={() =>
                 pick(
                   m
@@ -150,7 +151,7 @@ export function CreateRoom({
             >
               {b.name}
               <small>
-                {b.auth !== "none" ? "Cloud" : m ? "✓" : modelOf(b)}
+                {!included(b.auth) ? "Uses an API key" : m ? "✓" : modelOf(b)}
               </small>
             </button>
             {m && (
@@ -220,6 +221,8 @@ export function Discussion({
   const last = rows?.at(-1),
     working = !!last?.answers.some(running);
   const member = (id: string) => bots.find((b) => b.id === id);
+  const answers = (id: string) =>
+    bots.some((b) => b.id === id && included(b.auth));
   async function read() {
     const n = ++seq.current;
     try {
@@ -256,7 +259,7 @@ export function Discussion({
         draft,
         room.members.flatMap((m) => {
           const b = member(m.id);
-          return b?.auth === "none"
+          return b && included(b.auth)
             ? [{ id: m.id, name: b.name, role_label: m.role }]
             : [];
         }),
@@ -306,7 +309,7 @@ export function Discussion({
   const disabled = !rows || busy || working || offline;
   const cannotAsk = disabled || (auto && !responder) || !!missing;
   const options = room.members.map((m) => (
-    <option key={m.id} disabled={member(m.id)?.auth !== "none"} value={m.id}>
+    <option key={m.id} disabled={!answers(m.id)} value={m.id}>
       {member(m.id)?.name}
     </option>
   ));
@@ -407,7 +410,7 @@ export function Discussion({
                   </div>
                   {a.reply && <ReplyBody text={a.reply} />}
                   {a.status === "error" && (
-                    <small>Check the local model, then ask again.</small>
+                    <small>Check this bot’s connection, then ask again.</small>
                   )}
                 </div>
               ))}
@@ -491,8 +494,8 @@ export function Discussion({
                       {b?.name}
                       <small>{m.role || "Participant"}</small>
                       <small>
-                        {b?.auth !== "none"
-                          ? "Cloud · unavailable"
+                        {!b || !included(b.auth)
+                          ? "Uses an API key · unavailable"
                           : answer
                             ? describe(answer)
                             : modelOf(b)}
@@ -518,7 +521,7 @@ export function Discussion({
                   disabled ||
                   last?.summary ||
                   !last?.answers.some((a) => a.status === "done") ||
-                  member(lead)?.auth !== "none"
+                  !answers(lead)
                 }
                 onClick={() => void act("summarize")}
               >

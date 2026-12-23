@@ -20,6 +20,7 @@ touch .lab/computers-enabled
 if [ "$(uname)" = Darwin ]; then
   umask 077
   preview="$HOME/Library/Application Support/Personal AI Preview"
+  [ -d "$preview" ] || preview="$HOME/Library/Application Support/Posse"
   mkdir -p "$preview"
   printf '%s' "$PWD/.lab" >"$preview/computer-runtime"
 fi

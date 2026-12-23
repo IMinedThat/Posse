@@ -53,10 +53,11 @@ export function useChatLooks(ids: string[]) {
     },
   };
 }
-export function chatStyle(look?: Look): CSSProperties {
+export function chatStyle(look?: Look, tint?: string): CSSProperties {
   const wallpaper = look?.wallpaper;
   return {
-    "--mine": look?.color,
+    "--mine": look?.color ?? tint,
+    "--mine-ink": look?.color || tint ? "#fff" : undefined,
     backgroundImage: wallpaper
       ? 'linear-gradient(color-mix(in srgb,var(--canvas) 82%,transparent),color-mix(in srgb,var(--canvas) 82%,transparent)),url("' +
         wallpaper +

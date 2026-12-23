@@ -41,14 +41,14 @@ try {
     const p = await browser.newPage();
     p.setDefaultTimeout(75000);
     await p.goto(base + "/#" + owner);
-    await p.getByText("Local · Automatic").waitFor();
+    await p.locator(".model-chip", { hasText: "Qwen 2.5" }).waitFor();
     return p;
   };
   let p = await open();
   const click = (name) =>
     p.getByRole("button", { name, exact: true }).last().click();
   const send = async (text) => {
-    await p.getByPlaceholder("Message Chief of Staff").fill(text);
+    await p.getByLabel("Message Chief of Staff").fill(text);
     await click("Send");
   };
   const read = async () =>
@@ -134,11 +134,27 @@ try {
   console.log(
     "Stale approval refused, native resume, JSON export, deletion and cleanup passed.",
   );
+  // A new install has only the main bot.
+  assert.equal(
+    (
+      await fetch(base + "/bots", {
+        method: "POST",
+        headers: { authorization: "Bearer " + owner },
+        body: JSON.stringify({
+          op: "create",
+          name: "AI Scout",
+          avatar: 6,
+          category: "My bots",
+        }),
+      })
+    ).status,
+    201,
+  );
   await p
     .locator(".roster")
     .getByRole("button", { name: /AI Scout/ })
     .click();
-  const scout = p.getByPlaceholder("Message AI Scout");
+  const scout = p.getByLabel("Message AI Scout");
   await scout.fill("Answer in one word. What is the capital of Italy?");
   await click("Send");
   await p.locator(".reply").waitFor();

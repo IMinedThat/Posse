@@ -10,8 +10,11 @@ export type Proposal = {
   problem?: string;
 };
 const names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+// "9 p.m." means 9 pm. Speech recognition writes it with the dots.
+const plainTime = (text: string) =>
+  text.replace(/(\d)\s*([ap])\.\s?m\b\.?/gi, "$1 $2m");
 export function propose(text: string, prior?: Proposal): Proposal | undefined {
-  let s = text
+  let s = plainTime(text)
     .trim()
     .replace(/^(?:hey[,!]?\s+)?(?:please\s+)?(?:can you\s+)?/i, "");
   if (/^(?:["“‘'`]|explain |how |do not |don.t |never |show me how )/i.test(s))
@@ -210,7 +213,7 @@ export function moveRequest(text: string) {
     };
   const match =
     /^(?:please )?(?:move|make|change|reschedule) (that|it|(?:(?:the|my) )?(?:routine|schedule|reminder)(?: .+?)?) (?:to )?(\d{1,2}(?::[0-5]\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*([ap]m)?(?: except (monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?)?( and skip tomorrow)?[.!]?$/i.exec(
-      text.trim(),
+      plainTime(text).trim(),
     );
   if (!match) return;
   const [hour, minutes = "00"] = match[2].toLowerCase().split(":");

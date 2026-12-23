@@ -10,7 +10,7 @@ The development launcher builds [the Tauri 2 shell](../src-tauri/src/main.rs) wi
 
 ### Separate Mac preview
 
-On the prepared Apple Silicon Mac with both models cached, `npm run package:mac` builds and tests a private development bundle and prints its path. It includes Node, the MLX runtime, Codex, PostgreSQL, the model weights and a release Tauri shell. [Hermes](build-mac.md) is an optional per-user installation. The preview uses its own workspace in `~/Library/Application Support/Personal AI Preview/app`. Close the regular app first because the ports overlap. Use the regular Finder launcher for existing conversations.
+On an Apple Silicon Mac, `npm run package:mac` builds and tests a private development bundle and prints its path. It includes Node, Codex, PostgreSQL and a release Tauri shell. [Hermes](build-mac.md) is an optional per-user installation. The preview uses its own workspace in `~/Library/Application Support/Posse/app`. Close the regular app first because the ports overlap. Use the regular Finder launcher for existing conversations.
 
 Launch Services opened the packaged preview in check mode. Both engines replied and the test parsed a downloaded JSON export despite a WebKit sandbox-extension warning. Native text downloads were not independently checked. Clean-machine installation, distribution licensing, notarization, updates and Keychain storage remain open.
 
@@ -53,7 +53,7 @@ To repeat the [end-to-end test](../lab/stack.mjs), retain the prepared model, pa
 
 ## Check a provider connection
 
-In bot settings expand **Model → Connection**. Select the account type and unlock its saved key or sign in where supported. **Find models** requests the provider’s catalog without sending a chat prompt. The picker follows additional pages for Gemini, Anthropic and ChatGPT via Codex. It displays up to 500 unique model IDs. The catalog can include models without chat access. A successful lookup does not confirm that an account can send a message or that it has available credit.
+In bot settings expand **Model → Connection**. Select the account type and unlock its saved key or sign in where supported. **Find models** requests the provider’s catalog without sending a chat prompt. The picker follows additional pages for Gemini, Anthropic and ChatGPT via Codex. A Claude subscription uses the Claude Code already installed on this Mac and lists the models it offers. It displays up to 500 unique model IDs. The catalog can include models without chat access. A successful lookup does not confirm that an account can send a message or that it has available credit.
 
 If access is denied, check the selected account and model-list permission. After a rate limit, wait before retrying. If the list is empty or unavailable and you know the model ID, enter it manually. Applying a different connection starts a fresh session and disables integration and file grants. Review those settings before sending a prompt. Remote inference may incur charges.
 

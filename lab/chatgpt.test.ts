@@ -1,0 +1,471 @@
+import { after, test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  createHash,
+  generateKeyPairSync,
+  randomUUID,
+  sign,
+  type KeyObject,
+} from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import type { Extras } from "../controller/inference.ts";
+
+// Everything goes to a stand-in, so no account is touched and no plan is used.
+const dir = mkdtempSync(tmpdir() + "/chatgpt-");
+process.env.PERSONAL_AI_DATA = dir;
+process.env.TEST_WORKSPACE = "1";
+process.env.TEST_RUN = randomUUID();
+const real = globalThis.fetch;
+after(() => {
+  globalThis.fetch = real;
+  rmSync(dir, { recursive: true, force: true });
+});
+const keys = generateKeyPairSync("rsa", { modulusLength: 2048 }),
+  other = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const token = (claims: object, key: KeyObject = keys.privateKey) => {
+  const part = (value: object) =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  const text = part({ alg: "RS256", kid: "k" }) + "." + part(claims);
+  return (
+    text + "." + sign("sha256", Buffer.from(text), key).toString("base64url")
+  );
+};
+const plan = "chatgpt.tokens.use.direct";
+const seen: { path: string; body: any; pass: string | null }[] = [];
+let identity: (nonce: string) => string,
+  scope = "openid " + plan,
+  nonce = "",
+  count = 0,
+  refresh: () => Response | undefined = () => undefined,
+  answer: () => Response = () => new Response("", { status: 500 });
+const json = (body: object, status = 200) =>
+  new Response(JSON.stringify(body), { status });
+const stream = (...events: object[]) =>
+  new Response(
+    events.map((e) => "event: x\ndata: " + JSON.stringify(e) + "\n\n").join(""),
+  );
+globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
+  const url = new URL(input);
+  const raw = init.body;
+  const body =
+    raw instanceof URLSearchParams
+      ? Object.fromEntries(raw)
+      : raw && JSON.parse(String(raw));
+  const pass = new Headers(init.headers).get("authorization");
+  seen.push({ path: url.pathname, body, pass });
+  if (url.origin === "https://auth.openai.com") {
+    assert.equal(pass, null);
+    if (url.pathname === "/.well-known/jwks.json")
+      return json({
+        keys: [{ ...keys.publicKey.export({ format: "jwk" }), kid: "k" }],
+      });
+    if (url.pathname === "/.well-known/openid-configuration")
+      return json({ revocation_endpoint: "https://auth.openai.com/revoke" });
+    if (url.pathname === "/revoke") return new Response("");
+    assert.equal(url.pathname, "/api/accounts/oauth/token");
+    assert.equal(body.resource, "https://api.openai.com/v1");
+    if (body.grant_type === "refresh_token") {
+      const refused = refresh();
+      if (refused) return refused;
+    }
+    count++;
+    return json({
+      access_token: "access-" + count,
+      refresh_token: "refresh-" + count,
+      id_token: identity(nonce),
+      token_type: "Bearer",
+      expires_in: 3600,
+      scope,
+    });
+  }
+  assert.equal(url.origin, "https://api.openai.com");
+  if (url.pathname === "/v1/models")
+    return json({
+      models: [
+        {
+          slug: "gpt-6.2-sol",
+          visibility: "list",
+          display_name: "GPT-6.2 Sol",
+          description: "Everyday work",
+          default_reasoning_level: "medium",
+          supported_reasoning_levels: [
+            { effort: "low" },
+            { effort: "medium" },
+            { effort: "not valid!" },
+          ],
+          available_access_programs: { cyber: ["standard", "daybreak_blue"] },
+        },
+        { slug: "hidden", visibility: "none" },
+        {
+          slug: "gpt-5.5",
+          visibility: "list",
+          available_access_programs: { cyber: ["standard"] },
+        },
+      ],
+    });
+  return answer();
+}) as typeof fetch;
+
+const login = await import("../controller/chatgpt-login.ts");
+const { chatgptModels, chatgptSignin, chatgptTurn } =
+  await import("../controller/chatgpt.ts");
+const claims = (over: object = {}) => ({
+  iss: "https://auth.openai.com",
+  aud: "oaiapp_1",
+  sub: "person",
+  nonce,
+  iat: Date.now() / 1000,
+  exp: Date.now() / 1000 + 600,
+  ...over,
+});
+identity = () => token(claims());
+const begin = async () => {
+  const url = new URL(await login.beginLogin("http://127.0.0.1:4317"));
+  nonce = url.searchParams.get("nonce")!;
+  return url.searchParams;
+};
+const back = (asked: URLSearchParams, extra: Record<string, string> = {}) =>
+  login.finishLogin(
+    new URLSearchParams({
+      state: asked.get("state")!,
+      code: "code",
+      client_id: "oaiapp_1",
+      ...extra,
+    }),
+  );
+
+test("Continue with ChatGPT only accepts a genuine sign-in", async () => {
+  // Test workspaces never open the real page.
+  assert.equal(await chatgptSignin("http://127.0.0.1:4317"), 400);
+  const asked = await begin();
+  assert.equal(asked.get("client_id"), "dynamic_agent_client");
+  assert.equal(asked.get("agent_name_hint"), "Posse");
+  assert.match(asked.get("ext_agent_host_id")!, /^urn:uuid:[0-9a-f-]{36}$/);
+  assert.equal(
+    asked.get("redirect_uri"),
+    "http://127.0.0.1:4317/auth/callback",
+  );
+  assert.ok(asked.get("scope")!.split(" ").includes(plan));
+  assert.ok((await login.loginState()).signing);
+  assert.equal(await back(asked, { state: "forged" }), false);
+  assert.ok((await login.loginState()).signing, "a stranger can't end it");
+  for (const wrong of [
+    () => token(claims(), other.privateKey),
+    () => token(claims({ nonce: "old" })),
+    () => token(claims({ aud: "someone-else" })),
+    () => token(claims({ iss: "https://example.com" })),
+    () => token(claims({ exp: 1 })),
+    () => "nonsense",
+  ]) {
+    const again = await begin();
+    identity = wrong;
+    assert.equal(await back(again), false);
+    assert.equal((await login.loginState()).direct, false);
+    assert.match((await login.loginState()).trouble, /didn’t finish/);
+  }
+  identity = () => token(claims());
+  const cancelled = await begin();
+  assert.equal(await back(cancelled, { error: "access_denied" }), false);
+  assert.match((await login.loginState()).trouble, /cancelled/);
+
+  // Signing in without sharing the plan isn't enough to send anything.
+  scope = "openid";
+  assert.equal(await back(await begin()), false);
+  assert.match((await login.loginState()).trouble, /didn’t let Posse use/);
+  await assert.rejects(login.accessToken(), /signed out/);
+  scope = "openid " + plan;
+  const second = await begin();
+  assert.equal(second.get("client_id"), "oaiapp_1");
+  assert.equal(second.get("agent_name_hint"), null);
+  assert.equal(second.get("prompt"), "consent");
+  assert.equal(await back(second), true);
+  const sent = seen.findLast((x) => x.body?.code)!.body;
+  assert.equal(
+    createHash("sha256").update(sent.code_verifier).digest("base64url"),
+    second.get("code_challenge"),
+  );
+  assert.equal(await back(second), false, "a page works once");
+  assert.deepEqual(await login.loginState(), {
+    direct: true,
+    signing: false,
+    trouble: "",
+  });
+});
+
+const turn = async (extras: Extras = {}) => {
+  const parts: string[] = [];
+  const usage = await chatgptTurn(
+    "gpt-6.2-sol",
+    [
+      { role: "system", content: "You are Chief." },
+      { role: "user", content: "One" },
+      { role: "assistant", content: "Two" },
+      { role: "user", content: "Three" },
+    ],
+    new AbortController().signal,
+    (part) => parts.push(part),
+    extras,
+  );
+  return { parts, usage };
+};
+const delta = (id: string, text: string) => ({
+  type: "response.output_text.delta",
+  item_id: id,
+  delta: text,
+});
+const done = {
+  type: "response.completed",
+  response: {
+    usage: {
+      input_tokens: 9,
+      output_tokens: 2,
+      input_tokens_details: { cached_tokens: 4 },
+    },
+  },
+};
+test("replies stream from the plan, and its limits are explained", async () => {
+  assert.deepEqual(await chatgptModels(), [
+    {
+      id: "gpt-6.2-sol",
+      name: "GPT-6.2 Sol",
+      about: "Everyday work",
+      efforts: ["low", "medium"],
+      usual: "medium",
+      cyber: ["standard", "daybreak_blue"],
+    },
+    { id: "gpt-5.5" },
+  ]);
+  answer = () =>
+    stream(
+      {
+        type: "response.output_item.added",
+        item: { id: "a", phase: "commentary" },
+      },
+      delta("a", "Let me think."),
+      delta("b", "Hél"),
+      delta("b", "lo"),
+      done,
+    );
+  assert.deepEqual(await turn(), {
+    parts: ["Hél", "lo"],
+    usage: { input: 9, output: 2, cached: 4 },
+  });
+  assert.deepEqual(seen.at(-1)!.body, {
+    model: "gpt-6.2-sol",
+    instructions: "You are Chief.",
+    input: [
+      { role: "user", content: "One" },
+      { role: "assistant", content: "Two" },
+      { role: "user", content: "Three" },
+    ],
+    store: false,
+    stream: true,
+  });
+  answer = () => stream(delta("b", "Hel"));
+  await assert.rejects(turn(), /stopped before finishing/);
+  const fails = (code: string, status: number, param?: string) => () =>
+    json({ error: { code, param } }, status);
+  for (const [reply, said] of [
+    [
+      fails("subscription_sharing_usage_limit_exceeded", 429),
+      /reached a limit/,
+    ],
+    [fails("subscription_sharing_user_not_eligible", 403), /doesn’t let this/],
+    [
+      fails("subscription_sharing_unsupported_capability", 400, "model"),
+      /doesn’t offer this model/,
+    ],
+    [() => json({ detail: "x" }, 503), /busy right now/],
+    [
+      () =>
+        stream({
+          type: "response.failed",
+          response: {
+            error: { code: "subscription_sharing_usage_limit_exceeded" },
+          },
+        }),
+      /reached a limit/,
+    ],
+  ] as [() => Response, RegExp][]) {
+    answer = reply;
+    await assert.rejects(turn(), said);
+  }
+});
+
+test("a reply can search, look things up and do without", async () => {
+  const doing: string[] = [];
+  const asked: object[] = [];
+  const extras: Extras = {
+    web: true,
+    doing: (what) => doing.push(what),
+    tools: [
+      {
+        name: "notes_find",
+        service: "Notes",
+        description: "Finds notes",
+        parameters: { type: "object", properties: {} },
+        run: async (args) => {
+          asked.push(args);
+          if (args.query === "bad") throw Error("private detail");
+          return "Milk";
+        },
+      },
+    ],
+  };
+  const call = (id: string, name: string, args: string) => ({
+    type: "function_call",
+    id,
+    call_id: "call-" + id,
+    namespace: "posse",
+    name,
+    arguments: args,
+  });
+  const requests = () =>
+    seen.filter((x) => x.path === "/v1/responses").map((x) => x.body);
+  let from = requests().length;
+  const thought = { type: "reasoning", encrypted_content: "sealed" };
+  const calls = [
+    call("1", "notes_find", '{"query":"list"}'),
+    call("2", "notes_find", '{"query":"bad"}'),
+    call("3", "something_else", "{}"),
+  ];
+  const answers = [
+    () =>
+      stream(
+        {
+          type: "response.output_item.added",
+          item: { id: "w", type: "web_search_call" },
+        },
+        delta("a", "One moment."),
+        { type: "response.output_item.done", item: thought },
+        ...calls.flatMap((item) => [
+          { type: "response.output_item.added", item },
+          { type: "response.output_item.done", item },
+        ]),
+        done,
+      ),
+    () => stream(delta("b", "You need "), delta("b", "milk."), done),
+  ];
+  answer = () => answers.shift()!();
+  assert.deepEqual(await turn(extras), {
+    parts: ["One moment.", "\n\nYou need ", "milk."],
+    usage: { input: 18, output: 4, cached: 8 },
+  });
+  assert.deepEqual(doing.slice(0, 2), [
+    "Searching the web…",
+    "Checking Notes…",
+  ]);
+  assert.deepEqual(asked, [{ query: "list" }, { query: "bad" }]);
+  const [first, second] = requests().slice(from);
+  assert.deepEqual(
+    first.tools.map((t: { type: string; name?: string }) => t.name ?? t.type),
+    ["web_search", "posse"],
+  );
+  // The plan keeps nothing, so everything from the first pass goes back.
+  assert.deepEqual(second.input.slice(3, 7), [thought, ...calls]);
+  const outputs = second.input.slice(7);
+  assert.deepEqual(
+    outputs.map((o: { call_id: string }) => o.call_id),
+    ["call-1", "call-2", "call-3"],
+  );
+  assert.match(outputs[0].output, /Milk/);
+  assert.ok(!JSON.stringify(outputs).includes("private detail"));
+
+  // It thinks as long as the person chose, and on its own terms otherwise.
+  // On a call it always hurries.
+  answer = () => stream(delta("b", "Fine."), done);
+  for (const [extra, sent] of [
+    [{}, undefined],
+    [{ effort: "high" }, { effort: "high" }],
+    [{ effort: "high", quick: true }, { effort: "low" }],
+  ] as const) {
+    await turn(extra);
+    assert.deepEqual(requests().at(-1)!.reasoning, sent);
+  }
+
+  // Cyber access is only asked for when the person chose a level. If OpenAI
+  // says no, the person hears it.
+  assert.equal(requests().at(-1)!.access_programs, undefined);
+  await turn({ cyber: "daybreak_blue" });
+  assert.deepEqual(requests().at(-1)!.access_programs, {
+    cyber: "daybreak_blue",
+  });
+  answer = () => json({ error: { code: "access_program_not_enabled" } }, 403);
+  await assert.rejects(turn({ cyber: "daybreak_blue" }), /Cyber access/);
+
+  // A workspace may not allow searching. The reply still comes, and it isn't
+  // asked for again.
+  from = requests().length;
+  answer = () =>
+    seen
+      .at(-1)!
+      .body.tools?.some((t: { type: string }) => t.type === "web_search")
+      ? json(
+          {
+            error: {
+              code: "subscription_sharing_unsupported_capability",
+              param: "tools[0]",
+            },
+          },
+          400,
+        )
+      : stream(delta("b", "Fine."), done);
+  assert.deepEqual((await turn(extras)).parts, ["Fine."]);
+  assert.deepEqual((await turn(extras)).parts, ["Fine."]);
+  assert.equal(requests().length - from, 3);
+
+  // A model that never stops asking is told to answer.
+  answer = () =>
+    seen.at(-1)!.body.tool_choice === "none"
+      ? stream(delta("b", "Enough."), done)
+      : stream({ type: "response.output_item.done", item: calls[0] }, done);
+  assert.deepEqual((await turn(extras)).parts, ["Enough."]);
+});
+
+test("a pass is renewed once, and signing out ends it", async () => {
+  const before = await login.accessToken();
+  let asked = 0;
+  refresh = () => void asked++;
+  let refused = 0;
+  answer = () =>
+    seen.at(-1)!.pass === "Bearer " + before
+      ? (refused++, json({}, 401))
+      : stream(delta("b", "Hi"), done);
+  // Two replies at once share one renewal, because a refresh works only once.
+  const both = await Promise.all([turn(), turn()]);
+  assert.deepEqual(
+    both.map((x) => x.parts),
+    [["Hi"], ["Hi"]],
+  );
+  assert.equal(asked, 1);
+  assert.ok(refused >= 1);
+  // Bad luck on the network keeps the sign-in.
+  const now = await login.accessToken();
+  refresh = () => json({}, 503);
+  await assert.rejects(login.accessToken(now), /couldn’t renew/);
+  assert.ok((await login.loginState()).direct);
+
+  await login.endLogin();
+  assert.equal(seen.at(-1)!.path, "/revoke");
+  assert.match(seen.at(-1)!.body.token, /^refresh-/);
+  assert.equal((await login.loginState()).direct, false);
+  await assert.rejects(login.accessToken(), /signed out/);
+
+  // Another account gets its own registration instead of taking over.
+  refresh = () => undefined;
+  identity = () => token(claims({ sub: "somebody else" }));
+  assert.equal(await back(await begin()), false);
+  assert.match((await login.loginState()).trouble, /different ChatGPT account/);
+  const fresh = await begin();
+  assert.equal(fresh.get("client_id"), "dynamic_agent_client");
+  assert.equal(await back(fresh), true);
+
+  // Someone who disconnected Posse has to sign in again.
+  refresh = () => json({ error: "invalid_grant" }, 400);
+  await assert.rejects(
+    login.accessToken(await login.accessToken()),
+    /signed out/,
+  );
+  assert.equal((await login.loginState()).direct, false);
+});

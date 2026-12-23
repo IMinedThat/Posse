@@ -115,7 +115,8 @@ export async function edges({
         await inspect(where + " chat");
         await shot(text.toLowerCase() + "-" + width);
         if (!(await page.locator(".details").count()))
-          await click("Show details");
+          if (width < 640) await page.locator("button.chat-name").click();
+          else await click("Show details");
         await page.locator(".details").waitFor();
         await inspect(where + " Activity");
         await click("Library");
@@ -134,31 +135,38 @@ export async function edges({
     await shot("zoom");
     await page.evaluate(() => (document.documentElement.style.zoom = ""));
 
-    // A missing model keeps the chat readable and offers one way on.
+    // With nothing to answer, the chat stays readable and offers one way on.
     await page.setViewportSize({ width: 1440, height: 900 });
-    const restart = async (models) => {
+    const restart = async (none) => {
       await db.end().catch(() => {});
       await stop();
-      if (models) process.env.HF_HUB_CACHE = models;
-      else delete process.env.HF_HUB_CACHE;
+      if (none) process.env.TEST_NO_LOCAL = "1";
+      else delete process.env.TEST_NO_LOCAL;
       await start();
       db = await database(path);
       await page.reload();
       await page.locator('.row[title="Penny Finance"]').click();
     };
-    const cache = process.env.HF_HUB_CACHE;
-    await restart(path + "no-models");
-    const missing = page.getByRole("button", { name: /Model missing/ });
+    await restart(true);
+    const missing = page.getByRole("button", {
+      name: "Connect ChatGPT or Claude to start",
+    });
     await missing.waitFor();
     assert.equal(await page.locator(".turn .reply").count(), 1);
     await inspect("Missing model");
     await shot("missing-model");
     await missing.click();
-    await page.getByRole("dialog", { name: "Model", exact: true }).waitFor();
+    const menu = page.getByRole("dialog", { name: "Choose a model" });
+    await menu.waitFor();
+    await inspect("Model menu");
+    await shot("model-menu");
+    await menu.getByRole("button", { name: "Add account" }).click();
+    await page.getByRole("heading", { name: "Accounts" }).waitFor();
+    await inspect("Accounts");
+    await shot("accounts");
     await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
-    await restart(cache);
-    await page.getByPlaceholder("Message Penny Finance").waitFor();
+    await restart(false);
+    await page.getByLabel("Message Penny Finance").waitFor();
 
     await keyboard(page, click);
     await touch({ browser, path, inspect, shot, ids });
@@ -386,7 +394,7 @@ async function touch({ browser, path, inspect, shot, ids }) {
     await page.waitForTimeout(350);
     await inspect("Touch roster", page);
     await row.tap();
-    await page.getByPlaceholder("Message Quill Writer").waitFor();
+    await page.getByLabel("Message Quill Writer").waitFor();
     // Targets a fingertip can hit without landing on a neighbour.
     const small = await page.evaluate(() =>
       [...document.querySelectorAll("header button, .composer button")]

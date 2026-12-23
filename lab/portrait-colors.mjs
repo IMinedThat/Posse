@@ -36,6 +36,37 @@ try {
   });
   const hex = page.getByLabel("Hex color");
   await hex.waitFor({ timeout: 5000 });
+  // Compare rendered eye centers with the circle, including the head tilt.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.locator(".face[data-still]").first().waitFor();
+  const [circle, ...symbols] = await page
+    .locator("#shape-0 .face, .face[data-symbol]")
+    .evaluateAll((faces) =>
+      faces.map((face) => {
+        const [left, right] = [
+          ...face.querySelectorAll('mask path[fill="#000"], .symbol-eyes rect'),
+        ].map((eye) => {
+          const { x, y, width, height } = eye.getBBox();
+          return new DOMPoint(x + width / 2, y + height / 2).matrixTransform(
+            eye.getScreenCTM(),
+          );
+        });
+        const box = face.getBoundingClientRect();
+        const dx = right.x - left.x,
+          dy = right.y - left.y;
+        return {
+          angle: Math.atan2(dy, dx),
+          spacing: Math.hypot(dx, dy) / box.width,
+          offset: (left.x + right.x) / 2 - box.left - box.width / 2,
+        };
+      }),
+    );
+  for (const symbol of symbols) {
+    assert(Math.abs(symbol.angle - circle.angle) < 0.02, "same resting tilt");
+    assert(symbol.offset > 2, "looks right at rest");
+    assert(symbol.spacing > 0.14 && symbol.spacing < 0.22, "eyes fit the face");
+  }
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   for (const [color, eyes] of [
     ["#0000ff", "#fff"],
     ["#00ff00", "#000"],
@@ -61,13 +92,15 @@ try {
           )?.getAttribute("fill"),
         ),
       );
-    const expected = Array(10).fill(eyes);
-    // The screen has contrasting glass and its eyes sit on that glass.
-    expected[8] = eyes === "#000" ? "#fff" : "#000";
-    assert.equal(
-      await page.locator("#shape-11 [data-glass]").getAttribute("fill"),
-      eyes,
-    );
+    const expected = Array(rendered.length).fill(eyes);
+    // Only the screen puts contrasting glass between the tint and the eyes.
+    const screen = await page
+      .locator(".face svg")
+      .evaluateAll((svgs) =>
+        svgs.findIndex((svg) => svg.querySelector("[data-glass]")),
+      );
+    expected[screen] = eyes === "#000" ? "#fff" : "#000";
+    assert.equal(await page.locator("[data-glass]").getAttribute("fill"), eyes);
     assert.deepEqual(rendered, expected);
   }
   await page.getByLabel("Recent #00ff00").click();
@@ -77,7 +110,8 @@ try {
   await checkPortrait(page, "#shape-0 .face");
   await checkPortrait(page, "#shape-11 .face");
   console.log(
-    "Ten avatar shapes, custom contrast, recent colors, reset, pointer tracking and reduced motion passed",
+    (await page.locator(".face").count()) +
+      " avatar shapes, custom contrast, recent colors, reset, pointer tracking and reduced motion passed",
   );
 } finally {
   await browser.close();

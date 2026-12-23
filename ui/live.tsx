@@ -1,6 +1,9 @@
+import { SentFiles } from "./attachment.tsx";
+import { included } from "../controller/providers.ts";
 import { FileText, Clock3, Monitor } from "lucide-react";
 import { ReplyBubble } from "./chat.tsx";
-import { outcome } from "./cadence.ts";
+import { CallCard, type Spoken } from "./call-card.tsx";
+import { outcome } from "../controller/cadence.ts";
 import {
   describe,
   planFor,
@@ -11,7 +14,16 @@ import {
 import { ScheduleNote, type ScheduleReceipt } from "./schedule-chat.tsx";
 import { TeamNote, type TeamWork } from "./team.tsx";
 import { publish } from "./notifications.tsx";
-import { useEffect, useState, useRef } from "react";
+import {
+  cloneElement,
+  useEffect,
+  useState,
+  useRef,
+  type ReactElement,
+} from "react";
+import type { FaceProps } from "./avatar.tsx";
+import { modelName } from "./bots.tsx";
+import { ModelMark } from "./model-picker.tsx";
 const controller = document.querySelector<HTMLMetaElement>(
   "meta[name=local-controller]",
 );
@@ -45,6 +57,7 @@ const notices: Record<string, string> = {
 type Model = { id: string; label: string; installed: boolean };
 type Row = {
   created?: string;
+  source?: string;
   seq: number;
   kind: string;
   run: string;
@@ -52,6 +65,8 @@ type Row = {
 };
 type Message = {
   created?: string;
+  // What was chosen to answer it.
+  source?: { auth: string; model: string };
   computer?: string;
   receipt?: string;
   usageAlert?: string;
@@ -61,6 +76,15 @@ type Message = {
   text: string;
   status: string;
   detail: string;
+  // Where it starts, where the answer starts and where it ended.
+  from: number;
+  answered?: number;
+  ended?: number;
+  // A finished voice call, kept as one line.
+  call?: Spoken;
+  // Asked for on a call, so the person never typed it.
+  spoken?: boolean;
+  attached?: { id: string; name: string }[];
 };
 const busy = (status: string) =>
   ["working", "delegating", "review", "tool", "approval", "writing"].includes(
@@ -70,6 +94,10 @@ const busy = (status: string) =>
 const progress = new Set([
   "user",
   "text",
+  "call",
+  "spoken",
+  "attached",
+  "reviewing",
   "tool",
   "computer",
   "receipt",
@@ -86,6 +114,8 @@ function reduce(rows: Row[]) {
       turns.set(e.run, {
         id: e.run,
         created: e.created,
+        source: e.source ? JSON.parse(e.source) : undefined,
+        from: e.seq,
         prompt: e.value,
         text: "",
         status: "working",
@@ -93,7 +123,9 @@ function reduce(rows: Row[]) {
       });
     const m = turns.get(e.run);
     if (!m) continue;
+    if (!progress.has(e.kind)) m.ended = e.seq;
     if (e.kind === "text") {
+      m.answered ??= e.seq;
       m.text += e.value;
       // The step that gathered material is over once the reply begins.
       if (["tool", "delegating"].includes(m.status)) m.status = "working";
@@ -101,7 +133,13 @@ function reduce(rows: Row[]) {
       m.computer = e.value;
       m.detail = "Connecting to the desktop…";
       m.status = "tool";
-    } else if (e.kind === "receipt") m.receipt = e.value;
+    } else if (e.kind === "call") {
+      m.call = JSON.parse(e.value);
+      m.status = "reviewing";
+      m.detail ||= "Listening back";
+    } else if (e.kind === "spoken") m.spoken = true;
+    else if (e.kind === "attached") m.attached = JSON.parse(e.value);
+    else if (e.kind === "receipt") m.receipt = e.value;
     else if (e.kind === "usageAlert") m.usageAlert = e.value;
     else if (e.kind !== "user") {
       if (e.kind === "fileReview") m.ticket = e.seq;
@@ -131,6 +169,11 @@ export function useChat(conversation: string, muted = false) {
     remote?: string;
     options?: Model[];
   }>();
+  // How long its model thinks. Empty is the model's own choice.
+  const [thinking, think] = useState<{
+    effort?: string | null;
+    cyber?: string | null;
+  }>({});
   const [rows, set] = useState<Row[]>([]),
     [online, connect] = useState(false),
     [error, fail] = useState(""),
@@ -142,6 +185,7 @@ export function useChat(conversation: string, muted = false) {
     identify(undefined);
     bind(undefined);
     grant(undefined);
+    think({});
     notify("");
     connect(false);
     fail("");
@@ -158,6 +202,7 @@ export function useChat(conversation: string, muted = false) {
     const abort = new AbortController();
     let synced = false;
     let cursor = legacy ? 0 : -1;
+    const calls = new Set<string>();
     async function stream() {
       while (!abort.signal.aborted) {
         const attempt = new AbortController();
@@ -228,11 +273,16 @@ export function useChat(conversation: string, muted = false) {
                 continue;
               }
               if (row.seq > cursor) {
-                if (synced && !mutedRef.current && notices[row.kind])
-                  void publish(row.run);
+                // A call reviewed without a message is no news.
+                if (row.kind === "call") calls.add(row.run);
+                if (row.kind === "text") calls.delete(row.run);
+                const news =
+                  notices[row.kind] &&
+                  !(row.kind === "done" && calls.has(row.run));
+                if (synced && !mutedRef.current && news) void publish(row.run);
                 if (
                   synced &&
-                  (notices[row.kind] ||
+                  (news ||
                     [
                       "user",
                       "reset",
@@ -258,7 +308,8 @@ export function useChat(conversation: string, muted = false) {
                     options: row.options,
                     provider: row.provider,
                   });
-                } else if (row.kind === "permission")
+                } else if (row.kind === "effort") think(JSON.parse(row.value));
+                else if (row.kind === "permission")
                   grant({ enabled: row.value === "true", revision: row.seq });
                 else batch.push(row);
                 cursor = row.seq;
@@ -358,7 +409,7 @@ export function useChat(conversation: string, muted = false) {
                   ? "This bot changed or is busy. Reopen its settings."
                   : result.status === 403 && action === "send"
                     ? profile?.remote
-                      ? "Unlock the connection in Bot settings or choose local inference."
+                      ? "This bot’s key isn’t available. Add it in Settings, under Accounts."
                       : "Enable Save replies as files in Library before using /file."
                     : result.status === 409
                       ? action === "model"
@@ -422,7 +473,12 @@ export function useChat(conversation: string, muted = false) {
     refreshing,
     catalogMessage,
     remote: profile?.remote,
+    effort: thinking.effort ?? "",
+    cyber: thinking.cyber ?? "",
     auth: profile?.auth,
+    // An API key costs money for every message, so nothing runs on it by
+    // itself. A plan and the model on this Mac cost nothing extra.
+    billed: !included(profile?.auth),
     unavailable:
       !profile?.remote &&
       profile?.options &&
@@ -431,6 +487,8 @@ export function useChat(conversation: string, muted = false) {
       ),
     messages,
     files,
+    // Whether this computer has a model of its own to offer.
+    local: !!profile?.options?.some((m) => m.installed),
     provider: profile?.provider,
     model: profile?.model,
     options: profile?.options,
@@ -450,14 +508,51 @@ export function useChat(conversation: string, muted = false) {
     busy: last && busy(last.status),
   };
 }
-export function ChatTime({ stamp }: { stamp?: string }) {
+// The first thing that arrived while its chat wasn't being read.
+export type Fresh = { run: string; whole: boolean };
+export function freshFrom(messages: Message[], since: number) {
+  const m = messages.find((m) => (m.ended ?? 0) > since);
+  return m && { run: m.id, whole: m.from > since };
+}
+// A line where another model takes over, so it's clear who said what. The sizes
+// of the model on this Mac are picked per message and count as one.
+const sourceOf = (m: Message) =>
+  !m.source || m.call || m.spoken
+    ? undefined
+    : m.source.auth === "none"
+      ? "none"
+      : m.source.model;
+function switches(messages: Message[]) {
+  const found = new Set<string>();
+  let before: string | undefined;
+  for (const m of messages) {
+    const now = sourceOf(m);
+    if (!now) continue;
+    if (before && before !== now) found.add(m.id);
+    before = now;
+  }
+  return found;
+}
+const NewLine = () => (
+  <div className="new-line" role="separator" aria-label="New">
+    New
+  </div>
+);
+export function ChatTime({
+  stamp,
+  brief,
+}: {
+  stamp?: string;
+  // Just the clock, where the day is obvious.
+  brief?: boolean;
+}) {
   if (!stamp) return null;
   const date = new Date(stamp);
   const today = date.toDateString() === new Date().toDateString();
   return (
     <time dateTime={stamp} title={date.toLocaleString()}>
       {today
-        ? "Today " +
+        ? (brief ? "" : "Today ") +
           date.toLocaleTimeString(undefined, {
             hour: "numeric",
             minute: "2-digit",
@@ -478,14 +573,17 @@ function Progress({
 }: {
   turn: Message;
   state: Presence;
-  avatar: React.ReactNode;
+  avatar: ReactElement<FaceProps>;
   watch: () => void;
 }) {
-  if (!state.signal || state.signal === "review") return null;
+  if (!state.signal || state.signal === "review" || turn.call) return null;
   if (turn.status === "working" && turn.text && !state.stale) return null;
   return (
     <div className="progress">
-      {avatar}
+      {cloneElement(avatar, {
+        signal: "working",
+        thinking: state.label === "Thinking" && !state.stale,
+      })}
       <span role="status" data-stale={state.stale || undefined}>
         {describe(state)}
       </span>
@@ -507,6 +605,49 @@ function Progress({
     </div>
   );
 }
+// After a call the bot looks up, goes back over it, and either writes or shows
+// that it has nothing to add before it leaves.
+function CallReview({
+  turn,
+  avatar,
+}: {
+  turn: Message;
+  avatar: ReactElement<FaceProps>;
+}) {
+  const reviewing = turn.status === "reviewing";
+  const [step, show] = useState(reviewing ? "busy" : "gone");
+  const [was, note] = useState(reviewing);
+  if (was !== reviewing) {
+    note(reviewing);
+    show(reviewing ? "busy" : turn.text ? "gone" : "settled");
+  }
+  useEffect(() => {
+    if (step !== "settled" && step !== "leaving") return;
+    const timer = setTimeout(
+      () => show(step === "settled" ? "leaving" : "gone"),
+      step === "settled" ? 2000 : 320,
+    );
+    return () => clearTimeout(timer);
+  }, [step]);
+  if (step === "gone") return null;
+  const label = step === "busy" ? turn.detail : "Nothing left to do";
+  return (
+    <div className="call-review" data-step={step}>
+      <div className="progress">
+        {cloneElement(avatar, {
+          signal: step === "busy" ? "working" : "",
+          feeling: undefined,
+          thinking: false,
+          succeeded: true,
+          unread: false,
+        })}
+        <span key={label} role="status">
+          {label}
+        </span>
+      </div>
+    </div>
+  );
+}
 function Teammates({
   turn,
   teams,
@@ -520,6 +661,9 @@ function Teammates({
   return team ? <TeamNote key={team.id} {...{ team, work }} /> : null;
 }
 export function Conversation({
+  welcome,
+  hello,
+  fresh,
   reuse,
   branch,
   pins,
@@ -535,12 +679,16 @@ export function Conversation({
   library,
   schedule,
 }: {
+  welcome?: React.ReactNode;
+  // Just created, so the bot opens the conversation.
+  hello?: boolean;
+  fresh?: Fresh;
   reuse?: (prompt: string) => void;
   branch?: (id: string, text: string) => void;
   pins: ReturnType<typeof import("./tasks.tsx").usePins>;
   quote: (s: string) => void;
   routine?: (prompt?: string) => void;
-  avatar: React.ReactNode;
+  avatar: ReactElement<FaceProps>;
   setup: () => void;
   chat: ReturnType<typeof useChat>;
   watch: (shared: boolean) => void;
@@ -552,6 +700,7 @@ export function Conversation({
   // The change made in this window, which is the only one it can still undo.
   schedule: { recent?: ScheduleReceipt; view: () => void; undone: () => void };
 }) {
+  const switched = switches(chat.messages);
   return (
     <>
       {!chat.messages.length && (
@@ -560,62 +709,102 @@ export function Conversation({
             {avatar}
             <strong>{chat.name}</strong>
           </div>
+          {hello && (
+            <p className="hello">
+              Hi, I’m {chat.name}. What would you like help with?
+            </p>
+          )}
           {chat.online &&
             (chat.unavailable ? (
-              <button className="connection-link" onClick={setup}>
-                Choose a model
-              </button>
+              chat.local ? (
+                <button className="connection-link" onClick={setup}>
+                  Choose a model
+                </button>
+              ) : (
+                <div className="connect-first">
+                  <button type="button" className="white" onClick={setup}>
+                    <ModelMark brand="chatgpt" />
+                    <ModelMark brand="claude" />
+                    Connect ChatGPT or Claude
+                  </button>
+                  <small>
+                    Your bots answer with the plan you already have.
+                  </small>
+                </div>
+              )
             ) : (
               chat.remote && (
-                <small>Messages go to {chat.remote} after you confirm.</small>
+                <small>Answers come from {modelName(chat.remote)}.</small>
               )
             ))}
+          {/* First something that can answer, then its name. */}
+          {chat.online && (chat.local || !chat.unavailable) && welcome}
         </div>
       )}
       {chat.messages.map((m, index) => (
         <div key={m.id} id={"turn-" + m.id} tabIndex={-1} className="turn">
+          {fresh?.run === m.id && fresh.whole && <NewLine />}
           {m.created &&
             (!index ||
               Date.parse(m.created) -
                 Date.parse(chat.messages[index - 1].created ?? "") >=
                 15 * 60_000) && <ChatTime stamp={m.created} />}
-          <p className="mine">
-            {routine &&
-              m.status === "done" &&
-              !m.prompt.trim().startsWith("/") && (
-                <button
-                  className="repeat-prompt"
-                  aria-label="Schedule this message"
-                  title="Schedule this message"
-                  onClick={() => routine(m.prompt)}
-                >
-                  <Clock3 />
-                </button>
+          {switched.has(m.id) && (
+            <div className="switched">
+              <ModelMark brand={m.source!.auth} />
+              Now on{" "}
+              {m.source!.auth === "none"
+                ? "Local AI"
+                : modelName(m.source!.model)}
+            </div>
+          )}
+          {m.call ? (
+            <CallCard bot={chat.conversation} name={chat.name} call={m.call} />
+          ) : m.spoken ? null : (
+            <p className="mine">
+              {m.attached && (
+                <SentFiles bot={chat.conversation} files={m.attached} />
               )}
-            {/^\/(save|file) /.test(m.prompt) ? (
-              <>
-                <span
-                  className="command-type"
-                  title={
-                    m.prompt.startsWith("/save ") ? "Library note" : "Text file"
-                  }
-                >
-                  <FileText />
-                  <span>{m.prompt.slice(0, 6)}</span>
-                </span>
-                {m.prompt.slice(6)}
-              </>
-            ) : m.prompt.startsWith("> ") && m.prompt.includes("\n\n") ? (
-              <>
-                <span className="sent-quote">
-                  {m.prompt.split("\n\n")[0].replace(/^> /gm, "")}
-                </span>
-                {m.prompt.slice(m.prompt.indexOf("\n\n") + 2)}
-              </>
-            ) : (
-              m.prompt
-            )}
-          </p>
+              {routine &&
+                m.status === "done" &&
+                !m.prompt.trim().startsWith("/") && (
+                  <button
+                    className="repeat-prompt"
+                    aria-label="Schedule this message"
+                    title="Schedule this message"
+                    onClick={() => routine(m.prompt)}
+                  >
+                    <Clock3 />
+                  </button>
+                )}
+              {/^\/(save|file) /.test(m.prompt) ? (
+                <>
+                  <span
+                    className="command-type"
+                    title={
+                      m.prompt.startsWith("/save ")
+                        ? "Library note"
+                        : "Text file"
+                    }
+                  >
+                    <FileText />
+                    <span>{m.prompt.slice(0, 6)}</span>
+                  </span>
+                  {m.prompt.slice(6)}
+                </>
+              ) : m.prompt.startsWith("> ") && m.prompt.includes("\n\n") ? (
+                <>
+                  <span className="sent-quote">
+                    {m.prompt.split("\n\n")[0].replace(/^> /gm, "")}
+                  </span>
+                  {m.prompt.slice(m.prompt.indexOf("\n\n") + 2)}
+                </>
+              ) : (
+                m.prompt
+              )}
+            </p>
+          )}
+          {fresh?.run === m.id && !fresh.whole && <NewLine />}
           <Teammates turn={m.id} {...{ teams, work }} />
           {m.text && (
             <ReplyBubble
@@ -642,7 +831,7 @@ export function Conversation({
           {m.receipt && (
             <details className="tool-result">
               <summary>
-                {m.computer ? "Computer activity" : "Tool result"}
+                {m.computer ? "Computer activity" : "What it looked up"}
               </summary>
               <p>{m.receipt}</p>
             </details>
@@ -655,6 +844,7 @@ export function Conversation({
               View computer
             </button>
           )}
+          {m.call && <CallReview turn={m} avatar={avatar} />}
           <Progress
             turn={m}
             state={

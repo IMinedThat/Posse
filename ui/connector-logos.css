@@ -1,0 +1,48 @@
+/* Keep the original dark paths readable even on dark surfaces. */
+svg.connector-logo {
+  background: white !important;
+  fill: black;
+  stroke: none;
+  border-radius: 6px;
+  padding: 3px;
+  flex: none;
+}
+.connections .connector-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.connections .connector-heading > svg {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 5px;
+  border-radius: 9px;
+}
+.market-grid .connection > svg.connector-logo:first-child {
+  padding: 6px;
+}
+.connections svg.connector-logo[data-wide]:first-child {
+  padding: 2px;
+}
+.connections .service-login code,
+.connections .service-login small {
+  overflow-wrap: anywhere;
+}
+.connections .service-login code {
+  user-select: all;
+  font-size: 13px;
+}
+.connections .account-state {
+  padding: 10px 12px;
+  background: var(--paper);
+  border-radius: 10px;
+}
+.connections [role="group"]:has(.market-grid) {
+  container-type: inline-size;
+}
+@container (max-width: 575px) {
+  .connections .market-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

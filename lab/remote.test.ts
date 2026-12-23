@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endpoint, publicAddress } from "../controller/remote.ts";
+import {
+  approved,
+  endpoint,
+  publicAddress,
+  shape,
+} from "../controller/remote.ts";
 test("custom endpoints exclude non-HTTPS locations and URL credentials", () => {
   for (const url of [
     "https://service.test:90/tool",
@@ -32,4 +37,38 @@ test("published DNS records must resolve to public unicast", () => {
   ])
     assert.equal(publicAddress(address), false);
   assert.ok(publicAddress("1.1.1.1"));
+});
+
+test("a tool stays approved when only its wording changes", () => {
+  const schema = {
+    type: "object",
+    description: "Old words",
+    required: ["title"],
+    properties: { title: { type: "string", description: "Old help" } },
+  };
+  const same = JSON.stringify(shape(schema));
+  assert.match(same, /"title":\{"type":"string"\}/);
+  assert.ok(!same.includes("Old"));
+  assert.equal(
+    JSON.stringify(
+      shape({
+        ...schema,
+        description: "New",
+        properties: { title: { type: "string", description: "New help" } },
+      }),
+    ),
+    same,
+  );
+  assert.notEqual(
+    JSON.stringify(
+      shape({
+        ...schema,
+        properties: { ...schema.properties, send: { type: "boolean" } },
+      }),
+    ),
+    same,
+  );
+  const tool = { fingerprint: "new", former: "old" } as never;
+  assert.ok(approved(tool, "new") && approved(tool, "old"));
+  assert.ok(!approved(tool, "other"));
 });

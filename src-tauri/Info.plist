@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Built into the window's program. The launcher starts that program, so macOS
+     reads this copy and not the app's own. Without the microphone text the page
+     can't see a microphone, and calls and voice typing disappear. -->
+<plist version="1.0"><dict>
+<key>NSMicrophoneUsageDescription</key><string>Posse listens while you are on a voice call or typing by voice. Speech becomes text on this Mac.</string>
+</dict></plist>

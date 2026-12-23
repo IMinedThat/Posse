@@ -1,5 +1,5 @@
 import { localClockRequest } from "./actions.ts";
-import { session } from "./tool-session.ts";
+import { currentLogin, usable } from "./integrations.ts";
 import { transaction } from "./database.ts";
 import { plain } from "./routines.ts";
 
@@ -83,9 +83,9 @@ export function toolReviewAction(
       await c.query(
         `UPDATE tool_reviews t SET target=i.id, revision=i.revision,login=$3 FROM integrations i
  WHERE t.conversation=$1 AND i.conversation=t.conversation AND i.generation=t.generation AND i.enabled AND i.revision=$2
- AND (i.provider IN ('clock','docs','learn','grafana') OR (i.provider='custom' AND i.checked IS NOT NULL AND i.issue IS NULL))
+ AND ${usable}
  RETURNING t.*`,
-        [conversation, revision, session(revision)],
+        [conversation, revision, await currentLogin(c, revision)],
       )
     ).rows[0];
     return review ? { status: 200, body: { review } } : { status: 409 };

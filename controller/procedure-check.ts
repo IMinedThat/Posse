@@ -6,7 +6,7 @@ export const dependencies = [
   "Microsoft Learn",
   "OpenAI Docs",
   "Grafana",
-  ...official.map(([name]) => name),
+  ...official.map((entry) => entry.name),
 ];
 export function requirements(steps: string) {
   return [

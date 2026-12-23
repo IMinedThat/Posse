@@ -1,0 +1,102 @@
+.app-panel,
+.app-panel .grant-picker,
+.app-panel .grant-picker label,
+.app-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.app-panel .grant-picker label {
+  gap: 5px;
+}
+.app-panel :is(select, textarea, input) {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.app-panel .app-row,
+.connections .app-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+}
+.app-row svg.connector-logo {
+  width: 30px;
+  height: 30px;
+  padding: 4px;
+}
+.app-row small {
+  margin-left: auto;
+}
+.app-panel summary {
+  cursor: pointer;
+  margin: 8px 0;
+}
+.app-panel pre,
+.app-review pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow: auto;
+  padding: 10px;
+  border-radius: 10px;
+  background: var(--paper);
+  margin: 3px 0;
+}
+.app-panel .actions,
+.app-review .actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.app-review {
+  position: fixed;
+  z-index: 30;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(470px, 94vw);
+  max-height: 75vh;
+  overflow: auto;
+  background: var(--canvas, #151515);
+  color: var(--ink, #eee);
+  padding: 18px;
+  border: 1px solid var(--edge, #444);
+  border-radius: 18px;
+  box-shadow: 0 8px 36px #0004;
+}
+.app-review small {
+  color: var(--muted);
+}
+.connections .more {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: -12px 0 20px;
+  font-size: 13px;
+}
+.connections .more svg {
+  width: 15px;
+  height: 15px;
+}
+.app-panel .search input {
+  width: auto;
+  flex: 1;
+}
+.app-panel [role="group"] h4 {
+  margin: 14px 0 4px;
+}
+.app-panel .search input:is(input, :focus) {
+  border: 0;
+  background: none;
+  padding: 0;
+  box-shadow: none;
+}
+.app-panel .search {
+  border-radius: 24px;
+  padding-inline: 14px;
+}

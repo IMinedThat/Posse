@@ -58,9 +58,6 @@ main[data-live] {
 .mac-titlebar [data-live] header {
   min-height: 40px;
 }
-.mac-titlebar [data-live] .mail-link {
-  top: 4px;
-}
 .mac-titlebar [data-live] .dots {
   width: 72px;
 }
@@ -81,7 +78,7 @@ main[data-live] {
 }
 [data-live] .bar,
 [data-live] header {
-  height: 38px;
+  height: 60px;
   gap: 4px;
 }
 [data-live] header {
@@ -113,12 +110,9 @@ main[data-live] {
   padding: 7px 10px 9px;
   margin: 15px auto 17px;
 }
-[data-live] .chief.active {
-  background: var(--selected, #2c2c2c);
-}
 [data-live] .chief .face {
-  width: 57px;
-  height: 61px;
+  width: 60px;
+  height: 60px;
 }
 [data-live] .row small {
   font-size: 12.5px;
@@ -322,15 +316,15 @@ main[data-live] {
 .progress {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-height: 38px;
   max-width: 100%;
   color: var(--muted);
   font-size: 14px;
 }
 .progress .face {
-  width: 24px;
-  height: 26px;
+  width: 36px;
+  height: 36px;
 }
 .progress [role="status"] {
   min-width: 0;
@@ -412,7 +406,8 @@ main[data-live] {
 .team-progress {
   padding: 10px 12px;
   border-radius: 12px;
-  background: var(--paper);
+  background: var(--raised, var(--paper));
+  box-shadow: inset 0 0 0 0.5px var(--rim, transparent);
   font-size: 13px;
 }
 .team-progress [role="status"] {
@@ -449,6 +444,7 @@ main[data-live] {
   flex: 1 1 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   gap: 1px 10px;
   padding: 7px 8px;
   border-radius: 9px;
@@ -466,15 +462,39 @@ main[data-live] {
 .team-step small[data-problem] {
   color: var(--problem, #ffb496);
 }
-.team-step span {
+.team-step > :first-child:not(b) {
+  grid-area: 1 / 1 / span 3;
+  align-self: start;
+  width: 32px;
+  height: 32px;
+}
+.team-step:has(> :first-child:not(b)) {
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+}
+/* The row's own label already says where it opens. */
+button.team-step::after {
+  content: "Open";
+  grid-area: 1 / -2 / span 3;
+  padding: 4px 12px;
+  border-radius: 14px;
+  background: var(--hover, #ffffff1a);
+  font-size: 13px;
+  font-weight: 500;
+}
+.team-step > b:first-child ~ span {
   grid-column: 1 / -1;
+}
+.team-step > span:last-of-type:not(:first-child) {
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+.team-step > :first-child:not(b) ~ :is(b, small, span) {
+  grid-column: 2;
 }
 button.team-step:hover {
   background: var(--hover, #ffffff12);
 }
-.team-step svg {
+.team-step > svg {
   display: none;
 }
 .team-retry,
@@ -518,6 +538,17 @@ button.team-step:hover {
   padding: 0;
   border-radius: 50%;
   background: #f2b34c;
+}
+.signal[data-signal="done"] {
+  min-width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 50%;
+  color: white;
+  background: #14a862;
+}
+.face .signal[data-signal="done"] svg {
+  stroke-width: 4;
 }
 .signal i {
   width: 2.5px;
@@ -584,6 +615,8 @@ button.team-step:hover {
 .composer .quote,
 .composer [role="alert"] {
   flex-basis: 100%;
+  /* A long quote is cut short instead of pushing its ✕ under the details. */
+  min-width: 0;
 }
 .quote {
   display: flex;
@@ -619,7 +652,7 @@ button.team-step:hover {
   scrollbar-width: none;
 }
 [data-live] .details .bar {
-  height: 38px;
+  height: 60px;
   gap: 1px;
 }
 [data-live] .details .switcher button {
@@ -832,10 +865,6 @@ button.team-step:hover {
   [data-live] .chat-name {
     min-width: 0;
   }
-  [data-live] header .local-model {
-    font-size: 10px;
-    max-width: 26%;
-  }
   [data-live] article {
     padding: 8px 10px;
   }
@@ -860,8 +889,7 @@ button.team-step:hover {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .response-actions > *,
-  .local-model {
+  .response-actions > * {
     transition: opacity 0.15s;
   }
   .progress [role="status"]:not([data-stale]) {
@@ -1108,16 +1136,134 @@ button.team-step:hover {
   font-size: 15px;
 }
 
-.pairing summary { cursor: pointer; }
-.companion.pairing {
-  max-width:420px; padding-top:clamp(28px,18vh,210px); font-size:14px;
+.pairing summary {
+  cursor: pointer;
 }
-.pairing h2 { margin:16px 0 4px; font-size:24px; letter-spacing:-.7px; }
-.pairing p { color:var(--muted); margin:4px 0 18px; }
-.pairing details { padding:10px 0; border-top:1px solid var(--edge); }
-.pairing details p { margin:8px 0; }
-.pairing code { color:var(--text); user-select:all; }
-.pairing .editor { margin-top:14px; border-radius:22px; border:1px solid var(--edge); }
-.pairing .editor input { min-width:0; flex:1; }
-.pair-mark { display:grid;place-items:center; width:46px;height:46px;
-  border-radius:15px; background:#eee; color:#151515; font: bold 29px system-ui; }
+.companion.pairing {
+  max-width: 420px;
+  padding-top: clamp(28px, 18vh, 210px);
+  font-size: 14px;
+}
+.pairing h2 {
+  margin: 16px 0 4px;
+  font-size: 24px;
+  letter-spacing: -0.7px;
+}
+.pairing p {
+  color: var(--muted);
+  margin: 4px 0 18px;
+}
+.pairing details {
+  padding: 10px 0;
+  border-top: 1px solid var(--edge);
+}
+.pairing details p {
+  margin: 8px 0;
+}
+.pairing code {
+  color: var(--text);
+  user-select: all;
+}
+.pairing .editor {
+  margin-top: 14px;
+  border-radius: 22px;
+  border: 1px solid var(--edge);
+}
+.pairing .editor input {
+  min-width: 0;
+  flex: 1;
+}
+.pair-mark {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
+  background: #eee;
+  color: #151515;
+  font: bold 29px system-ui;
+}
+/* First run and choosing a main bot */
+[data-live] .first-run {
+  display: grid;
+  gap: 12px;
+  width: min(100%, 320px);
+  margin: 14px auto 0;
+  text-align: left;
+}
+[data-live] .first-run :is(h2, p) {
+  margin: 0;
+  text-align: center;
+}
+[data-live] .first-run h2 {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+[data-live] article .first-run p {
+  max-width: none;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+[data-live] article .first-run p,
+.first-run label {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.first-run input {
+  width: 100%;
+  margin-top: 5px;
+  padding: 9px 11px;
+  border: 1px solid var(--edge, #444);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink-soft);
+  font-size: 14px;
+}
+.connect-first {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+.connect-first button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 18px;
+  border-radius: 20px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.connect-first button svg {
+  width: 16px;
+  height: 16px;
+}
+.connect-first button svg + svg {
+  margin-right: 3px;
+}
+.first-run .connection-link {
+  justify-self: center;
+  color: var(--muted);
+}
+.first-run .actions {
+  justify-content: center;
+  margin: 0;
+}
+.first-run .actions button {
+  padding: 8px 16px;
+  border-radius: 18px;
+}
+[data-live] [role="dialog"] .replace-main .setting-row {
+  display: flex;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  margin-top: 6px;
+}
+.replace-main .face {
+  width: 30px;
+  height: 32px;
+}

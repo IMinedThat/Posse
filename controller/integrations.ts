@@ -1,12 +1,17 @@
-import {
-  session,
-  authenticated,
-  forget,
-  remember,
-  tokenFor,
-} from "./tool-session.ts";
+import { connectedApps } from "./connected-apps.ts";
+import { session, forget, remember, tokenFor } from "./tool-session.ts";
 import type { PoolClient } from "pg";
-import { linear, linearLogin, linearToken, revokeLinear } from "./linear.ts";
+import {
+  accounts,
+  accountToken,
+  beginSignIn,
+  expireAccount,
+  loadAccounts,
+  signedIn,
+  signOut,
+} from "./signin.ts";
+import { listed, official } from "./official.ts";
+import { tidy } from "./tool-form.ts";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -26,8 +31,9 @@ import {
   managedRead,
   capabilities as routesFor,
 } from "./managed.ts";
+import { openPage } from "./pages.ts";
 import { nativeRead, ConnectionError, digest } from "./native.ts";
-import { inspect, endpoint, guarded } from "./remote.ts";
+import { inspect, endpoint, guarded, AccessError } from "./remote.ts";
 
 type Row = {
   id: string;
@@ -44,7 +50,25 @@ type Row = {
   schema_hash: string | null;
   issue: string | null;
   checked: string | null;
+  inputs: object | null;
 };
+// Signing in belongs to an account, not to one bot. Which bots may use the
+// account is still decided bot by bot.
+const loginOf = (row: Pick<Row, "revision" | "url" | "account_alias">) =>
+  session(row.revision) ?? signedIn(row.url, row.account_alias);
+export async function currentLogin(
+  c: Pick<PoolClient, "query">,
+  revision: string,
+) {
+  const { rows } = await c.query<Row>(
+    "SELECT revision,url,account_alias FROM integrations WHERE revision=$1",
+    [revision],
+  );
+  return rows[0] ? loginOf(rows[0]) : null;
+}
+// Services from the library are checked on every use, so a bot can use one
+// before its first reading.
+export const usable = `(provider IN ('clock','docs','learn','grafana') OR (provider='custom' AND ((checked IS NOT NULL AND issue IS NULL) OR url IN (${official.map((entry) => "'" + entry.url + "'").join(",")}))))`;
 
 const running = new Map<string, AbortController>();
 const binary = resolve(".lab/providers/mcp-grafana");
@@ -122,6 +146,7 @@ export function retire(rows: Row[]) {
   }
 }
 export async function recoverConnections() {
+  await loadAccounts();
   const rows: Row[] = (
     await pool.query("SELECT * FROM integrations WHERE enabled")
   ).rows;
@@ -140,7 +165,9 @@ function description(row: Row) {
       ? "Repair needed"
       : running.has(row.id)
         ? "Reading"
-        : row.provider === "grafana" && !authenticated(row.revision)
+        : (row.provider === "grafana" ||
+              (row.provider === "custom" && listed(row.url)?.account)) &&
+            !loginOf(row)
           ? "Sign in"
           : row.issue
             ? "Check failed"
@@ -151,10 +178,10 @@ function description(row: Row) {
     ...row,
     status,
     route: capabilities(row.engine)[row.provider],
-    authenticated: authenticated(row.revision),
+    authenticated: !!loginOf(row),
   };
 }
-class Denied extends Error {}
+export class Denied extends Error {}
 function alias(value: unknown) {
   if (value === undefined || value === "") return "";
   check(
@@ -190,8 +217,32 @@ type Destination = {
 };
 type Definition = Pick<
   Row,
-  "provider" | "url" | "tool" | "pin" | "account_alias"
+  "provider" | "url" | "tool" | "pin" | "account_alias" | "inputs"
 >;
+// Renew the sign-in on the next try, and say what to do if that fails too.
+function refused(url: string, label: string) {
+  expireAccount(url, label);
+  return new ConnectionError(
+    `${listed(url)?.name ?? "This service"} didn’t accept the sign-in. Try once more, or sign out and in again.`,
+  );
+}
+// What each inspected tool accepts, so its boxes can be drawn later.
+const shapes = new Map<string, object>();
+async function offered(url: string, label: string, token?: string) {
+  const own = token
+    ? undefined
+    : await accountToken(target("custom", url), label);
+  const { tools } = await inspect(
+    url,
+    AbortSignal.timeout(25000),
+    token || own,
+  ).catch((e) => {
+    throw own && e instanceof AccessError ? refused(url, label) : e;
+  });
+  if (shapes.size > 400) shapes.clear();
+  for (const tool of tools) shapes.set(tool.fingerprint, tool.inputSchema);
+  return tools.map(({ former, ...tool }) => tool);
+}
 
 // Copy only the tool definition. Each destination receives a fresh identity,
 // revision and engine config. Never overwrite an existing grant or denial.
@@ -203,8 +254,8 @@ async function installDefinition(
 ) {
   const { provider, url, tool, pin } = definition;
   const result = await c.query<Row>(
-    `INSERT INTO integrations(id,conversation,generation,engine,provider,url,tool,pin,revision,workspace_default,account_alias)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT DO NOTHING RETURNING *`,
+    `INSERT INTO integrations(id,conversation,generation,engine,provider,url,tool,pin,revision,workspace_default,account_alias,inputs)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING RETURNING *`,
     [
       randomUUID(),
       bot.id,
@@ -217,6 +268,7 @@ async function installDefinition(
       randomUUID(),
       allBots,
       definition.account_alias,
+      definition.inputs && JSON.stringify(definition.inputs),
     ],
   );
   if (result.rows[0]) {
@@ -241,7 +293,7 @@ export async function inheritConnectors(c: PoolClient, id: string) {
   ).rows[0];
   const routes = capabilities(bot.engine);
   const defaults = await c.query<Definition>(
-    `SELECT DISTINCT provider,url,tool,pin,account_alias FROM integrations
+    `SELECT DISTINCT provider,url,tool,pin,account_alias,inputs FROM integrations
  WHERE enabled AND workspace_default ORDER BY provider,url,tool,pin`,
   );
   for (const definition of defaults.rows) {
@@ -250,6 +302,52 @@ export async function inheritConnectors(c: PoolClient, id: string) {
   }
 }
 
+// A publisher can change its tool. This moves every bot that has it to the
+// version the person just looked at, and nobody else.
+async function renew(bot: string, b: any) {
+  const row: Row = (
+    await pool.query(
+      "SELECT * FROM integrations WHERE conversation=$1 AND id=$2",
+      [bot, b.id],
+    )
+  ).rows[0];
+  if (!row) throw new Denied();
+  check(row.revision === b.revision && row.provider === "custom", stale);
+  const tool = (await offered(row.url, row.account_alias)).find(
+    (t) => t.name === row.tool,
+  );
+  check(
+    tool,
+    "This service no longer offers that tool. Remove it, then add it again.",
+  );
+  const old = await transaction(async (c) => {
+    await c.query("SELECT pg_advisory_xact_lock(43725110)");
+    const { rows } = await c.query<Row>(
+      "SELECT * FROM integrations WHERE provider='custom' AND url=$1 AND tool=$2 AND account_alias=$3 FOR UPDATE",
+      [row.url, row.tool, row.account_alias],
+    );
+    check(
+      rows.some((r) => r.id === row.id && r.revision === row.revision),
+      stale,
+    );
+    for (const r of rows) {
+      const next = (
+        await c.query<Row>(
+          "UPDATE integrations SET pin=$2,inputs=$3,revision=$4,schema_hash=NULL,checked=NULL,issue=NULL WHERE id=$1 RETURNING *",
+          [
+            r.id,
+            tool.fingerprint,
+            JSON.stringify(tool.inputSchema),
+            randomUUID(),
+          ],
+        )
+      ).rows[0];
+      if (next.enabled) stage(next);
+    }
+    return rows;
+  });
+  retire(old);
+}
 async function change(bot: string, b: any) {
   const allBots = b.action === "install" && b.allBots === true;
   const skipped: string[] = [];
@@ -299,7 +397,7 @@ async function change(bot: string, b: any) {
         );
         const next = (
           await c.query(
-            "UPDATE integrations SET workspace_default=false,url=$2,tool=$3,pin=$4,revision=$5,engine=$6,generation=$7,schema_hash=NULL,checked=NULL,issue=NULL,enabled=true WHERE id=$1 RETURNING *",
+            "UPDATE integrations SET workspace_default=false,url=$2,tool=$3,pin=$4,revision=$5,engine=$6,generation=$7,inputs=$8,schema_hash=NULL,checked=NULL,issue=NULL,enabled=true WHERE id=$1 RETURNING *",
             [
               old.id,
               url,
@@ -308,6 +406,7 @@ async function change(bot: string, b: any) {
               randomUUID(),
               profile.engine,
               profile.generation,
+              shapes.has(pin) ? JSON.stringify(shapes.get(pin)) : null,
             ],
           )
         ).rows[0];
@@ -325,6 +424,7 @@ async function change(bot: string, b: any) {
         tool,
         pin,
         account_alias,
+        inputs: shapes.get(pin) ?? null,
       };
       const installed = await installDefinition(
         c,
@@ -389,9 +489,6 @@ async function change(bot: string, b: any) {
     }
     return [row];
   });
-  for (const row of old)
-    if (row.provider === "custom" && row.url === linear)
-      revokeLinear(bot, row.account_alias);
   retire(old);
   return skipped;
 }
@@ -417,8 +514,7 @@ export async function read(bot: string, b: any, parent?: AbortSignal) {
       !running.has(row.id),
       "This integration is busy. Wait or disable it.",
     );
-    if (parent && (b.login ?? null) !== session(row.revision))
-      throw new Denied();
+    if (parent && (b.login ?? null) !== loginOf(row)) throw new Denied();
     running.set(row.id, ac);
     return row;
   });
@@ -428,17 +524,17 @@ export async function read(bot: string, b: any, parent?: AbortSignal) {
     ...(parent ? [parent] : []),
   ]);
   let relay: Awaited<ReturnType<typeof guarded>> | undefined;
+  const entry = row.provider === "custom" ? listed(row.url) : undefined;
+  let own = false;
   try {
     signal.throwIfAborted();
-    const login =
-      !parent && !b.token && row.provider === "custom"
-        ? linearLogin(bot, row.generation, row.url, true, row.account_alias)
-        : undefined;
-    const token =
-      b.token || login?.token || (await tokenFor(row.revision, signal));
+    let token = b.token || tokenFor(row.revision);
+    if (!token && entry?.account) {
+      token = await accountToken(row.url, row.account_alias);
+      check(token, `Sign in to ${entry.name} to continue.`);
+      own = true;
+    }
     signal.throwIfAborted();
-    if (row.url === linear && !token)
-      throw new ConnectionError("Sign in to Linear to continue.");
     const q = typeof b.query === "string" ? b.query.trim().slice(0, 200) : "";
     let args: object = {};
     if (row.provider === "learn") args = { query: q || "Azure" };
@@ -487,8 +583,12 @@ export async function read(bot: string, b: any, parent?: AbortSignal) {
           relay ? {} : args,
           row.schema_hash ?? undefined,
           template(row),
-        );
-    let output = relay ? relay.output() : native.result;
+        ).catch((e) => {
+          // Prefer the service's own answer over the engine's summary of it.
+          relay?.output();
+          throw e;
+        });
+    let output = tidy(row.url, relay ? relay.output() : native.result);
     if (row.provider === "grafana") {
       if (/\[401\]|unauthorized|\[403\]/i.test(output)) {
         forget(row.revision);
@@ -573,29 +673,52 @@ export async function read(bot: string, b: any, parent?: AbortSignal) {
       [row.id, row.revision, native.schema],
     );
     if (!updated.rowCount || signal.aborted) throw new Denied();
-    if ((row.provider === "grafana" || row.provider === "custom") && token)
-      if (login || b.token)
-        remember(row.revision, login ?? { token, expires: Infinity });
+    if ((row.provider === "grafana" || row.provider === "custom") && b.token)
+      remember(row.revision, b.token);
     return { output: output.slice(0, 8000) };
   } catch (e) {
-    if (row.provider === "custom") forget(row.revision);
+    // A model may ask for something odd. That says nothing about the
+    // connection, so only a refused sign-in counts against it.
+    const kept = b.byModel && !(e instanceof AccessError);
+    if (row.provider === "custom" && !kept) forget(row.revision);
     if (ac.signal.aborted || e instanceof Denied) throw new Denied();
     const message =
-      e instanceof ConnectionError
-        ? e.message
-        : "The provider did not respond. Check its address and connection, then retry.";
-    await pool.query(
-      "UPDATE integrations SET issue=$3 WHERE id=$1 AND revision=$2",
-      [row.id, row.revision, message],
-    );
+      own && e instanceof AccessError
+        ? refused(row.url, row.account_alias).message
+        : e instanceof ConnectionError
+          ? e.message.replace(/^This service/, entry?.name ?? "This service")
+          : `${entry?.name ?? "The service"} did not respond. Check your internet connection, then try again.`;
+    if (!kept)
+      await pool.query(
+        "UPDATE integrations SET issue=$3 WHERE id=$1 AND revision=$2",
+        [row.id, row.revision, message],
+      );
     throw new ConnectionError(message);
   } finally {
     relay?.close();
     running.delete(row.id);
   }
 }
-export async function integrations(bot: string, b: any) {
+// The sign-in page opens in the person's own browser, where they may already
+// be signed in. The window can't open other sites.
+async function signIn(b: any, origin: string) {
+  const url = await beginSignIn(
+    target("custom", b.url),
+    alias(b.account_alias),
+    origin,
+    b.token,
+  );
+  if (!url) return { connected: true };
+  const opened =
+    new URL(origin).hostname === "127.0.0.1" && (await openPage(url));
+  return { url, opened };
+}
+export async function integrations(bot: string, b: any, origin: string) {
   try {
+    if (b.action === "apps")
+      return { status: 200, body: await connectedApps(bot, b) };
+    if (b.action === "signIn")
+      return { status: 200, body: await signIn(b, origin) };
     if (b.action === "access") {
       const rows = await pool.query(
         `SELECT c.id,c.generation,b.name,b.engine,i.id AS grant_id,i.revision,i.enabled,i.pin=s.pin AS same_pin
@@ -618,25 +741,37 @@ export async function integrations(bot: string, b: any) {
       return {
         status: 200,
         body: {
-          tools: (
-            await inspect(
-              b.url,
-              AbortSignal.timeout(25000),
-              b.token ||
-                linearToken(
-                  bot,
-                  b.generation,
-                  b.url,
-                  false,
-                  alias(b.account_alias),
-                ),
-            )
-          ).tools,
+          tools: await offered(b.url, alias(b.account_alias), b.token),
         },
       };
+    if (b.action === "signOut") {
+      await signOut(target("custom", b.url), alias(b.account_alias));
+      return { status: 200, body: {} };
+    }
     if (b.action === "read") return { status: 200, body: await read(bot, b) };
     let skipped: string[] = [];
-    if (
+    if (b.action === "add") {
+      // One step for a listed service: look at it now and take its one tool.
+      const entry = listed(b.url);
+      check(entry?.tool, "Choose what to add from this service.");
+      const tool = (await offered(entry.url, "")).find(
+        (t) => t.name === entry.tool,
+      );
+      check(
+        tool,
+        `${entry.name} no longer offers this tool. Check for a Posse update.`,
+      );
+      skipped = await change(bot, {
+        action: "install",
+        provider: "custom",
+        url: entry.url,
+        tool: tool.name,
+        pin: tool.fingerprint,
+        allBots: b.allBots,
+        generation: b.generation,
+      });
+    } else if (b.action === "renew") await renew(bot, b);
+    else if (
       ["install", "disable", "repair", "enable", "remove", "update"].includes(
         b.action,
       )
@@ -669,6 +804,8 @@ export async function integrations(bot: string, b: any) {
       status: 200,
       body: {
         items: rows.map(description),
+        accounts: accounts(),
+        redirect: origin + "/oauth/connect",
         skipped,
         capabilities: capabilities(engine),
       },

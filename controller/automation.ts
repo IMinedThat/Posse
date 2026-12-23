@@ -4,6 +4,7 @@ import { pool, transaction } from "./database.ts";
 import { owner } from "./workspace.ts";
 import { plain } from "./routines.ts";
 import type { PoolClient } from "pg";
+import { included } from "./providers.ts";
 type Enqueue = (
   c: PoolClient,
   id: string,
@@ -221,10 +222,10 @@ export async function automate(
         [bot, target],
       );
       if (profiles.rowCount !== 2) return bad;
-      if (profiles.rows.some((row) => row.auth !== "none"))
+      if (profiles.rows.some((row) => !included(row.auth)))
         return {
           status: 403,
-          body: { error: "Choose two local bots for delegation." },
+          body: { error: "A bot that uses an API key can’t take part here." },
         };
       if ((await c.query("SELECT 1 FROM handoffs WHERE id=$1", [id])).rowCount)
         return conflict;

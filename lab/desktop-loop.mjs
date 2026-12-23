@@ -133,10 +133,10 @@ export async function loop({ page, click, request, path }) {
     await note.locator("summary").click();
     await shot("team-open");
     await note.getByRole("button", { name: "Patch Engineer · Done" }).click();
-    await page.getByPlaceholder("Message Patch Engineer").waitFor();
+    await page.getByLabel("Message Patch Engineer").waitFor();
     await turn(check).waitFor();
     await click("Back to where you were");
-    await page.getByPlaceholder("Message Chief of Staff").waitFor();
+    await page.getByLabel("Message Chief of Staff").waitFor();
     await visible(turn(parent).locator(".reply"), "The parent answer");
     await page.locator(".team-progress > summary").click();
     await page

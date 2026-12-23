@@ -44,7 +44,7 @@ try {
   const history = () => call("/export");
   assert.equal(
     (await db.query("SELECT max(version) AS n FROM migrations")).rows[0].n,
-    40,
+    42,
   );
   assert.equal((await history()).bot, "Upgrade fixture");
   if (process.argv.includes("--restored")) {
@@ -85,7 +85,7 @@ try {
     });
     assert.equal(prefs.auth, "none");
     assert.equal(prefs.remote_model, null);
-    assert.equal(prefs.stored, false);
+    assert.equal(prefs.keys["api-key"].stored, false);
     assert.equal(prefs.memory, "Offline memory");
     assert.equal(prefs.auto_team, false);
     assert.equal(prefs.facts[0].note, "Offline fact");
@@ -345,7 +345,10 @@ try {
         connection: "api-key",
         remote: "offline-fixture",
       });
-      assert.equal((await call(routePrefs, { op: "list" })).stored, true);
+      assert.equal(
+        (await call(routePrefs, { op: "list" })).keys["api-key"].stored,
+        true,
+      );
     }
     console.log(
       process.arch,

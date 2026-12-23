@@ -6,15 +6,21 @@ import { syncBuiltinESMExports } from "node:module";
 import { readFileSync } from "node:fs";
 if (process.env.TEST_WORKSPACE !== "1" || !process.env.TEST_RUN)
   throw Error("Test workspace required");
+const hosts = [
+  "fixture.example.test",
+  "mcp.composio.dev",
+  "mcp.notion.com",
+  "mcp.kiwi.com",
+];
 const resolve = dns.resolve4,
   request = https.request;
 dns.resolve4 = (host, ...args) =>
-  ["fixture.example.test", "mcp.composio.dev"].includes(host)
+  hosts.includes(host)
     ? Promise.resolve(["93.184.216.34"])
     : resolve(host, ...args);
 https.request = (options, ...rest) =>
   request(
-    ["fixture.example.test", "mcp.composio.dev"].includes(options.servername)
+    hosts.includes(options.servername)
       ? {
           ...options,
           hostname: "127.0.0.1",

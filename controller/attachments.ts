@@ -6,6 +6,7 @@ import { pool, transaction } from "./database.ts";
 import type { IncomingMessage } from "node:http";
 const max = 8 * 1024 * 1024;
 let extracting = false;
+class Busy extends Error {}
 async function extract(raw: Buffer) {
   const linux = process.env.PERSONAL_AI_DATABASE === "container";
   const pdf = raw.subarray(0, 5).toString() === "%PDF-";
@@ -14,7 +15,7 @@ async function extract(raw: Buffer) {
     : resolve(existsSync("bin/extract") ? "bin/extract" : ".lab/extract");
   if ((!linux && process.platform !== "darwin") || !existsSync(binary))
     throw Error("Text extraction requires the Mac app or Linux server.");
-  if (extracting) throw Error("Wait for the other file to finish.");
+  if (extracting) throw new Busy("Wait for the other file to finish.");
   extracting = true;
   try {
     return await new Promise<string>((ok, fail) => {
@@ -77,7 +78,11 @@ export async function upload(bot: string, req: IncomingMessage, name: string) {
     body = (
       text
         ? new TextDecoder("utf8", { fatal: true }).decode(raw)
-        : await extract(raw)
+        : await extract(raw).catch((e) => {
+            // Most pictures have no words in them. They are still worth seeing.
+            if ((png || jpg) && !(e instanceof Busy)) return "";
+            throw e;
+          })
     ).replace(/\r\n?/g, "\n");
   } catch (e) {
     return {
@@ -85,7 +90,9 @@ export async function upload(bot: string, req: IncomingMessage, name: string) {
       body: { error: text ? "Choose a UTF-8 document." : (e as Error).message },
     };
   }
-  if (body.includes("\0") || !body.trim() || body.length > 64000)
+  const picture = png || jpg;
+  if (picture) body = body.replaceAll("\0", "").slice(0, 64000).trim();
+  if (!picture && (body.includes("\0") || !body.trim() || body.length > 64000))
     return {
       status: 422,
       body: {
@@ -108,7 +115,7 @@ export async function upload(bot: string, req: IncomingMessage, name: string) {
       [id, bot, name, raw, size, body],
     );
     return result.rowCount
-      ? { status: 201, body: { id, body, name, extracted: !text } }
+      ? { status: 201, body: { id, body, name, extracted: !text, picture } }
       : { status: 413 };
   });
 }
