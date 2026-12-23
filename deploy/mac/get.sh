@@ -3,7 +3,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/IMinedThat/Posse/main/deploy/mac/get.sh | bash
 set -euo pipefail
 main() {
-  local from=${POSSE_FROM:-https://github.com/IMinedThat/Posse/releases/download/v0.1.0-beta.2}
+  local from=${POSSE_FROM:-https://github.com/IMinedThat/Posse/releases/download/v0.1.0-beta.3}
   local into=${POSSE_INTO:-/Applications}
   say() { printf '%s\n' "$1"; }
   stop() { say "$1" >&2; exit 1; }

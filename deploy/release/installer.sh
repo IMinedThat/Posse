@@ -25,4 +25,4 @@ pkg="build/release/Posse-$build.pkg"
 [[ ! -e "$pkg" ]] || { echo "Installer exists." >&2; exit 1; }
 productbuild --sign "$identity" --component "$app" /Applications "$pkg"
 pkgutil --check-signature "$pkg"
-echo "Local installer built. Notarize and staple the installer before signing update metadata."
+echo "Local installer built. Notarize and staple the installer before distributing it."

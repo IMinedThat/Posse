@@ -145,6 +145,9 @@ controller/tool-session.ts
 controller/tool.ts
 controller/toolbox.ts
 controller/transcribe.swift
+controller/update.d.mts
+controller/update.mjs
+controller/updates.ts
 controller/voice.ts
 controller/worker.ts
 controller/workspace.ts
@@ -198,11 +201,9 @@ deploy/recovery.sh
 deploy/release/LICENSE-2.0.txt
 deploy/release/NOTICE.template
 deploy/release/channel.mjs
-deploy/release/check-update.sh
 deploy/release/check.sh
 deploy/release/installer.sh
 deploy/release/license-texts.json
-deploy/release/local.posse.updates.plist
 deploy/release/media.json
 deploy/release/notices/.gitattributes
 deploy/release/notices/Codex-LICENSE.txt
@@ -216,13 +217,14 @@ deploy/release/notices/darts-clone.txt
 deploy/release/notices/libsais.txt
 deploy/release/notices/objc2.md
 deploy/release/privacy.py
+deploy/release/publisher-key.mjs
+deploy/release/publisher.pub
 deploy/release/rehearse.sh
 deploy/release/reviewed-inputs.sha256
 deploy/release/scope.py
 deploy/release/sign-feed.mjs
 deploy/release/source-files.txt
 deploy/release/source.sh
-deploy/release/update.mjs
 deploy/restore.sql
 deploy/screens.sh
 deploy/screens.yaml
@@ -355,6 +357,7 @@ lab/tools.mjs
 lab/transcript.test.ts
 lab/trial.ts
 lab/ui.mjs
+lab/update-app.mjs
 lab/update-https.mjs
 lab/update.test.ts
 lab/upgrade.mjs
@@ -447,6 +450,7 @@ ui/threads.tsx
 ui/tool-fields.tsx
 ui/transcript.tsx
 ui/types.d.ts
+ui/updates.tsx
 ui/visit.ts
 ui/voice-picker.tsx
 ui/voice.ts

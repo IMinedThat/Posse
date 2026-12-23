@@ -1,30 +1,77 @@
-// Offline publisher tool. Private key stays outside the checkout.
-import { readFileSync, writeFileSync } from "node:fs";
-import { createPrivateKey, sign } from "node:crypto";
-import { fingerprint, validate, assess } from "./update.mjs";
-const [pkg, number, keyFile, out] = process.argv.slice(2);
+// Offline publisher tool. Describes one download and signs that description.
+// The private key arrives on standard input and stays outside the checkout.
+import { execFileSync } from "node:child_process";
+import { createPrivateKey, createPublicKey, sign } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  authenticate,
+  buildOf,
+  fingerprint,
+  installed,
+  validate,
+} from "../../controller/update.mjs";
+
+const [dmg, file, out] = process.argv.slice(2);
 if (!out)
-  throw Error(
-    "Supply approved pkg, build number, private key file, new metadata file",
-  );
-assess(pkg);
-const key = createPrivateKey(readFileSync(keyFile));
-if (key.asymmetricKeyType !== "ed25519")
-  throw Error("Use the designated Ed25519 signing identity");
-const message = JSON.stringify(
-  validate(
-    {
-      product: "Posse",
-      platform: "darwin-arm64",
-      build: Number(number),
-      expires: Date.now() + 30 * 86400000,
-      ...(await fingerprint(pkg)),
-    },
-    1,
-  ),
-);
-const signature = sign(null, Buffer.from(message), key).toString("base64");
-writeFileSync(out, JSON.stringify({ message, signature }), {
-  flag: "wx",
-  mode: 0o600,
+  throw Error("Supply Posse.dmg, its public address and a new metadata file");
+const key = createPrivateKey({
+  key: Buffer.from(readFileSync(0, "utf8").trim(), "base64url"),
+  format: "der",
+  type: "pkcs8",
 });
+// Read the build from the download itself, and make sure the app inside trusts
+// this key. Anything else would leave people with a version that can't update.
+const disk = mkdtempSync(join(tmpdir(), "posse-sign-"));
+let build, version;
+try {
+  execFileSync("/usr/bin/hdiutil", [
+    "attach",
+    "-quiet",
+    "-nobrowse",
+    "-readonly",
+    "-mountpoint",
+    disk,
+    dmg,
+  ]);
+  const app = join(disk, "Posse.app");
+  execFileSync("/usr/bin/codesign", ["--verify", "--strict", "--deep", app]);
+  build = await buildOf(app);
+  version = execFileSync(
+    "/usr/bin/plutil",
+    [
+      "-extract",
+      "CFBundleShortVersionString",
+      "raw",
+      join(app, "Contents/Info.plist"),
+    ],
+    { encoding: "utf8" },
+  ).trim();
+  const channel = installed(join(app, "Contents/Resources/bin/node"));
+  if (!channel || !createPublicKey(channel.key).equals(createPublicKey(key)))
+    throw Error("This app has no update channel for this key");
+} finally {
+  execFileSync("/usr/bin/hdiutil", ["detach", "-quiet", disk]);
+  rmSync(disk, { recursive: true, force: true });
+}
+const message = JSON.stringify(
+  validate({
+    product: "Posse",
+    platform: "darwin-arm64",
+    build,
+    version,
+    file,
+    ...(await fingerprint(dmg)),
+  }),
+);
+const envelope = {
+  message,
+  signature: sign(null, Buffer.from(message), key).toString("base64"),
+};
+authenticate(
+  envelope,
+  createPublicKey(key).export({ type: "spki", format: "pem" }),
+);
+writeFileSync(out, JSON.stringify(envelope) + "\n", { flag: "wx" });
+console.log("Signed Posse", version, "build", build);

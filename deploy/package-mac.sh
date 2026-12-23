@@ -23,7 +23,6 @@ app="$work/Posse.app"
 res="$app/Contents/Resources"
 mkdir -p "$app/Contents/MacOS" "$res"/{bin,lab,third-party}
 mkdir -p "$res/updates"
-cp deploy/release/{update.mjs,check-update.sh} "$res/updates/"
 if [[ -n "${POSSE_FEED:-}" || -n "${POSSE_PUBLISHER_KEY:-}" ]]; then
   [[ "${POSSE_FEED:-}" =~ ^https://[a-zA-Z0-9.-]+/([a-zA-Z0-9._-]+/)*$ ]]
   node --input-type=module - "$POSSE_PUBLISHER_KEY" "$res/updates/publisher.pem" <<'JS'
@@ -55,6 +54,8 @@ python3 -I deploy/mac/tools.py --stage "$res"
 node deploy/mac/npm-notices.mjs --stage "$res"
 node deploy/mac/rust-notices.mjs --stage "$res"
 build=${POSSE_BUILD_NUMBER:-1}
+version=$(node -p 'JSON.parse(require("fs").readFileSync("src-tauri/tauri.conf.json","utf8")).version')
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-z]+\.[0-9]+)?$ ]] || exit 2
 [[ "$build" =~ ^[1-9][0-9]{0,8}$ ]] || exit 2
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -65,7 +66,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleDisplayName</key><string>Posse</string>
 <key>CFBundleIconFile</key><string>Posse.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$build</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSMicrophoneUsageDescription</key><string>Posse listens while you are on a voice call or typing by voice. Speech becomes text on this Mac.</string>

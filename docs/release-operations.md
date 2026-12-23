@@ -9,20 +9,49 @@ All scripts in this checkout operate locally. They do not publish a release or c
 3. For a service endurance check use a disposable Linux install, a private tunnel, and pipe the output from the server's `./posse login` directly into `node lab/server-soak.mjs 120` on a trusted test machine. This issues four requests per round with 1.5 seconds between rounds. Use 16000 rounds for a longer run within the 24-hour session lifetime. Confirm authorization after controller restarts. On physical hardware exercise sleep and wake, notification delivery and external reconnection separately.
 4. Only after owner approval, prepare a reviewed release tree with root LICENSE and NOTICE, clean identity metadata, security reporting and an annotated release tag. The private preview tag is not a public version. Install Gitleaks locally. For a source-only beta run `sh deploy/release/check.sh --source-only` on the separate distribution checkout. It checks the source tree, history, tag, license, notices and secret scan. Review launch wording in README and CONTRIBUTING, confirm private vulnerability reporting works and document tested platforms before publication. For a Mac distribution run `sh deploy/release/check.sh "/path/Posse.app"` for all source and Mac checks. Neither command grants approval to publish. Both intentionally fail on private development history.
 
-## Mac signing and update channel
+## Automatic updates
 
-Distribution requires a valid Developer ID Application identity, a Developer ID Installer identity, a controlled update domain and a separately protected Ed25519 publisher key. Keep secrets outside the checkout. The default preview contains no update channel. For release builds configure POSSE_BUILD_NUMBER as a monotonically increasing integer, POSSE_FEED as a trusted HTTPS directory ending in a slash, and POSSE_PUBLISHER_KEY as an Ed25519 public key file. Then run `CHECK_COMPUTERS=1 npm run package:mac`. Keep the same minimum supported OS and architecture under test.
+Packaged apps with an update channel update themselves. `controller/updates.ts` looks 15 seconds after a start and every four hours, downloads in the background and keeps the new app ready next to the old one. `controller/desktop.mjs` puts it in place after the window and the database have closed, either on quitting or on **Restart**. Before that it copies the database to `before-update` in the workspace. `controller/update.mjs` holds every check:
 
-Keep those three variables set for `deploy/release/check.sh` and `deploy/release/installer.sh`. Both compare the approved build number, HTTPS directory and public key with the app, check the bundled scripts against the checkout and require executable launch tools. The channel check runs offline. Private previews without a channel deliberately fail this distribution check.
+- `latest.json` is signed with the publisher's Ed25519 key. It names the build, version, address, size and SHA-256 of one `Posse.dmg`. Redirects are refused for this file and followed only over HTTPS for the download.
+- The download must match exactly, the app in it must be sealed, be Posse and have the announced build number, and that number must be higher than the installed one.
+- Nothing is replaced while another copy of the app is open, from a disk image, or where the person can't write. The page then offers the download instead.
 
-On Apple Silicon, `npm test` runs `node lab/update-https.mjs` with a disposable HTTPS server on loopback, a temporary certificate and an ephemeral publisher key. It checks the shell launcher, installed build lookup, a signed current build, older and expired metadata, changed content, redirects, excessive metadata and macOS rejection of an unsigned package. It uses the test machine's Node executable. It never installs anything. Verify a real signed package separately on a clean Mac using the packaged runtime and approved production endpoint.
+The private key is in the publisher's login keychain under “Posse updates”. `node --import tsx deploy/release/publisher-key.mjs` made it, once, and wrote [publisher.pub](../deploy/release/publisher.pub). Never print it or put it in a file inside the checkout. Whoever has it can put code on every Mac that runs Posse. Without it nobody can be updated, and people have to download the next version by hand.
+
+`latest.json` lives alone on the `updates` branch of the public repository, so replacing it is the last step of a release and never changes the source history.
+
+1. Raise the version in `src-tauri/tauri.conf.json`, the README and `deploy/mac/get.sh`.
+2. Build from the public tree with a higher build number and the channel:
+
+   ```sh
+   export POSSE_BUILD_NUMBER=3 POSSE_PUBLISHER_KEY=deploy/release/publisher.pub
+   export POSSE_FEED=https://raw.githubusercontent.com/IMinedThat/Posse/updates/
+   npm run package:mac
+   node deploy/release/channel.mjs build/current/Posse.app
+   bash deploy/mac/download.sh
+   ```
+
+3. Rehearse with `node lab/update-app.mjs build/current/Posse.app`. It updates a throwaway copy twice with a throwaway key, and shows no window. `npm test` runs `lab/update-https.mjs`, which tries forged, changed, older and foreign updates.
+4. Publish the GitHub release. Then sign what was published, and check the address in it by downloading it:
+
+   ```sh
+   security find-generic-password -s "Posse updates" -a publisher -w |
+     node deploy/release/sign-feed.mjs build/download/Posse.dmg \
+       https://github.com/IMinedThat/Posse/releases/download/v0.1.0-beta.3/Posse.dmg \
+       build/release/latest.json
+   ```
+
+   It refuses an app that doesn't trust the same key, because that would strand everyone on it.
+5. Put `latest.json` on the `updates` branch. Everyone gets the version within hours, so do this last. To stop a bad release, publish a fixed one with a higher build number. An older one is never installed.
+
+## Apple signing
+
+A distribution with an Apple signature also needs a Developer ID Application identity and a Developer ID Installer identity. Keep the three variables above set for `deploy/release/check.sh` and `deploy/release/installer.sh`. Both compare the approved build number, address and public key with the app, and check the bundled update code against the checkout. Private previews without a channel deliberately fail this distribution check.
 
 Follow [Apple's distribution guidance](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). Review entitlements and nested executables, enable hardened runtime, sign nested code inside out, then sign the app. Check signatures, notarize and staple the approved build. The current native dependency layout must pass these checks on a clean Mac before shipping. The packaging script does not silently sign, submit or notarize anything.
 
-Run `bash deploy/release/installer.sh "/path/Posse.app" "Developer ID Installer: …"` with the verified app. Notarize and staple the resulting package separately after approval. Run `node deploy/release/sign-feed.mjs /path/Posse-2.pkg 2 /private/signing-key.pem /private/latest.json` for build 2, using the actual build number. Review the metadata and verify the corresponding installer. The signature covers product, platform, build, size, expiry and SHA-256. It expires after 30 days.
-
-An opted-in owner can run the packaged updates/check-update.sh script or install the supplied local.posse.updates.plist template into their user LaunchAgents directory for a daily check. Only enable after validating the signed publisher configuration. Feed redirects are refused. The feed must serve latest.json and Posse-N.pkg directly. Interrupted transfers are discarded. The checker verifies the package with macOS and stages it under the owner's Library/Caches/Posse/Updates directory. It never silently installs or requests elevated privileges. Unload the user agent to turn off checks. Test install, rollback and old-version rejection on a clean Mac with a disposable workspace. Preserve a data snapshot before schema changes.
-
+Run `bash deploy/release/installer.sh "/path/Posse.app" "Developer ID Installer: …"` with the verified app. Notarize and staple the resulting package separately after approval.
 
 ## Private candidate checks after beta 1
 

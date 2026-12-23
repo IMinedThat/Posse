@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { AccountsPage } from "./accounts.tsx";
 import { Appearance } from "./appearance.tsx";
+import { UpdateSettings, useUpdates } from "./updates.tsx";
 import { Notifications } from "./notifications.tsx";
 import { PageRow } from "./bot-settings.tsx";
 import { Devices } from "./routines.tsx";
@@ -229,13 +230,18 @@ function distribution() {
 }
 function About() {
   const [licenses, set] = useState("");
+  const { info } = useUpdates();
   return (
     <>
       <div className="setting-row">
         <strong>Posse</strong>
         <small>Version {__ANY_BOT_VERSION__}</small>
       </div>
-      <small>{distribution()}</small>
+      {info?.available ? (
+        <UpdateSettings />
+      ) : (
+        <small>{info && distribution()}</small>
+      )}
       <details
         className="notices"
         onToggle={(e) => {

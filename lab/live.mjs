@@ -483,10 +483,12 @@ try {
     await page
       .getByRole("button", { name: "Stop", exact: true })
       .waitFor({ state: "hidden" });
-    assert.match(
-      await page.locator(".turn p.reply").last().innerText(),
-      /Tokyo/i,
-    );
+    // The words still appear one after another for a moment.
+    await page
+      .locator(".turn p.reply")
+      .last()
+      .filter({ hasText: /Tokyo/i })
+      .waitFor();
     console.log("Denial, cancellation and next native turn passed");
     await click("Bot settings");
     const downloading = page.waitForEvent("download");

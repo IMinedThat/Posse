@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import {
   accessSync,
@@ -8,10 +8,13 @@ import {
   existsSync,
   readFileSync,
   rmSync,
+  writeFileSync,
   writeSync,
 } from "node:fs";
 import { createHmac, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
+import { beforeUpdate } from "./snapshot.mjs";
+import { install, installed } from "./update.mjs";
 const smoke = process.argv.includes("--check");
 // The app launcher becomes the window itself and starts this file with --host.
 // Standard input ends when that window closes. Descriptor 3 takes the key.
@@ -68,7 +71,8 @@ const controller = attached
 const exited = controller ? once(controller, "exit") : null;
 const closed = host ? once(process.stdin.resume(), "end") : null;
 let window,
-  quit = false;
+  quit = false,
+  restart = false;
 closed?.then(() => {
   quit = true;
   close();
@@ -97,8 +101,12 @@ try {
       if (!quit) writeSync(3, readFileSync(dir + "/owner"));
       closeSync(3);
       clearTimeout(timeout);
-      await Promise.race([closed, ...(exited ? [exited] : [])]);
-      if (!quit) throw Error("The workspace stopped unexpectedly.");
+      const [code] =
+        (await Promise.race([closed, ...(exited ? [exited] : [])])) ?? [];
+      // The person pressed Restart to update. The window started this process.
+      restart = !quit && code === 75;
+      if (restart) process.kill(process.ppid, "SIGTERM");
+      else if (!quit) throw Error("The workspace stopped unexpectedly.");
     } else await openWindow(timeout);
   } finally {
     clearTimeout(timeout);
@@ -106,7 +114,22 @@ try {
 } finally {
   close();
   await exited;
+  if (host && controller && (quit || restart)) await update();
   if (smoke) rmSync(dir, { recursive: true, force: true });
+}
+// The window and the database are closed, so a waiting update can take over.
+async function update() {
+  const here = installed();
+  if (!here) return;
+  if (restart) await closed;
+  try {
+    if (await install(here.app, () => beforeUpdate(dir)))
+      console.log("Updated Posse");
+  } catch (e) {
+    console.error("Couldn’t replace Posse:", e.message);
+    writeFileSync(dir + "/update-refused", "", { mode: 0o600 });
+  }
+  if (restart) execFileSync("/usr/bin/open", [here.app]);
 }
 async function openWindow(timeout) {
   window = spawn(binary, [], {

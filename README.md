@@ -22,16 +22,18 @@
 
 You need a Mac with an Apple chip, macOS 15 or newer, and a ChatGPT or Claude plan. A Claude plan is used through [Claude Code](https://claude.com/claude-code) on your Mac, so install and sign in to that first. Voice calls need macOS 26 or newer.
 
-1. Download [Posse.dmg](https://github.com/IMinedThat/Posse/releases/download/v0.1.0-beta.2/Posse.dmg), open it and drag Posse into Applications.
+1. Download [Posse.dmg](https://github.com/IMinedThat/Posse/releases/download/v0.1.0-beta.3/Posse.dmg), open it and drag Posse into Applications.
 2. Open Posse. Your Mac says it can't check who made it. Press **Done**.
 3. Open **System Settings**, then **Privacy & Security**. Scroll down to the line about Posse and press **Open Anyway**. Your Mac asks once more: press **Open Anyway** again, not the blue **Move to Trash**. It may want your password.
 4. Press **Connect ChatGPT or Claude** and say hello.
 
 Steps 2 and 3 happen once. Apple charges a yearly fee to skip them, and this beta doesn't pay it yet. The [source of every release](https://github.com/IMinedThat/Posse) is here for you to read.
 
+After that Posse keeps itself up to date. Every few hours it asks GitHub for a newer version, downloads it in the background and installs it when you quit. It only accepts versions signed with this project’s own key, and it keeps a copy of your chats from before the latest update. You can turn this off in **Settings → About**. Beta 2 can’t do this yet, so install this version over it once.
+
 Posse isn't made or endorsed by Apple, OpenAI or Anthropic. Your messages go to OpenAI or Anthropic under your own account, and count toward your own plan. Anthropic's [terms](https://code.claude.com/docs/en/legal-and-compliance) limit how other apps may use a Claude plan, so read them and decide for yourself. An API key works as well.
 
-Prefer the Terminal? This does all of that in one go, and updates Posse later:
+Prefer the Terminal? This does all of that in one go:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/IMinedThat/Posse/main/deploy/mac/get.sh | bash

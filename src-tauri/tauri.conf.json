@@ -1,6 +1,6 @@
 {
   "productName": "Posse",
-  "version": "0.1.0",
+  "version": "0.1.0-beta.3",
   "identifier": "local.personalai.desktop",
   "app": { "windows": [] },
   "bundle": { "active": false, "icon": ["icons/icon.icns", "icons/icon.png"] }

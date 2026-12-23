@@ -92,7 +92,7 @@ import {
 } from "./computer.ts";
 import { editIdentity } from "./identity.ts";
 import { requestFile } from "./tool.ts";
-import { createHmac } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { catalog, available, modelPath, testing } from "./models.ts";
 import {
   permission,
@@ -109,6 +109,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pool, transaction, boss, stop } from "./database.ts";
 import { root, owner, compose, container, nativeSmoke } from "./workspace.ts";
 import { openPage } from "./pages.ts";
+import {
+  automatic,
+  check,
+  startUpdates,
+  stopUpdates,
+  updates,
+} from "./updates.ts";
 import { create } from "../lab/adapter.ts";
 import { bridge } from "./bridge.ts";
 
@@ -121,6 +128,9 @@ const port = nativeSmoke
       ? 4319
       : 4317;
 const origin = "http://" + host + ":" + port;
+// Takes as long for a key that is nearly right as for one that isn't.
+const digest = (s: string) => createHash("sha256").update(s).digest();
+const isOwner = (key: string) => timingSafeEqual(digest(key), digest(owner));
 const inactive = new Set<string>();
 const profiles = new Map<string, { queue: string; home: string }>();
 function register(id: string) {
@@ -1363,14 +1373,14 @@ const server = createServer(async (req, res) => {
       return void finish(200, { owner: browserSession(root) });
     }
     const browserOwner =
-      container && bearer !== owner && browserAuthorized(root, bearer);
+      container && !isOwner(bearer) && browserAuthorized(root, bearer);
     if (browserOwner && pathname === "/owner-logout" && req.method === "POST") {
       browserLogout(root, bearer);
       return void finish(200);
     }
     if (
       !browserOwner &&
-      bearer !== owner &&
+      !isOwner(bearer) &&
       pathname !== "/pair" &&
       pathname !== "/companion"
     )
@@ -1386,7 +1396,7 @@ const server = createServer(async (req, res) => {
     if (
       pathname === "/protocol" &&
       req.method === "GET" &&
-      (browserOwner || bearer === owner)
+      (browserOwner || isOwner(bearer))
     )
       return void finish(200, { actions: [3], events: [3], resume: "after" });
     const conversation = searchParams.get("conversation") ?? "main";
@@ -1394,9 +1404,15 @@ const server = createServer(async (req, res) => {
     // Whether this Mac can listen has nothing to do with any one bot. The page
     // asks once, and the first bot may have been put away.
     const globalRoute =
-      ["/bots", "/rooms", "/tasks", "/models", "/pair", "/speech"].includes(
-        pathname,
-      ) ||
+      [
+        "/bots",
+        "/rooms",
+        "/tasks",
+        "/models",
+        "/pair",
+        "/speech",
+        "/updates",
+      ].includes(pathname) ||
       (pathname === "/voice" && req.method === "GET");
     if (
       version &&
@@ -1548,6 +1564,7 @@ const server = createServer(async (req, res) => {
         "/tasks",
         "/rooms",
         "/bots",
+        "/updates",
         "/preferences",
         "/connection",
         "/sandbox",
@@ -1912,6 +1929,22 @@ const server = createServer(async (req, res) => {
       const result = await newBot(input, listen);
       return void finish(result.status, result.body);
     }
+    if (pathname === "/updates") {
+      const { op, on } = JSON.parse(raw);
+      if (op === "check") void check();
+      else if (op === "automatic" && typeof on === "boolean")
+        await automatic(on);
+      else if (op === "restart") {
+        if (updates().state !== "ready" || updates().manual)
+          return void finish(409);
+        // Someone who can wait a moment shouldn't lose a reply.
+        if (working.size) return void finish(423);
+        finish(200, updates());
+        process.exitCode = 75;
+        return void shutdown();
+      } else if (op !== "status") return void finish(400);
+      return void finish(200, updates());
+    }
     if (pathname === "/preferences") {
       const input = JSON.parse(raw);
       const result = await preferences(conversation, input, origin);
@@ -2209,6 +2242,7 @@ server.listen(port, container ? "0.0.0.0" : host, () => {
   if (process.env.TEST_WORKSPACE !== "1" && process.env.PERSONAL_AI_DATA)
     writeFileSync(root + "/desktop-040-installed", "40", { mode: 0o600 });
   console.log("Ready. Open " + root + "/open.html");
+  void startUpdates();
 });
 let closing = false;
 async function shutdown() {
@@ -2217,6 +2251,7 @@ async function shutdown() {
   clearInterval(expire);
   clearInterval(timer);
   clearInterval(jobs);
+  stopUpdates();
   cool();
   closeComputers();
   server.close();

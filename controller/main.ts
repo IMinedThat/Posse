@@ -121,7 +121,9 @@ try {
             throw e;
         } else if (code !== "ESRCH") throw e;
       }
-    if (postgres.closing || (!signal && code === 0)) break;
+    // The person pressed Restart to update. desktop.mjs takes it from here.
+    if (code === 75) process.exitCode = 75;
+    if (postgres.closing || (!signal && (code === 0 || code === 75))) break;
     failures = failures.filter((t) => Date.now() - t < 60000);
     if (recover && failures.length < 2) {
       failures.push(Date.now());

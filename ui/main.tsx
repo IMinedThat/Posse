@@ -9,6 +9,7 @@ import { Receipts } from "./receipts.tsx";
 import { Transcript } from "./transcript.tsx";
 import { Customize, chatStyle, useChatLooks } from "./chat-look.tsx";
 import { ProfileReview } from "./profile-review.tsx";
+import { UpdateReady } from "./updates.tsx";
 import { profileChange } from "../controller/preset.ts";
 import { ClientAccess } from "./client-access.tsx";
 import { DeleteReview } from "./deletion.tsx";
@@ -2280,6 +2281,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
             !list.some((b) => matches(b[0])) && <small>No bots found</small>}
         </div>
         {live && <UnreadJump />}
+        {live && <UpdateReady />}
         <footer>
           {rooms.active && (
             <button

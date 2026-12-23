@@ -126,6 +126,70 @@ export async function settings({ page, click, request, path }) {
     await click("Cancel");
     await db.query("UPDATE runs SET status='done' WHERE id=$1", [work]);
 
+    // A copy with an update channel. The channel itself has its own checks.
+    const asked = [];
+    let update = {
+      available: true,
+      auto: true,
+      state: "ready",
+      version: "9.9.9-beta.1",
+      percent: 0,
+      manual: false,
+    };
+    await page.route("**/updates", (route) => {
+      const input = route.request().postDataJSON();
+      if (input.op !== "status") asked.push(input);
+      if (input.op === "automatic") update.auto = input.on;
+      return input.op === "restart"
+        ? route.fulfill({ status: 423, json: {} })
+        : route.fulfill({ json: update });
+    });
+    await page.reload();
+    const pill = page.locator(".update-ready");
+    await pill.getByText("Update ready").waitFor();
+    await shot("update-ready");
+    await pill.getByRole("button", { name: "Restart" }).click();
+    await pill.getByText(/A bot is still working/).waitFor();
+    await shot("update-busy");
+    await click("Settings");
+    await click("About");
+    const line = page.locator(".update-row");
+    await line.getByText(/9\.9\.9-beta\.1 is ready/).waitFor();
+    await shot("update-about");
+    await page.getByRole("switch", { name: "Update automatically" }).click();
+    await page
+      .locator('[role="switch"][aria-checked="false"]', {
+        hasText: "Update automatically",
+      })
+      .waitFor();
+    for (const [change, words] of [
+      [{ manual: true }, /can’t replace itself/],
+      [{ manual: false, state: "downloading", percent: 43 }, /43%/],
+      [{ state: "failed" }, /Couldn’t get the update/],
+      [{ state: "current", checked: 1 }, /newest version/],
+      [{ checked: undefined }, /only looks for a new version when you ask/],
+    ]) {
+      update = { ...update, ...change };
+      await click("General");
+      await click("About");
+      await line.getByText(words).waitFor();
+      await shot(
+        "update-" + (change.state ?? (change.manual ? "manual" : "off")),
+      );
+    }
+    await line.getByRole("button", { name: "Check now" }).click();
+    await page.waitForTimeout(200);
+    assert.deepEqual(asked, [
+      { op: "restart" },
+      { op: "automatic", on: false },
+      { op: "check" },
+    ]);
+    await fits("Updates");
+    await page.unroute("**/updates");
+    await page.reload();
+    await page.locator(".turn").nth(3).waitFor();
+    assert.equal(await pill.count(), 0, "a checkout has nothing to update");
+
     // Four places, with the rest one row or one search away.
     await click("Settings");
     const nav = page.locator(".preferences nav button");

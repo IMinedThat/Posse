@@ -6,6 +6,10 @@ Bots and local tools share controller privileges. A separate display, browser pr
 
 See the [internal review](docs/security-licensing-review.md) for known dependency risks, deployment limits and verification coverage.
 
+## Updates
+
+The Mac app asks `raw.githubusercontent.com` for a small signed file every few hours, and downloads newer versions from this project’s GitHub releases. Nothing about you or your workspace is sent. The file has to be signed with the Ed25519 key in [publisher.pub](deploy/release/publisher.pub), and the download has to match the size and SHA-256 in it. An older version is never installed. The app itself has no Apple signature, so the first download relies on GitHub and HTTPS. Turn updates off in Settings, under About. A copy you build yourself has no update channel.
+
 ## Reporting privately
 
 Use GitHub’s **Security → Report a vulnerability** on this repository. Do not open a public issue or post a proof of concept containing private data. Include a version, affected component, impact and minimal steps using synthetic data. Remove authentication headers, login URLs, screenshots of real conversations and tokens.

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createPublicKey } from "node:crypto";
 import { execFileSync } from "node:child_process";
 
-import { releaseDirectory } from "./update.mjs";
+import { releaseDirectory } from "../../controller/update.mjs";
 
 export function checkChannel(resources, build, env) {
   const {
@@ -34,22 +34,17 @@ export function checkChannel(resources, build, env) {
       readFileSync(join(dir, "publisher.pem"), "utf8")
   )
     throw Error("Unexpected update publisher");
-  for (const name of ["update.mjs", "check-update.sh"]) {
+  for (const name of ["update.mjs", "updates.ts", "desktop.mjs"]) {
     if (
-      !readFileSync(join(dir, name)).equals(
-        readFileSync(new URL(name, import.meta.url)),
+      !readFileSync(join(resources, "controller", name)).equals(
+        readFileSync(new URL("../../controller/" + name, import.meta.url)),
       )
     )
-      throw Error("Bundled update scripts differ from reviewed source");
+      throw Error("Bundled update code differs from reviewed source");
   }
-  for (const file of [
-    join(dir, "check-update.sh"),
-    join(resources, "bin/node"),
-  ]) {
-    const stat = statSync(file);
-    if (!stat.isFile() || !(stat.mode & 0o111))
-      throw Error("Missing update executable");
-  }
+  const stat = statSync(join(resources, "bin/node"));
+  if (!stat.isFile() || !(stat.mode & 0o111))
+    throw Error("Missing update executable");
 }
 
 if (typeof import.meta.main !== "boolean")
