@@ -1,4 +1,5 @@
 import { pool } from "./database.ts";
+import { isHello } from "./hello.ts";
 
 const uuid = (s: unknown): s is string =>
   typeof s === "string" &&
@@ -160,11 +161,12 @@ export async function tasks(
  CASE WHEN r.team_task IS NOT NULL THEN r.team_task WHEN q.summary THEN 'Summary · '||q.question WHEN q.id IS NOT NULL THEN q.question
  WHEN d.name IS NOT NULL THEN d.name||' · '||r.prompt
  WHEN EXISTS(SELECT 1 FROM handoffs h WHERE h.result=r.id) THEN 'Delegation summary'
+ WHEN ${isHello} THEN 'Hello'
  ELSE r.prompt END AS prompt
  FROM runs r JOIN conversations c ON c.id=r.conversation JOIN bots b ON b.id=c.bot
  LEFT JOIN rounds q ON q.id=r.round_id LEFT JOIN rooms g ON g.id=q.room
  LEFT JOIN deliveries d ON d.run=r.id
- WHERE r.side_id IS NULL AND (c.lifecycle='active' OR q.id IS NOT NULL) AND ${filters[filter]} AND ($1='' OR r.conversation=$1)
+ WHERE r.side_id IS NULL AND (r.pinned OR NOT ${isHello}) AND (c.lifecycle='active' OR q.id IS NOT NULL) AND ${filters[filter]} AND ($1='' OR r.conversation=$1)
  AND ($2::bigint IS NULL OR (r.changed,r.id)<(timestamptz 'epoch' + $2::bigint * interval '1 microsecond',$3::uuid))
  ), matches AS MATERIALIZED (
  SELECT c.* FROM candidates c WHERE ($4='' OR source=$4)

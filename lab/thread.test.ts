@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  absorb,
+  blank,
+  firstShown,
+  keep,
+  recall,
+  type Row,
+  unless,
+} from "../ui/thread.ts";
+import { called, invitation } from "../controller/hello.ts";
+
+let seq = 0;
+const row = (run: string, kind: string, value = ""): Row => ({
+  seq: ++seq,
+  run,
+  kind,
+  value,
+});
+
+test("only the message something happened to becomes a new object", () => {
+  const chat = absorb(blank, [
+    row("a", "user", "One"),
+    row("a", "text", "First"),
+    row("a", "done"),
+    row("b", "user", "Two"),
+  ]);
+  const next = absorb(chat, [row("b", "text", "Sec"), row("b", "text", "ond")]);
+  assert.equal(next.messages[0], chat.messages[0]);
+  assert.notEqual(next.messages[1], chat.messages[1]);
+  assert.equal(next.messages[1].text, "Second");
+  assert.equal(chat.messages[1].text, "", "the earlier state is untouched");
+  assert.equal(next.settled, chat.messages[0].ended);
+  assert.equal(next.cursor, seq);
+});
+
+test("reading a chat in one go or in parts gives the same result", () => {
+  const rows = [
+    row("a", "user", "One"),
+    row("a", "tool", "Looking"),
+    row("a", "text", "First"),
+    row("", "identity", JSON.stringify({ name: "Ada", avatar: 1 })),
+    row("a", "done"),
+    row("b", "user", "/file x"),
+    row("b", "fileReview", "x"),
+  ];
+  let parts = blank;
+  for (const r of rows) parts = absorb(parts, [r]);
+  assert.deepEqual(parts, absorb(blank, rows));
+  assert.equal(parts.messages[1].status, "review");
+  assert.equal(parts.messages[1].ticket, rows[6].seq);
+  assert.equal(parts.identity?.revision, rows[3].seq);
+});
+
+test("a cleared chat keeps who the bot is but none of its messages", () => {
+  const chat = absorb(blank, [
+    row("", "identity", JSON.stringify({ name: "Ada", avatar: 1 })),
+    row("a", "user", "One"),
+    row("a", "done"),
+    row("", "reset"),
+    row("b", "user", "Two"),
+  ]);
+  assert.deepEqual(
+    chat.messages.map((m) => m.id),
+    ["b"],
+  );
+  assert.equal(chat.settled, 0);
+  assert.equal(chat.identity?.name, "Ada");
+});
+
+test("a chat with nothing new keeps its list of messages", () => {
+  const chat = absorb(blank, [row("a", "user", "One")]);
+  const next = absorb(chat, [row("", "effort", '{"effort":"high"}')]);
+  assert.equal(next.messages, chat.messages);
+  assert.equal(next.thinking.effort, "high");
+});
+
+test("recent chats come back as they were, and old ones make room", () => {
+  const chat = absorb(blank, [row("a", "user", "One")]);
+  keep("first", chat);
+  assert.equal(recall("first"), chat);
+  for (let i = 0; i < 8; i++) keep("other " + i, chat);
+  assert.equal(recall("first"), blank);
+  // Nothing has arrived yet, so there is nothing worth keeping.
+  keep("empty", blank);
+  assert.equal(recall("empty").cursor, -1);
+});
+
+test("a long chat shows its newest part and reaches back for a link", () => {
+  const messages = Array.from({ length: 300 }, (_, i) => ({ id: "m" + i }));
+  assert.equal(firstShown(messages), 240);
+  assert.equal(firstShown(messages.slice(0, 12)), 0);
+  assert.equal(firstShown(messages, "m200"), 200, "stays put once chosen");
+  assert.equal(firstShown(messages, "m200", "m10"), 0);
+  assert.equal(firstShown(messages, "m200", "m150"), 130);
+  assert.equal(firstShown(messages, "m200", "m280"), 200);
+  assert.equal(firstShown(messages, "gone"), 240);
+});
+
+test("an answer that says the same keeps the earlier one", () => {
+  const old = { bots: [{ id: "a" }] };
+  assert.equal(unless({ bots: [{ id: "a" }] })(old), old);
+  assert.notEqual(unless({ bots: [{ id: "b" }] })(old), old);
+});
+
+test("a hello is the bot's own message, and only a real name is passed on", () => {
+  const [m] = absorb(blank, [
+    row("h", "user"),
+    row("h", "spoken", "hello"),
+    row("h", "text", "Hey Alex!"),
+    row("h", "done", "completed"),
+  ]).messages;
+  assert.deepEqual(
+    [m.hello, m.spoken, m.prompt, m.status, m.text],
+    [true, true, "", "done", "Hey Alex!"],
+  );
+  assert.match(invitation(called(" Alex ")), /Say hello to Alex\./);
+  assert.match(invitation(called("")), /Say hello\./);
+  for (const odd of [undefined, 4, "a\nb", "x".repeat(41)])
+    assert.equal(called(odd), "");
+});

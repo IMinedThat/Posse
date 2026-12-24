@@ -2,7 +2,8 @@ import { parsePreset, type extras } from "../controller/preset.ts";
 import { keyAuth, modelName } from "../controller/providers.ts";
 export { modelName };
 import type { Template } from "./settings.tsx";
-import { useEffect, useState } from "react";
+import { AvatarStyle, savedPortrait } from "./avatar.tsx";
+import { useContext, useEffect, useState } from "react";
 export function modelOf(bot: {
   auth?: string;
   model?: string;
@@ -19,6 +20,9 @@ export function modelOf(bot: {
 export type Inactive = {
   id: string;
   name: string;
+  // Absent on an older controller.
+  avatar?: number;
+  color?: string | null;
   lifecycle: string;
   generation?: number;
   identity_revision?: number;
@@ -138,12 +142,15 @@ export function NewBot({
   hold: (busy: boolean) => void;
   cancel: () => void;
 }) {
+  const round = useContext(AvatarStyle);
   const [first] = useState(start);
   const [role_label, role] = useState(template?.role_label ?? ""),
     [color, tint] = useState<string | null>(
       template ? (template.color ?? null) : first.color,
     ),
-    [avatar, look] = useState(template?.avatar ?? first.avatar),
+    [avatar, look] = useState(
+      savedPortrait(template?.avatar ?? first.avatar, round),
+    ),
     [instructions, write] = useState(template?.instructions ?? ""),
     [name, type] = useState(template?.name ?? ""),
     [category, group] = useState(template?.category ?? "My bots"),
@@ -228,7 +235,7 @@ export function NewBot({
                   });
                   allow(false);
                   type(t.name);
-                  look(t.avatar);
+                  look(savedPortrait(t.avatar, round));
                   tint(t.color ?? null);
                   role(t.role_label ?? "");
                   write(t.instructions ?? "");

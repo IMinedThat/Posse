@@ -14,7 +14,7 @@ export async function testWorkspace({
 }) {
   const db = new pg.Pool({
     host: "127.0.0.1",
-    port: 55443,
+    port: process.env.NATIVE_SMOKE === "1" ? 55448 : 55443,
     user: "postgres",
     password: readFileSync(path + "password", "utf8"),
   });

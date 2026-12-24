@@ -2,7 +2,15 @@ import { useState } from "react";
 import { AudioLines } from "lucide-react";
 import { api } from "./bots.tsx";
 
-export type Spoken = { id: string; title: string; seconds: number };
+import "./call-ending.css";
+
+export type Spoken = {
+  id: string;
+  title: string;
+  seconds: number;
+  cut?: boolean;
+  followUp?: boolean;
+};
 type Line = { seq: number; speaker: "person" | "bot"; value: string };
 const length = (seconds: number) =>
   [Math.floor(seconds / 60), seconds % 60]
@@ -31,17 +39,18 @@ export function CallCard({
       .catch(() => fail(true));
   }
   return (
-    <div className="call-card">
+    <div className="call-card" data-follow-up={call.followUp || undefined}>
       <button
         type="button"
         aria-expanded={open}
-        aria-label={`Voice call, ${call.title}, ${length(call.seconds)}`}
+        aria-label={`Voice call, ${call.title}, ${length(call.seconds)}${call.cut ? ", interrupted" : ""}`}
         title={open ? "Hide transcript" : "Show transcript"}
         onClick={flip}
       >
-        <AudioLines />
+        <AudioLines aria-hidden="true" />
         <span>{call.title}</span> ·{" "}
         <span className="length">{length(call.seconds)}</span>
+        {call.cut && <span className="call-interrupted">Interrupted</span>}
       </button>
       {open && (
         <div

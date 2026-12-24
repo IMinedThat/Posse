@@ -15,7 +15,7 @@ export async function testTeam({
 }) {
   const db = new pg.Pool({
     host: "127.0.0.1",
-    port: 55443,
+    port: process.env.NATIVE_SMOKE === "1" ? 55448 : 55443,
     user: "postgres",
     password: readFileSync(path + "password", "utf8"),
   });
@@ -133,6 +133,8 @@ export async function testTeam({
       1,
     );
     await page.setViewportSize({ width: 390, height: 844 });
+    await click("More");
+    await page.getByRole("menuitem", { name: "Details", exact: true }).click();
     assert.ok(
       await page
         .locator(".team-progress")
@@ -185,7 +187,7 @@ export async function testTeam({
       .used;
     await db.query("UPDATE delegation_usage SET used=1");
     const another =
-      "Have Scout name the capital of Spain and Writer name the capital of Japan.";
+      "Have Scout describe the ocean and Writer name the capital of Japan.";
     await page.locator(".composer textarea").fill(another);
     await click("Send");
     const asked = page.locator(".turn", { hasText: another }).last();

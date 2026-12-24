@@ -114,7 +114,8 @@ export async function daily({ page, click, request, path, start, stop }) {
   assert.equal(settings.memory, "My favorite color is teal.");
   assert.deepEqual(settings.usage.map((u) => [u.auth, u.measured]).sort(), [
     ["api-key", "0"],
-    ["none", "1"],
+    // Its hello and one answer.
+    ["none", "2"],
   ]);
   assert.deepEqual(
     (await list()).bots.slice(2).map((b) => b.id),
@@ -153,7 +154,7 @@ export async function daily({ page, click, request, path, start, stop }) {
   await click("Bot settings");
   await page.locator('[data-page="Model"]').click();
   await click("Usage");
-  await page.getByText(/1 measured/).waitFor();
+  await page.getByText(/2 measured/).waitFor();
   await click("Close");
   await page
     .locator(".composer textarea")

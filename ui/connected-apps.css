@@ -53,14 +53,19 @@
   gap: 8px;
   flex-wrap: wrap;
 }
+.app-review pre {
+  font-family: inherit;
+  max-height: 34vh;
+}
 .app-review {
   position: fixed;
   z-index: 30;
-  bottom: 18px;
+  /* Above the message box, so a thought can still be typed. */
+  bottom: 84px;
   left: 50%;
   transform: translateX(-50%);
   width: min(470px, 94vw);
-  max-height: 75vh;
+  max-height: calc(100vh - 170px);
   overflow: auto;
   background: var(--canvas, #151515);
   color: var(--ink, #eee);
@@ -68,6 +73,18 @@
   border: 1px solid var(--edge, #444);
   border-radius: 18px;
   box-shadow: 0 8px 36px #0004;
+}
+/* In its own chat it takes its place above the message box, so the messages it
+   belongs to stay readable. */
+.app-review.here {
+  position: static;
+  z-index: auto;
+  flex: none;
+  align-self: center;
+  transform: none;
+  width: min(470px, calc(100% - 32px));
+  max-height: min(60vh, calc(100vh - 230px));
+  box-shadow: none;
 }
 .app-review small {
   color: var(--muted);
@@ -99,4 +116,34 @@
 .app-panel .search {
   border-radius: 24px;
   padding-inline: 14px;
+}
+.app-review.elsewhere {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  gap: 16px;
+  padding: 12px 12px 12px 18px;
+}
+.app-review.elsewhere span {
+  display: grid;
+  min-width: 0;
+}
+.app-review.elsewhere button {
+  flex: none;
+}
+.app-review.elsewhere {
+  justify-items: start;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .app-review {
+    animation: app-review 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  @keyframes app-review {
+    from {
+      opacity: 0;
+      translate: 0 10px;
+    }
+  }
 }

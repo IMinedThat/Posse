@@ -149,7 +149,7 @@ export async function testEngines({ page, click, request, path, start, stop }) {
           await db.query("SELECT id FROM runs WHERE conversation='main'")
         ).rows[0].id;
         await page
-          .getByText("What it looked up", { exact: true })
+          .getByText("What it did", { exact: true })
           .waitFor({ timeout: 60000 });
       } else await post(route, fields, 202);
       const turn = await result(bot, fields.id);

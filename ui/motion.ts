@@ -3,7 +3,7 @@ import type { Feeling } from "./presence.ts";
 // How a portrait holds its head. Every move is our own, written as key poses.
 export type Mood = "" | "working" | "thinking" | Feeling;
 type Pose = [at: number, yaw: number, pitch: number, tilt: number];
-type Move = { length: number; poses: Pose[]; spin?: [number, number] };
+type Move = { length: number; poses: Pose[] };
 
 // Awake but unoccupied: head tipped, eyes up and to one side, and still.
 export const rest = { yaw: 21, pitch: 19, tilt: -13 };
@@ -24,7 +24,7 @@ const moves: Move[] = [
       [6.4, -20, -8, 5],
     ],
   },
-  // Checks one side, then the other, and turns around once.
+  // Checks one side, then the other, then holds still.
   {
     length: 7,
     poses: [
@@ -36,7 +36,6 @@ const moves: Move[] = [
       [5, 0, 4, 0],
       [7, 0, 4, 0],
     ],
-    spin: [5.1, 6.4],
   },
   // Leans in and sways over the work.
   {
@@ -70,7 +69,7 @@ export const ease = (x: number) => x * x * (3 - 2 * x);
 export function work(seed: number, seconds: number) {
   return play(moves[seed % moves.length], seed, seconds);
 }
-function play({ length, poses, spin }: Move, seed: number, seconds: number) {
+function play({ length, poses }: Move, seed: number, seconds: number) {
   // Bots that start together should not move in step.
   const t = (seconds + seed * 1.7) % length;
   const next = poses.findIndex((p) => p[0] > t);
@@ -81,16 +80,11 @@ function play({ length, poses, spin }: Move, seed: number, seconds: number) {
     yaw: at(1),
     pitch: at(2),
     tilt: at(3),
-    spin:
-      spin && t > spin[0] && t < spin[1]
-        ? 360 * (1 - ease((t - spin[0]) / (spin[1] - spin[0])))
-        : 0,
   };
 }
 
 // Where the head goes for a mood, given how long the mood has lasted.
 export function act(mood: Mood, seed: number, seconds: number, since: number) {
-  const still = { ...rest, spin: 0 };
   switch (mood) {
     case "working":
       return work(seed, seconds);
@@ -102,7 +96,6 @@ export function act(mood: Mood, seed: number, seconds: number, since: number) {
         yaw: 6,
         pitch: -20,
         tilt: 11 + Math.sin(since * 1.7) * 1.5,
-        spin: 0,
       };
     case "listening":
       // Faces the person and barely moves.
@@ -110,15 +103,13 @@ export function act(mood: Mood, seed: number, seconds: number, since: number) {
         yaw: 5 * Math.sin(since * 0.9),
         pitch: 5,
         tilt: 6 * Math.sin(since * 0.55),
-        spin: 0,
       };
     case "talking":
       // A small bob for each few syllables, with the head swinging slowly.
       return {
-        yaw: 11 * Math.sin(since * 1.6),
-        pitch: 4 + 7 * Math.sin(since * 6.4) * Math.sin(since * 1.1),
-        tilt: 6 * Math.sin(since * 1.9),
-        spin: 0,
+        yaw: 7 * Math.sin(since * 1.6),
+        pitch: 4 + 5 * Math.sin(since * 7.4) * Math.sin(since * 1.1),
+        tilt: 4 * Math.sin(since * 1.9),
       };
     case "stuck": {
       // Looks for the answer on both sides, then waits for help.
@@ -128,10 +119,9 @@ export function act(mood: Mood, seed: number, seconds: number, since: number) {
         yaw: 23 * side,
         pitch: 7,
         tilt: 13 * side + 12 * (1 - search),
-        spin: 0,
       };
     }
     default:
-      return still;
+      return rest;
   }
 }

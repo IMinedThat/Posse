@@ -12,6 +12,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { modelName, modelOf, type Roster } from "./bots.tsx";
+import { repeat } from "./repeat.ts";
+import { unless } from "./thread.ts";
 type Bots = Roster["bots"];
 type Member = { id: string; role: string };
 type Room = { id: string; name: string; members: Member[]; active: string[] };
@@ -67,15 +69,14 @@ export function useRooms(live: boolean) {
     const n = ++seq.current;
     try {
       const rows = await request({ op: "list" });
-      if (n === seq.current) set(rows);
+      if (n === seq.current) set(unless(rows));
       return rows as Room[];
     } catch {}
   }
   useEffect(() => {
     if (!live) return;
     void refresh();
-    const t = setInterval(refresh, 4000);
-    return () => clearInterval(t);
+    return repeat(refresh, 4000);
   }, [live]);
   function enter(room: Room) {
     seq.current++;

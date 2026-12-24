@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool, transaction } from "./database.ts";
+import { separately } from "./separately.ts";
 import { independentReview, delegation } from "./delegation.ts";
 import { included } from "./providers.ts";
 import { plain } from "./routines.ts";
@@ -117,21 +118,24 @@ export async function collectTeams(enqueue: Enqueue) {
   // A pause does not cancel a summary that was already running.
   await pool.query(`UPDATE team_plans p SET state='done' FROM runs r
     WHERE p.state='paused' AND r.id=(p.steps->-1->>'run')::uuid AND r.status='done'`);
-  for (const { id } of (
-    await pool.query(
-      "SELECT id FROM team_plans WHERE state='active' ORDER BY created",
-    )
-  ).rows) {
-    await transaction(async (c) => {
-      const p: Plan = (
-        await c.query(
-          "SELECT * FROM team_plans WHERE id=$1 AND state='active' FOR UPDATE SKIP LOCKED",
-          [id],
-        )
-      ).rows[0];
-      if (p && (await lockMembers(c, p.members))) await advance(c, p, enqueue);
-    });
-  }
+  const { rows } = await pool.query(
+    "SELECT id FROM team_plans WHERE state='active' ORDER BY created",
+  );
+  await separately(
+    rows,
+    ({ id }) =>
+      transaction(async (c) => {
+        const p: Plan = (
+          await c.query(
+            "SELECT * FROM team_plans WHERE id=$1 AND state='active' FOR UPDATE SKIP LOCKED",
+            [id],
+          )
+        ).rows[0];
+        if (p && (await lockMembers(c, p.members)))
+          await advance(c, p, enqueue);
+      }),
+    "Teams",
+  );
 }
 export async function teams(source: string, limit = 10) {
   return (

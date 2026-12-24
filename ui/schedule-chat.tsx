@@ -5,6 +5,7 @@ import {
   moveRequest,
   movePreview,
   nextWall,
+  tooLate,
   type Proposal,
 } from "../controller/actions.ts";
 export type Pending = Proposal & {
@@ -51,14 +52,19 @@ export function ScheduleChat({
     : "";
   return (
     <>
-      <p className="mine">{plan.source}</p>
+      {/* A bot can offer one too, right under what it said. */}
+      {plan.source && <p className="mine">{plan.source}</p>}
       <div className="action-card">
         {plan.problem ? (
           <span>{plan.problem}</span>
         ) : !plan.prompt ? (
           <span>What should I do?</span>
         ) : !plan.wall ? (
-          <span>When should I do that?</span>
+          <span>
+            {tooLate(plan)
+              ? "That time has already passed. When should I do it?"
+              : "When should I do that?"}
+          </span>
         ) : plan.mail === null ? (
           <>
             <small>
@@ -125,6 +131,7 @@ export function ScheduleChat({
                     team: plan.team?.binding,
                     minutes: plan.minutes,
                     until_day: plan.until_day,
+                    reminder: !!plan.reminder,
                     mail: plan.mail?.binding,
                     changes_only: quiet,
                     id: plan.id,

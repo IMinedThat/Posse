@@ -22,16 +22,20 @@ import {
   MessagesSquare,
 } from "lucide-react";
 import { AccountsPage } from "./accounts.tsx";
+import { circle, droplet } from "./avatar.tsx";
 import { Appearance } from "./appearance.tsx";
 import { UpdateSettings, useUpdates } from "./updates.tsx";
 import { Notifications } from "./notifications.tsx";
+import { putAway } from "./put-away.tsx";
 import { PageRow } from "./bot-settings.tsx";
 import { Devices } from "./routines.tsx";
 import { api, modelOf, type Roster } from "./bots.tsx";
 
 const defaults = {
   displayName: "",
+  // Read only. Older bots with ID zero still use this Mac’s original choice.
   roundAvatar: true,
+  newBotAvatar: 0,
   starters: false,
   previews: true,
   banners: true,
@@ -97,7 +101,11 @@ const sections = [
   ["Usage", ChartNoAxesCombined, "cost models tokens spend alert"],
   ["About", Info, "version licenses open source notices update"],
   ["Chats", MessagesSquare, "message text size enter keyboard local"],
-  ["Bots", Bot, "model instructions memory pause inactive"],
+  [
+    "Bots",
+    Bot,
+    "model instructions memory pause resume archive deleted put back restore inactive",
+  ],
   [
     "Connectors",
     Blocks,
@@ -451,11 +459,19 @@ export function SettingsMenu({
             <h4>Display</h4>
             <div className="preference-group">
               <Appearance />
-              <Toggle
-                title="Use a round default avatar"
-                on={options.roundAvatar}
-                toggle={() => change({ roundAvatar: !options.roundAvatar })}
-              />
+              <label className="setting-row">
+                Avatar for new bots
+                <select
+                  value={options.newBotAvatar}
+                  onChange={(e) =>
+                    change({ newBotAvatar: Number(e.target.value) })
+                  }
+                >
+                  <option value={0}>Automatic</option>
+                  <option value={circle}>Circle</option>
+                  <option value={droplet}>Droplet</option>
+                </select>
+              </label>
             </div>
             <h4>Sidebar</h4>
             <div className="preference-group">
@@ -550,7 +566,7 @@ export function SettingsMenu({
           <>
             {restore && (
               <button className="setting-row" onClick={restore}>
-                Inactive bots <ChevronRight />
+                {putAway} <ChevronRight />
               </button>
             )}
             {bots.map((b, i) => (
@@ -571,9 +587,9 @@ export function SettingsMenu({
               <details>
                 <summary>Pause all bots</summary>
                 <small>
-                  Finish active work and release shared logins first. Restore
-                  bots individually in Inactive bots. Routines stay off until
-                  resumed.
+                  Finish active work and release shared logins first. You can
+                  resume each bot from Paused and deleted bots. Schedules stay
+                  off until you turn them on again.
                 </small>
                 <button className="setting-row" onClick={pauseAll}>
                   Pause all {bots.length} active{" "}

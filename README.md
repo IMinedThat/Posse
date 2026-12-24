@@ -3,35 +3,42 @@
 </p>
 <h1 align="center">Posse</h1>
 <p align="center">
-  <strong>A powerful, open-source personal AI team.</strong><br>
-  It runs on your Mac and answers with the ChatGPT or Claude plan you already have.
+  <strong>Hand off the errand. Keep the last word.</strong><br>
+  A small team of open-source bots for your Mac, using the ChatGPT or Claude plan you already have.
 </p>
 <p align="center">
   <a href="#download"><strong>Download for Mac</strong></a> ·
-  <a href="docs/images/posse.mp4">Watch the demo</a> ·
-  <a href="docs/milestones-23-25.md">Personal setup</a> ·
-  <a href="docs/self-hosting.md">Self-hosting</a> ·
-  <a href="docs/build-mac.md">Build on Mac</a>
+  <a href="#what-its-good-for">What it’s good for</a> ·
+  <a href="#limits">Limits</a> ·
+  <a href="docs/self-hosting.md">Run it on a server</a>
 </p>
+
+[![A new bot called Olive says hello. It is asked to find a free hour and email Ana. It checks the calendar, shows the whole email, waits for approval, and then says what it did.](docs/images/posse.gif)](docs/images/posse.mp4)
+
+<p align="center"><sub>The real app with a simulated errand. The bot’s lines are scripted, Ana is fictional and no email was sent. <a href="docs/images/posse.mp4">Watch the sharper video</a>.</sub></p>
 
 > **Very early beta.** Expect bugs, and changes that break older versions. Keep a copy of anything you can't lose.
 
-![Posse desktop with a team of bots, a morning briefing in chat, and scheduled routines in the Activity panel. The conversation uses sample data.](docs/images/posse-desktop.png)
+## What it’s good for
+
+**Finish an errand that crosses two apps.** “Find me a free hour on Tuesday, then email Ana to ask if it works.” Posse reads the calendar, writes the email and shows it to you. It goes out when you approve it.
+
+**Get the same summary every morning.** “Every weekday at 8, summarize what changed yesterday.” Check the schedule it proposes and confirm. Later, “move that to nine except Fridays” is enough to change it. A plain “remind me in 20 minutes to check the oven” works too.
+
+**Split a bigger question.** Ask your main bot to have one bot research and another write. You follow both from the same chat, and the answer comes back there.
+
+**Keep jobs apart.** Each bot has its own chat, instructions and app access. The one that plans trips can’t open your mail unless you let it.
 
 ## Download
 
 You need a Mac with an Apple chip, macOS 15 or newer, and a ChatGPT or Claude plan. A Claude plan is used through [Claude Code](https://claude.com/claude-code) on your Mac, so install and sign in to that first. Voice calls need macOS 26 or newer.
 
-1. Download [Posse.dmg](https://github.com/IMinedThat/Posse/releases/download/v0.1.0-beta.3/Posse.dmg), open it and drag Posse into Applications.
+1. Download [Posse.dmg](https://github.com/IMinedThat/Posse/releases/download/v0.1.0-beta.4/Posse.dmg), open it and drag Posse into Applications.
 2. Open Posse. Your Mac says it can't check who made it. Press **Done**.
 3. Open **System Settings**, then **Privacy & Security**. Scroll down to the line about Posse and press **Open Anyway**. Your Mac asks once more: press **Open Anyway** again, not the blue **Move to Trash**. It may want your password.
-4. Press **Connect ChatGPT or Claude** and say hello.
+4. Press **Connect ChatGPT or Claude** and sign in. Name your first bot, and it says hello.
 
 Steps 2 and 3 happen once. Apple charges a yearly fee to skip them, and this beta doesn't pay it yet. The [source of every release](https://github.com/IMinedThat/Posse) is here for you to read.
-
-After that Posse keeps itself up to date. Every few hours it asks GitHub for a newer version, downloads it in the background and installs it when you quit. It only accepts versions signed with this project’s own key, and it keeps a copy of your chats from before the latest update. You can turn this off in **Settings → About**. Beta 2 can’t do this yet, so install this version over it once.
-
-Posse isn't made or endorsed by Apple, OpenAI or Anthropic. Your messages go to OpenAI or Anthropic under your own account, and count toward your own plan. Anthropic's [terms](https://code.claude.com/docs/en/legal-and-compliance) limit how other apps may use a Claude plan, so read them and decide for yourself. An API key works as well.
 
 Prefer the Terminal? This does all of that in one go:
 
@@ -39,30 +46,41 @@ Prefer the Terminal? This does all of that in one go:
 curl -fsSL https://raw.githubusercontent.com/IMinedThat/Posse/main/deploy/mac/get.sh | bash
 ```
 
+Posse then updates itself. Every few hours it asks GitHub for a newer version, downloads it and installs it when you quit. It only accepts versions signed with this project's own key, and it keeps a copy of your chats from before the latest update. Turn this off in **Settings → About**.
+
 To remove Posse, quit it and move it to the Trash. Your chats are in `~/Library/Application Support/Posse`.
 
-## Start with a conversation
+## Connect your apps
 
-> Every weekday at 8, summarize what changed yesterday. Flag anything that needs my approval.
+Open **Marketplace**, choose an app and sign in. Most apps connect through [Composio](https://composio.dev), a separate service that needs its own account. Every app starts switched off for every bot. For each bot you choose:
 
-Ask your Chief of Staff once, review the schedule, and confirm. When your plans change, say “Move that to nine except Fridays.” You can also pause the routine in **Activity** without leaving the conversation.
+| Access                        | What the bot can do                                                |
+| ----------------------------- | ------------------------------------------------------------------ |
+| No access                     | Nothing. It doesn't know the app is there.                         |
+| Read only                     | Look things up.                                                    |
+| Ask before writes             | Show you each change and wait for **Approve once** or **Decline**. |
+| Full access to listed actions | Make the changes you ask for without checking each one.            |
 
-- **Build a team.** Give each bot a name, a role, and a model. Ask one bot to bring in a teammate and follow the work in the same conversation.
-- **Teach a task.** Show your bot how you do it, review the steps, and save them in its Library for next time.
-- **Connect your tools.** Install a connector from Marketplace for all compatible bots, or choose exactly which bots get access. Sign in separately when a service requires it.
-- **Take the controls.** Open a bot’s computer from Activity, watch it work, and take over when you need to.
+With full access, Posse still asks when a change seems to come from an email or page it read, and not from you. It can miss such a trick, so give full access only where a mistake is easy to undo.
 
-## What stays in your hands
+If a change times out, Posse says it couldn't confirm it and doesn't try again by itself, so you don't end up with two emails.
 
-| You choose | How it works |
-| --- | --- |
-| Models | Use your ChatGPT or Claude plan, or your own API key. Each bot can use a different model, and you can switch in the middle of a chat. |
-| Computers | Run Posse on your Mac or self-host on a private Linux server. Bots can share a computer. Separate screens do not isolate files or logins. |
-| Data | Back up and restore your workspace on infrastructure you control. When you use an external model or connector, it receives the data you send through it. |
+## Limits
+
+- Your messages go to OpenAI or Anthropic under your own account and count toward your plan. What a bot reads in a connected app goes there too.
+- Anthropic's [terms](https://code.claude.com/docs/en/legal-and-compliance) limit how other apps may use a Claude plan. Read them and decide for yourself. An API key works as well.
+- Schedules run while your Mac is awake and Posse is open. For something always on, use a server.
+- The app connections are checked against stand-ins for each service. Not every action has been tried with a real account yet.
+- Bots can share a computer screen. Separate screens don't isolate files or logins.
+- Schedules repeat by day of the week. Monthly and yearly ones aren't there yet.
+- Mac notifications are off until you turn them on in **Settings → Notifications**. They name the bot and never show the message.
+- There's no Windows version.
+
+Posse isn't made or endorsed by Apple, OpenAI or Anthropic.
 
 ## Run your own server
 
-On a dedicated Debian 13 server with Git, download Posse, install its dependencies and start your workspace. The first build downloads the runtime and local models.
+On a dedicated Debian 13 server with Git:
 
 ```sh
 git clone https://github.com/IMinedThat/Posse.git
@@ -73,25 +91,12 @@ sudo ./posse login
 
 Already have Docker Engine and Compose v2? Use `./posse install` and `./posse login` with the same Docker operator.
 
-Open [the workspace](http://127.0.0.1:4319) on that machine or through a [private SSH tunnel](docs/self-hosting.md#another-trusted-device). Enter the one-time owner code. No hosting account, subscription or cloud model key is required, because the server includes a small local model. The [self-hosting guide](docs/self-hosting.md) covers larger models, computers, private access, encrypted backups and upgrades. See [candidate notes](docs/source-beta.md) for tested configurations and remaining limits.
-
-## Try Posse
-
-Use a disposable workspace and sample data while testing.
-
-| Goal | Start here |
-| --- | --- |
-| Explore the interface | With Node.js 22.23 and npm, run `npm ci` and then `npm run dev` for a local demo with sample data. |
-| Run on macOS | Follow the [local runtime guide](docs/local-runtime.md) and [personal setup guide](docs/milestones-23-25.md). |
-| Run on Linux | Read the [installation and recovery guide](docs/self-hosting.md) before running `./posse up` on a private Docker host. |
-| Connect another application | Grant scoped access using the [local API and MCP guide](docs/local-clients.md). |
+Open [the workspace](http://127.0.0.1:4319) on that machine or through a [private SSH tunnel](docs/self-hosting.md#another-trusted-device), and enter the one-time owner code. The [self-hosting guide](docs/self-hosting.md) covers computers, private access, encrypted backups and upgrades. The [candidate notes](docs/source-beta.md) list tested configurations and what is still missing.
 
 ## Development
 
-[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Release checks](docs/release-operations.md)
+With Node.js 22.23 and npm, run `npm ci` and then `npm run dev` for a local demo with sample data. `npm test` runs the offline tests and `npm run build` type-checks and builds the web client.
 
-[Architecture and connectors](docs/architecture.md) · [Mobile companion](docs/mobile.md) · [Build on Mac](docs/build-mac.md)
-
-Run `npm test` for the offline tests and `npm run build` to type-check and build the web client.
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Architecture](docs/architecture.md) · [Build on Mac](docs/build-mac.md) · [Local API and MCP](docs/local-clients.md) · [Phone companion](docs/mobile.md) · [Release checks](docs/release-operations.md)
 
 The Apache 2.0 license covers original Posse code. Third-party software, models, and brand assets retain their own terms.

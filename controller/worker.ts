@@ -1,4 +1,8 @@
-import { appTools, loadApps } from "./connected-apps.ts";
+import * as hello from "./hello.ts";
+import type { Turn } from "./app-actions.ts";
+import { appTools, loadApps, waitingForYou } from "./connected-apps.ts";
+import { clock, day } from "./cadence.ts";
+import { others, ownTools, roster as otherBots, schedules } from "./helping.ts";
 import {
   consumeOwnerCode,
   browserSession,
@@ -37,6 +41,8 @@ import { recall } from "./knowledge.ts";
 import { clip, introduction, namedSites } from "./briefing.ts";
 import { conversationFor, history } from "./context.ts";
 import { library, lookBack } from "./toolbox.ts";
+import { follow } from "./news.ts";
+import { separately } from "./separately.ts";
 import { included, isEffort, keyAuth, onPlan } from "./providers.ts";
 import { tasks } from "./tasks.ts";
 import { roomAction } from "./rooms.ts";
@@ -92,7 +98,12 @@ import {
 } from "./computer.ts";
 import { editIdentity } from "./identity.ts";
 import { requestFile } from "./tool.ts";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import {
+  createHash,
+  createHmac,
+  timingSafeEqual,
+  randomUUID,
+} from "node:crypto";
 import { catalog, available, modelPath, testing } from "./models.ts";
 import {
   permission,
@@ -508,12 +519,16 @@ for (const { name } of nicknamed)
         [exact, name],
       );
   }
+// Queues made by an earlier version still wait to be asked.
+for (const { name, notify } of await boss.getQueues())
+  if (!notify && [...profiles.values()].some((p) => p.queue === name))
+    await boss.updateQueue(name, { notify: true });
 for (const id of profiles.keys()) await listen(id);
 const adoptPlan = () => adopt(replaceProfile);
 void adoptPlan();
 async function listen(conversation: string) {
   const profile = profiles.get(conversation) ?? register(conversation);
-  await boss.createQueue(profile.queue, { retryLimit: 0 });
+  await boss.createQueue(profile.queue, { retryLimit: 0, notify: true });
   // Wake a job lost between queue delivery and the atomic claim. The claim
   // below makes extra deliveries harmless. Never replay a running action.
   for (const row of (
@@ -525,7 +540,7 @@ async function listen(conversation: string) {
     await boss.send(profile.queue, { id: row.id }, { retryLimit: 0 });
   await boss.work<{ id: string }>(
     profile.queue,
-    { pollingIntervalSeconds: 0.5 },
+    { pollingIntervalSeconds: 0.5, notifyPollingIntervalSeconds: 15 },
     async ([job]) => {
       const { id } = job.data;
       const claim = await pool.query(
@@ -534,6 +549,14 @@ async function listen(conversation: string) {
       );
       if (!claim.rowCount) return;
       const restricted = claim.rows[0].restricted;
+      const first =
+        restricted &&
+        !!(
+          await pool.query(
+            `SELECT FROM runs r WHERE id=$1 AND ${hello.isHello}`,
+            [id],
+          )
+        ).rowCount;
       let release = () => {};
       working.set(conversation, new Promise((resolve) => (release = resolve)));
       let cleanup = async () => {};
@@ -639,15 +662,46 @@ async function listen(conversation: string) {
             !!(side_id || round_id || team_task || (await handedOver(id))));
         const tools: Tool[] = [];
         const found: string[] = [];
+        // The person's own message in their own chat, on a plan.
+        const own = plan && !restricted && !side_id && !round_id && !team_task;
+        const schedule = own
+          ? (
+              await pool.query(
+                `SELECT d.name,d.late,to_char(d.due AT TIME ZONE r.zone,'YYYY-MM-DD"T"HH24:MI') AS due FROM deliveries d JOIN routines r ON r.id=d.routine WHERE d.run=$1`,
+                [id],
+              )
+            ).rows[0]
+          : undefined;
+        const bots = own ? await others(conversation) : [];
+        const turn: Turn = {
+          message: claim.rows[0].prompt,
+          earlier: "",
+          // Files can hold someone else's words too.
+          outside:
+            own &&
+            !!(
+              await pool.query("SELECT FROM uploads WHERE turn=$1 LIMIT 1", [
+                id,
+              ])
+            ).rowCount,
+        };
+        if (own)
+          turn.earlier = (
+            await pool.query(
+              "SELECT coalesce(string_agg(prompt,E'\\n'),'') AS said FROM (SELECT prompt FROM runs r WHERE conversation=$1 AND id<>$2 AND NOT restricted AND NOT EXISTS(SELECT FROM deliveries d WHERE d.run=r.id) ORDER BY created DESC LIMIT 50) x",
+              [conversation, id],
+            )
+          ).rows[0].said;
         if (web) {
           const connected =
             !restricted && !side_id && !round_id && !team_task
-              ? await appTools(conversation)
+              ? await appTools(conversation, turn)
               : [];
           for (const tool of [...(await library(conversation)), ...connected])
             tools.push({
               ...tool,
               async run(args, signal) {
+                if (!tool.write) turn.outside = true;
                 const output = await tool.run(args, signal);
                 const asked = Object.values(args)
                   .filter((x) => typeof x === "string" || typeof x === "number")
@@ -662,6 +716,23 @@ async function listen(conversation: string) {
               },
             });
           if (!restricted) tools.push(lookBack(conversation, id));
+          // A schedule can't start another one, or pass work on, by itself.
+          if (own && !schedule)
+            tools.push(
+              ...(await ownTools({
+                conversation,
+                run: id,
+                message: claim.rows[0].prompt,
+                bots,
+                note: (kind, value) => append(id, kind, value),
+                pass: (target, text) =>
+                  automate(
+                    conversation,
+                    { op: "delegate", id: randomUUID(), target, text },
+                    enqueue,
+                  ),
+              })),
+            );
         }
         const messages = [
           {
@@ -673,14 +744,23 @@ async function listen(conversation: string) {
               web,
               writes: tools.some((t) => t.write),
               library: tools.some((tool) => tool.service),
-              task: spoken?.task,
-              restricted: restricted && !(plan && side_id),
+              task: first ? hello.task : spoken?.task,
+              restricted: restricted && !first && !(plan && side_id),
               side: !!side_id,
               facts:
                 restricted || !included(auth)
                   ? ""
-                  : (await recall(conversation, prompt, id)) +
+                  : (await recall(conversation, prompt, id, 4, plan)) +
                     (await lastCall(conversation, prompt)),
+              scheduled:
+                schedule &&
+                `This is your own schedule “${schedule.name}”, due ${day(schedule.due)} at ${clock(schedule.due)}. ${schedule.late ? "Posse wasn’t running then, so it is late. Mention that if the time matters. " : ""}The person set it up earlier and isn’t in the chat now. Do it now and write the result to them. Don’t ask questions first.`,
+              around: own
+                ? [await schedules(conversation), otherBots(bots)]
+                    .filter(Boolean)
+                    .join("\n\n")
+                : "",
+              tools: tools.map((t) => t.name),
             }),
           },
           ...(await conversationFor(
@@ -802,7 +882,8 @@ async function listen(conversation: string) {
             {
               web,
               tools,
-              quick: spoken?.aloud,
+              outside: () => void (turn.outside = true),
+              quick: first || spoken?.aloud,
               // Chosen for this model, not for one it was swapped for since.
               ...(identity.remote_model === run.model && {
                 effort: identity.effort ?? undefined,
@@ -904,6 +985,15 @@ async function listen(conversation: string) {
         await pending;
       } catch (e) {
         await pending.catch(() => {});
+        if (first) {
+          const { rowCount } = await pool.query(
+            "SELECT FROM events WHERE run=$1 AND kind='text' LIMIT 1",
+            [id],
+          );
+          if (!rowCount) await append(id, "text", hello.fallback);
+          await append(id, "done", "completed");
+          return;
+        }
         await append(
           id,
           "error",
@@ -1101,6 +1191,36 @@ async function enqueue(
   else await queueTurn(c, conversation, id);
   return 202;
 }
+// Only in a chat where nothing was ever said, and never with a billed key.
+async function sayHello(conversation: string, person: unknown) {
+  return transaction(async (c) => {
+    await c.query("SELECT FROM conversations WHERE id=$1 FOR UPDATE", [
+      conversation,
+    ]);
+    const used = await c.query(
+      "SELECT FROM runs WHERE conversation=$1 LIMIT 1",
+      [conversation],
+    );
+    if (used.rowCount) return 409;
+    const id = randomUUID();
+    const status = await enqueue(
+      c,
+      id,
+      hello.invitation(hello.called(person)),
+      conversation,
+    );
+    if (status !== 202) return status;
+    await c.query("UPDATE runs SET restricted=true WHERE id=$1", [id]);
+    await c.query("UPDATE events SET value='' WHERE run=$1 AND kind='user'", [
+      id,
+    ]);
+    await c.query(
+      "INSERT INTO events(run,kind,value) VALUES($1,'spoken','hello')",
+      [id],
+    );
+    return 202;
+  });
+}
 async function queueTurn(c: PoolClient, conversation: string, id: string) {
   await boss.send(
     profiles.get(conversation)!.queue,
@@ -1134,7 +1254,12 @@ async function enqueueTeam(
   await queueTurn(c, bot, id);
   return 202;
 }
-async function decide(id: string, action: string, conversation: string) {
+async function decide(
+  id: string,
+  action: string,
+  conversation: string,
+  why = "Cancelled",
+) {
   if (
     action === "cancelled" &&
     (
@@ -1173,7 +1298,7 @@ async function decide(id: string, action: string, conversation: string) {
           ? changed.rows[0].file
             ? "File not saved"
             : "Note discarded"
-          : "Cancelled",
+          : why,
     ]);
     return 200;
   });
@@ -1216,21 +1341,26 @@ let scheduling = false;
 const timer = setInterval(async () => {
   if (scheduling) return;
   scheduling = true;
-  try {
-    await pool.query(
-      "DELETE FROM uploads WHERE turn IS NULL AND created<now()-interval '1 day'",
-    );
-    await drain(enqueue);
-    await tick(enqueue, (c, source, input, owner) =>
-      teamAction(source, input, enqueueTeam, () => {}, owner, c),
-    );
-    await collect(enqueue);
-    await collectTeams(enqueueTeam);
-  } catch {
-    console.error("Routine dispatch failed. Will retry.");
-  } finally {
-    scheduling = false;
-  }
+  // Queued messages, schedules, handoffs and teams wait on nobody but
+  // themselves.
+  await separately(
+    [
+      () =>
+        pool.query(
+          "DELETE FROM uploads WHERE turn IS NULL AND created<now()-interval '1 day'",
+        ),
+      () => drain(enqueue),
+      () =>
+        tick(enqueue, (c, source, input, owner) =>
+          teamAction(source, input, enqueueTeam, () => {}, owner, c),
+        ),
+      () => collect(enqueue),
+      () => collectTeams(enqueueTeam),
+    ],
+    (step) => step(),
+    "Background work",
+  );
+  scheduling = false;
 }, 2000);
 const server = createServer(async (req, res) => {
   const finish = (code: number, data: unknown = {}) =>
@@ -1507,12 +1637,18 @@ const server = createServer(async (req, res) => {
       let lastWrite = Date.now();
       res.write(": connected\n\n");
       let synced = false;
+      const chat = follow(conversation);
+      res.once("close", () => {
+        chat.wake();
+        chat.stop();
+      });
       while (
         !res.destroyed &&
         (!browserOwner || browserAuthorized(root, bearer)) &&
         profiles.get(conversation) === profile &&
         !inactive.has(conversation)
       ) {
+        chat.reading();
         const batch = await pool.query(
           `SELECT * FROM (
             SELECT events.*,CASE WHEN kind='user' THEN runs.created END AS created,CASE WHEN kind='user' AND model IS NOT NULL THEN json_build_object('auth',auth,'model',model)::text END AS source FROM events JOIN runs ON runs.id=run WHERE conversation=$2 AND round_id IS NULL AND side_id IS NULL AND seq>$1
@@ -1543,7 +1679,7 @@ const server = createServer(async (req, res) => {
           res.write(": heartbeat\n\n");
           lastWrite = Date.now();
         }
-        await delay(batch.rowCount === 200 ? 0 : 150);
+        if (batch.rowCount !== 200) await chat.news();
       }
       if (!res.destroyed) res.end();
       return;
@@ -1647,7 +1783,12 @@ const server = createServer(async (req, res) => {
           const run = await c.query("SELECT auth FROM runs WHERE id=$1", [id]);
           if (!included(run.rows[0].auth)) throw new StaleTool();
           reserved = reserveComputer(conversation, id, display, shared, () => {
-            void decide(id, "cancelled", conversation).catch(() => {});
+            void decide(
+              id,
+              "cancelled",
+              conversation,
+              "Stopped because you took control",
+            ).catch(() => {});
           });
           if (!reserved) throw new StaleTool();
           await c.query(
@@ -1823,8 +1964,14 @@ const server = createServer(async (req, res) => {
       return void finish(200, { opened: await openPage(url) });
     }
     if (pathname === "/tasks") {
-      const result = await tasks(JSON.parse(raw), decide);
-      return void finish(result.status, result.body);
+      const body = JSON.parse(raw);
+      const result = await tasks(body, decide);
+      return void finish(
+        result.status,
+        body?.op === "counts"
+          ? { ...(result.body as object), approvals: waitingForYou() }
+          : result.body,
+      );
     }
     if (pathname === "/rooms") {
       const result = await roomAction(JSON.parse(raw), enqueue, decide);
@@ -1867,6 +2014,8 @@ const server = createServer(async (req, res) => {
         await endWelcome();
         return void finish(200, await roster());
       }
+      if (input.op === "hello")
+        return void finish(await sayHello(conversation, input.person), {});
       if (input.op === "impact") {
         const counts = await deletionImpact(conversation);
         if (!counts) return void finish(404);

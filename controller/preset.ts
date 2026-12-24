@@ -32,7 +32,10 @@ export function extras(data: Record<string, unknown>) {
   };
 }
 // 3 to 5 are group pictures.
-export const avatars = [0, 1, 2, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+export const avatars = [
+  0, 1, 2, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+  24, 25, 26,
+];
 export function parsePreset(source: string, filename: string) {
   const data = /\.(?:md|txt)$/i.test(filename)
     ? { name: filename.replace(/\.[^.]+$/, ""), instructions: source }

@@ -746,6 +746,13 @@ h2 {
   gap: 8px;
   margin: 6px 0;
 }
+/* Something the bot kept or passed on. */
+.turn .noted {
+  max-width: min(100%, 560px);
+  font-size: 13px;
+  color: var(--subtle, #aaa);
+  overflow-wrap: anywhere;
+}
 .turn .tool-result {
   max-width: min(100%, 560px);
   font-size: 13px;

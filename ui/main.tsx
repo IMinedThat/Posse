@@ -1,4 +1,4 @@
-import { AppApproval } from "./connected-apps.tsx";
+import { AppApproval, ApprovalElsewhere } from "./connected-apps.tsx";
 import { standalone } from "../controller/local-first.ts";
 import { dependencies, requirements } from "../controller/procedure-check.ts";
 import { Call, useVoiceTyping } from "./call.tsx";
@@ -34,6 +34,8 @@ import {
   type ScheduleReceipt,
 } from "./schedule-chat.tsx";
 import { Palette, swatches } from "./palette.tsx";
+import { repeat } from "./repeat.ts";
+import { unless } from "./thread.ts";
 import { usePlacement } from "./placement.tsx";
 import {
   BotMenu,
@@ -92,7 +94,10 @@ import {
   NewBot,
   Preferences,
 } from "./bots.tsx";
-import { Notifications } from "./notifications.tsx";
+import type { Inactive } from "./bots.tsx";
+import { EmptyRoster, PutAway, putAway } from "./put-away.tsx";
+import { native } from "./alerts.ts";
+import { Notifications, useNews, withdraw } from "./notifications.tsx";
 import { Work, Sandbox, useTeams } from "./workspace.tsx";
 import { Editor, Devices, Companion, type Schedule } from "./routines.tsx";
 import { ConnectionIssues, Integrations, ToolTurn } from "./integrations.tsx";
@@ -106,8 +111,10 @@ import {
   colorOf,
   colors,
   portraitIds,
-  shapes,
-  symbols,
+  PortraitPicker,
+  savedPortrait,
+  circle,
+  droplet,
 } from "./avatar.tsx";
 import {
   useEffect,
@@ -167,6 +174,7 @@ import {
   useChat,
   ChatTime,
   Conversation,
+  preparingFollowUp,
   freshFrom,
   type Fresh,
 } from "./live.tsx";
@@ -286,48 +294,27 @@ function hero(id: number, color?: string | null) {
 function portraits(
   selected: number,
   update: (value: number) => void,
-  round = true,
   color?: string | null,
   tint?: (v: string | null) => void,
   brief?: boolean,
 ) {
-  // Two even rows read better than a full one with leftovers.
-  const across = portraitIds.length > 7 ? Math.ceil(portraitIds.length / 2) : 7;
   return (
     <>
-      <div
-        aria-label="Avatar"
-        role="group"
-        className="portraits"
-        style={{ "--across": across } as React.CSSProperties}
-      >
-        {portraitIds.map((n) => (
-          <button
-            key={n}
-            type="button"
-            aria-label={
-              (round && n === 0 ? "circle" : (shapes[n] ?? symbols[n - 10])) +
-              " avatar"
-            }
-            aria-pressed={selected === n}
-            onClick={() => update(n)}
-          >
-            {/* Every shape wears the picked color, so the choice is only shape. */}
-            <Face key={color} id={n} color={color} />
-          </button>
-        ))}
-      </div>
+      <PortraitPicker selected={selected} update={update} color={color} />
       {tint && <Palette color={color} change={tint} brief={brief} />}
     </>
   );
 }
 // A different look each time, and one no other bot has while any is left.
-function surprise(taken: number[]) {
+function surprise(taken: number[], preferred: number) {
   const pick = <T,>(from: T[]) => from[Math.floor(Math.random() * from.length)];
-  const ours = portraitIds.filter((n) => n < 10);
+  const ours = portraitIds.filter((n) => n < 10 || n >= 16);
   const free = ours.filter((n) => !taken.includes(n));
   return {
-    avatar: pick(free.length ? free : ours),
+    avatar:
+      preferred === circle || preferred === droplet
+        ? preferred
+        : pick(free.length ? free : ours),
     color: pick(Object.values(swatches).slice(2)),
   };
 }
@@ -442,18 +429,24 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   // The bot on a voice call, which goes on while other chats are open.
   const [calling, call] = useState(""),
     [callSlot, placeCall] = useState<HTMLElement | null>(null);
+  const nameOf = (bot: string) =>
+    directory.bots.find((b) => b.id === bot)?.name;
   const chief = useChat(
     directory.bots.some((b) => b.id === "main") ? "main" : "",
     muted.includes("main") || calling === "main",
+    nameOf("main"),
   );
   const scout = useChat(
     directory.bots.some((b) => b.id === "scout") ? "scout" : "",
     muted.includes("scout") || calling === "scout",
+    nameOf("scout"),
   );
   const custom = useChat(
     ["main", "scout"].includes(botKey) ? "" : botKey,
     muted.includes(botKey) || calling === botKey,
+    nameOf(botKey),
   );
+  useNews(taskCounts, ["main", "scout", botKey], muted, nameOf);
   const chat = botKey === "main" ? chief : botKey === "scout" ? scout : custom;
   const [viewer, setViewer] = useState<{ bot: string; shared: boolean }>(),
     [starting, startingNow] = useState(false),
@@ -476,7 +469,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     try {
       const next: Roster = await api("bots", "main", { op: "list" });
       if (version !== rosterVersion.current) return;
-      refresh(next);
+      refresh(unless(next));
       setOffline(false);
     } catch {
       setOffline(true);
@@ -486,14 +479,14 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   useEffect(() => {
     if (live && directory.revision !== undefined && selected !== botKey) {
       pick(botKey);
-      if (modal !== "Inactive bots") show("");
+      // These belong to the workspace, not to the bot that went away.
+      if (![putAway, "Settings"].includes(modal)) show("");
     }
   }, [selected, botKey]);
   useEffect(() => {
     if (!live) return;
     void load();
-    const t = setInterval(load, 3000);
-    return () => clearInterval(t);
+    return repeat(load, 3000);
   }, [id, chat.engine, chat.identity?.revision, chat.generation]);
   const activeChat = (i: number) =>
     directory.bots[i]?.id === "main"
@@ -700,6 +693,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     chat.generation,
     chat.identity?.revision,
     chat.online,
+    // A bot can offer a schedule with its answer.
+    chat.busy,
   ]);
   function updatePlan(next?: Pending, source?: string) {
     const seq = ++scheduleSerial.current;
@@ -913,6 +908,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     group: !!rooms.active,
     hold: !!destination,
   });
+  const older = useRef<{ earlier: () => void }>(null);
   function visitTurn(run: string) {
     place.depart(draftKey);
     locate(run);
@@ -987,6 +983,21 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     setPanel(visible);
     if (visible) setViewer(undefined);
   }
+  // In a narrow window the details would cover the chat. They step aside, and
+  // come back with the room if that is why they left.
+  const stepped = useRef(false),
+    showing = useRef(panel);
+  showing.current = panel;
+  useEffect(() => {
+    const narrow = matchMedia("(max-width: 900px)");
+    const change = () => {
+      const was = showing.current;
+      setPanel(narrow.matches ? false : was || stepped.current);
+      stepped.current = narrow.matches && was;
+    };
+    narrow.addEventListener("change", change);
+    return () => narrow.removeEventListener("change", change);
+  }, []);
   const close = () => {
     if (starting) return;
     confirmDelete("");
@@ -1060,6 +1071,20 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       ? [{ target, bot }]
       : [];
   });
+  // The number on the Dock icon: every bot with something to read or decide,
+  // not only the chats this window follows live.
+  const news = new Set([
+    ...alerts.map(({ target }) => directory.bots[target].id),
+    ...[
+      ...(taskCounts?.updated ?? []),
+      ...Object.keys(taskCounts?.approvals ?? {}),
+    ].filter(
+      (bot) =>
+        !muted.includes(bot) &&
+        directory.bots.some((b) => b.id === bot) &&
+        (bot !== botKey || !!rooms.active || !visible),
+    ),
+  ]).size;
   // The transient banner shouldn't cover Activity for the lifetime of an unread message.
   const banner = JSON.stringify(
     alerts.map(({ target, bot }) => [target, bot.alert, bot.last?.id]),
@@ -1078,9 +1103,12 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   }, [banner, visible, covered, readingBanner]);
   useEffect(() => {
     if (!live) return;
-    if (visible && connected && !rooms.active && chat.alert) chat.notify("");
-    document.title = alerts.length ? "(" + alerts.length + ") Posse" : "Posse";
-  }, [alerts.length, visible, id, chat.alert, rooms.active?.id]);
+    if (visible && connected && !rooms.active && chat.alert) {
+      chat.notify("");
+      withdraw(botKey);
+    }
+    document.title = news ? "(" + news + ") Posse" : "Posse";
+  }, [news, visible, id, chat.alert, rooms.active?.id]);
   useEffect(() => {
     function changed() {
       visibility(!document.hidden);
@@ -1124,7 +1152,15 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     }
     document.addEventListener("visibilitychange", changed);
     window.addEventListener("keydown", shortcut);
+    // Someone clicked a Mac notification.
+    function called(e: Event) {
+      const bot = (e as CustomEvent).detail;
+      const at = directory.bots.findIndex((b) => b.id === bot);
+      if (at >= 0) choose(at);
+    }
+    window.addEventListener("posse-open", called);
     return () => {
+      window.removeEventListener("posse-open", called);
       document.removeEventListener("visibilitychange", changed);
       window.removeEventListener("keydown", shortcut);
     };
@@ -1186,6 +1222,15 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   const fresh = connected && chat.online && !chat.messages.length;
   const pins = usePins(botKey, modal === "Search chats", chat.last?.id);
   const displayName = prefs.options.displayName.trim();
+  // A bot that was just made speaks first, as soon as something can answer.
+  const opening =
+    greeting === botKey && fresh && !chat.unavailable && !directory.welcome;
+  useEffect(() => {
+    if (opening)
+      void api("bots", botKey, { op: "hello", person: displayName }).catch(() =>
+        greet(""),
+      );
+  }, [opening, botKey]);
   const starters = templates
     .filter(
       (t) => !list.some(([n]) => n.toLowerCase() === t.name.toLowerCase()),
@@ -1305,7 +1350,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     }
     if (
       connected &&
-      chat.busy &&
+      // A message sent while a new bot says hello is answered right after.
+      (chat.busy || opening) &&
       !occupied &&
       !chat.billed &&
       !context &&
@@ -1422,7 +1468,18 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         type("");
         return;
       }
-      if (memoryCommand(text) || routineCommand(text)) {
+      if (
+        // With more than one sentence there is more to it than a fact, and a
+        // plan's model can save the right part itself.
+        (memoryCommand(text) &&
+          !(
+            onPlan(chat.auth) &&
+            /^(?:hey[, ]+)?(?:please )?remember\b.*[.!?]\s+\S/is.test(
+              text.trim(),
+            )
+          )) ||
+        routineCommand(text)
+      ) {
         cancelPlan();
         requestChange(text);
         type("");
@@ -1633,7 +1690,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         ? {
             // Looking over a finished call doesn't hold up the chat.
             turn:
-              session.busy || session.last?.status === "reviewing"
+              session.busy || preparingFollowUp(session.last)
                 ? session.last
                 : undefined,
             team: i === id && session.busy ? stalled : undefined,
@@ -1641,15 +1698,22 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         : { status: taskCounts?.current?.[key] }),
       // The open chat shows the failure itself.
       failed: i === id && !rooms.active ? undefined : taskCounts?.failed?.[key],
+      approval: !!taskCounts?.approvals?.[key],
       group: rooms.rooms.some((r) => r.active.includes(key)),
       online: session
         ? session.online || !session.messages.length
         : !taskCounts?.stale,
     });
   }
+  // A bot in another chat that waits for an OK. One at a time.
+  const asking = directory.bots.findIndex(
+    (b, i) => taskCounts?.approvals?.[b.id] && (i !== id || !!rooms.active),
+  );
   // Separates a finished reply from a stopped or failed one.
   function succeeded(i: number) {
     const session = activeChat(i);
+    // A finished review can contain a failure or nothing at all.
+    if (session?.last?.call) return false;
     return session
       ? ["done", "saved", "written"].includes(session.last?.status ?? "")
       : !!updated(i);
@@ -1795,6 +1859,22 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       layout: directory.revision,
     });
   }
+  const awayFace = (b: Inactive) => (
+    <Face
+      photo={looks.all[localId(b.id)]?.photo}
+      id={b.avatar ?? 0}
+      color={b.color}
+    />
+  );
+  // The bot opens where its chat was left.
+  async function bringBack(b: Inactive) {
+    startingNow(true);
+    if (await changeState(b, "restore")) {
+      pick(b.id);
+      show("");
+    }
+    startingNow(false);
+  }
   const [removeError, setRemoveError] = useState("");
   async function feature(key: string) {
     const previous = directory.featured;
@@ -1925,8 +2005,12 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       style={{ "--bot-accent": tint } as CSSProperties}
       className={panel && (!live || botKey) ? "wide" : ""}
     >
-      {connected && chat.busy && !rooms.active && botKey && (
-        <AppApproval key={botKey} bot={botKey} />
+      {connected && !modal && asking >= 0 && (
+        <ApprovalElsewhere
+          name={directory.bots[asking].name}
+          title={taskCounts!.approvals![directory.bots[asking].id]}
+          open={() => choose(asking)}
+        />
       )}
       <aside className={nav ? "visible" : ""}>
         <div className="bar" data-tauri-drag-region="deep">
@@ -1986,7 +2070,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   "New group chat",
                   "New folder",
                   ...(directory.inactive?.length || directory.cleanupPending
-                    ? ["Inactive bots"]
+                    ? [putAway]
                     : []),
                 ].map((item, i) => (
                   <button
@@ -2278,7 +2362,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
             </div>
           )}
           {!rooms.rooms.some((r) => matches(r.name)) &&
-            !list.some((b) => matches(b[0])) && <small>No bots found</small>}
+            !list.some((b) => matches(b[0])) &&
+            (query || !live) && <small>No bots found</small>}
         </div>
         {live && <UnreadJump />}
         {live && <UpdateReady />}
@@ -2381,20 +2466,19 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
             </button>
           ) : (
             <>
-              <h2>Your bots</h2>
-              {!directory.inactive?.length && (
-                <small>Your first bot becomes your main bot.</small>
-              )}
-              <button className="white" onClick={() => show("New bot")}>
-                Create a bot
-              </button>
-              {!!(directory.inactive?.length || directory.cleanupPending) && (
-                <button onClick={() => show("Inactive bots")}>
-                  {directory.inactive?.length
-                    ? "Restore a bot"
-                    : "Inactive bots"}
-                </button>
-              )}
+              <EmptyRoster
+                bots={directory.inactive ?? []}
+                face={awayFace}
+                busy={starting}
+                back={(b) => void bringBack(b)}
+                create={() => show("New bot")}
+                all={
+                  (directory.inactive?.length ?? 0) > 3 ||
+                  directory.cleanupPending
+                    ? () => show(putAway)
+                    : undefined
+                }
+              />
             </>
           )}
         </section>
@@ -2441,6 +2525,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   id={avatar(id)}
                   color={tintFor(id)}
                   animated
+                  fresh={greeting === botKey}
                   signal={current?.signal}
                   succeeded={live && succeeded(id)}
                   feeling={feelingOf(id)}
@@ -2481,7 +2566,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 />
               )}
               <button
-                disabled={live && !chat.messages.some((m) => m.text)}
+                disabled={
+                  live && !chat.messages.some((m) => m.text && !m.hello)
+                }
                 aria-label="Share"
                 title="Share"
                 onClick={() => show("Share")}
@@ -2508,7 +2595,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                       y: bottom + 6,
                       extra: [
                         "Details",
-                        ...(chat.messages.some((m) => m.text)
+                        ...(chat.messages.some((m) => m.text && !m.hello)
                           ? (["Share chat"] as const)
                           : []),
                         ...(screen.enabled ? (["Watch screen"] as const) : []),
@@ -2520,13 +2607,22 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 </button>
               )}
             </header>
-            <article key={id} onScroll={(e) => place.scrolled(e.currentTarget)}>
+            <article
+              key={id}
+              onScroll={(e) => {
+                const pane = e.currentTarget;
+                if (place.scrolled(pane) && pane.scrollTop < 900)
+                  older.current?.earlier();
+              }}
+            >
               {(!connected || chat.messages.length > 0) && (
                 <div className="fill" />
               )}
               {connected ? (
                 <>
                   <Conversation
+                    ref={older}
+                    wanted={destination || place.line()}
                     welcome={
                       directory.welcome &&
                       botKey === directory.featured &&
@@ -2552,11 +2648,11 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                             });
                             rosterVersion.current++;
                             refresh(next);
+                            greet(botKey);
                           }}
                         />
                       )
                     }
-                    hello={greeting === botKey}
                     fresh={unseen}
                     branch={
                       chat.billed
@@ -2844,6 +2940,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   </button>
                 )}
               </div>
+            )}
+            {connected && chat.busy && botKey && (
+              <AppApproval key={botKey} bot={botKey} />
             )}
             {calling && calling === botKey && (
               <div className="call-slot" ref={placeCall} />
@@ -3798,9 +3897,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
             live && modal === "New bot"
               ? "create-bot"
               : live &&
-                  !["Marketplace", "Sandbox", "Inactive bots"].includes(
-                    modal,
-                  ) &&
+                  !["Marketplace", "Sandbox", putAway].includes(modal) &&
                   [...trail, modal].some((p) =>
                     ["New bot", "Bot settings"].includes(p),
                   )
@@ -4084,7 +4181,14 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           {modal === "New bot" && live && (
             <NewBot
               template={template}
-              start={() => surprise(directory.bots.map((b) => b.avatar))}
+              start={() =>
+                surprise(
+                  directory.bots.map((b) =>
+                    savedPortrait(b.avatar, prefs.options.roundAvatar),
+                  ),
+                  prefs.options.newBotAvatar,
+                )
+              }
               hold={startingNow}
               cancel={leave}
               preview={hero}
@@ -4092,14 +4196,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 <div className="field">
                   Avatar
                   <div className="looks">
-                    {portraits(
-                      selected,
-                      update,
-                      prefs.options.roundAvatar,
-                      color,
-                      tint,
-                      true,
-                    )}
+                    {portraits(selected, update, color, tint, true)}
                   </div>
                 </div>
               )}
@@ -4260,8 +4357,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 <>
                   {" "}
                   <small>
-                    Pausing includes pinned bots and the main bot. Restore bots
-                    individually from Inactive bots. Schedules stay off.
+                    Pausing includes pinned bots and the main bot. Resume each
+                    one from Paused and deleted bots. Schedules stay off.
                   </small>
                   <button value="pauseGroup">
                     Pause {section.ids.length}{" "}
@@ -4359,7 +4456,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               )}
             </div>
           )}
-          {modal === "Inactive bots" && directory.cleanupPending && (
+          {modal === putAway && directory.cleanupPending && (
             <div className="inactive-row" role="status">
               <span>
                 Cleanup pending
@@ -4375,40 +4472,25 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               </button>
             </div>
           )}
-          {modal === "Inactive bots" &&
-            directory.inactive?.map((b) => (
-              <div className="inactive-row" key={b.id}>
-                <span>
-                  {b.name}
-                  <small>{b.lifecycle}</small>
-                </span>
-                <button
-                  onClick={async () => {
-                    if (await changeState(b, "restore")) {
-                      pick(b.id);
-                      show("");
-                    }
-                  }}
-                >
-                  Restore
-                </button>
-                <button
-                  onClick={() => {
-                    remove(b);
-                    setRemoveError("");
-                    show("Delete permanently");
-                  }}
-                >
-                  Delete permanently
-                </button>
-              </div>
-            ))}
-          {["Delete bot", "Delete permanently"].includes(modal) && removing && (
+          {modal === putAway && (
+            <PutAway
+              bots={directory.inactive ?? []}
+              face={awayFace}
+              busy={starting}
+              back={(b) => void bringBack(b)}
+              erase={(b) => {
+                remove(b);
+                setRemoveError("");
+                show("Erase bot");
+              }}
+            />
+          )}
+          {["Delete bot", "Erase bot"].includes(modal) && removing && (
             <>
               <DeleteReview
                 key={removing.id + modal}
                 bot={removing}
-                permanent={modal === "Delete permanently"}
+                permanent={modal === "Erase bot"}
                 busy={starting}
                 cancel={close}
                 confirm={async (stop, detach) => {
@@ -4466,7 +4548,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     revision: directory.revision,
                   })
                 )
-                  drill("Inactive bots");
+                  drill(putAway);
               }}
               {...prefs}
               local={chat.local}
@@ -4476,7 +4558,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               groupControl={groupControl}
               restore={
                 directory.inactive?.length || directory.cleanupPending
-                  ? () => drill("Inactive bots")
+                  ? () => drill(putAway)
                   : undefined
               }
               bots={directory.bots}
@@ -4531,7 +4613,6 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     portraits(
                       value.avatar,
                       (avatar) => change({ avatar }),
-                      prefs.options.roundAvatar,
                       value.color,
                       (color) => change({ color }),
                     )
@@ -4741,7 +4822,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                       Clear conversation
                     </button>
                   )}
-                  <Notifications />
+                  {/* On the Mac this is one setting for every bot. */}
+                  {!native() && <Notifications />}
                   <Devices key={botKey} bot={botKey} />
                   <Receipts key={"changes." + botKey} bot={botKey} />
                   <ClientAccess
@@ -4788,7 +4870,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           {modal === "Review export" && (
             <Transcript
               key={botKey}
-              messages={chat.messages}
+              messages={chat.messages.filter((m) => !m.hello)}
               name={name}
               close={close}
             />

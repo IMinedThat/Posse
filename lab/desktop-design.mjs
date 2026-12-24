@@ -256,7 +256,7 @@ export async function design({ page, click, request, path }) {
     assert.equal(await notifications.getAttribute("aria-checked"), "false");
     await click("Change avatar");
     const choices = page.locator(".portraits button");
-    assert.ok([10, 13].includes(await choices.count()));
+    assert.ok([20, 23].includes(await choices.count()));
     for (const choice of await choices.all()) {
       await choice.click();
       assert.equal(await choice.getAttribute("aria-pressed"), "true");

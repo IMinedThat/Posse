@@ -1,16 +1,19 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { pool } from "./database.ts";
 import { root } from "./workspace.ts";
 import { sealed } from "./sealed.ts";
 import { usable } from "./keychain.ts";
-import { ConnectionError } from "./native.ts";
+import { ConnectionError, Unreachable } from "./native.ts";
 import { openPage } from "./pages.ts";
 import type { Tool } from "./inference.ts";
 import { apps } from "./app-catalog.ts";
 import {
   field,
   levels,
+  strayed,
   toolName,
+  type Turn,
   type AppState,
   type Grant,
   type AppAction,
@@ -23,6 +26,7 @@ import {
   Approvals,
   active,
   link,
+  request,
   validateKey,
   transport,
   personalAccounts,
@@ -36,6 +40,7 @@ const vault = sealed<Store>(root + "/connected-apps.enc", "connected-apps");
 let store: Store = { key: "", accounts: [] };
 let locked = false;
 const approvals = new Approvals();
+export const waitingForYou = () => approvals.waiting();
 export async function loadApps() {
   try {
     store = (await vault.load()) ?? store;
@@ -66,11 +71,13 @@ async function state(): Promise<AppState> {
       typeof store.key === "string" ? undefined : store.key.name || "For You",
     login: login.view(),
     durable: usable(),
-    accounts: store.accounts.map(({ id, label, active, app }) => ({
+    accounts: store.accounts.map(({ id, label, active, app, lapsed }) => ({
       id,
       label,
       active,
       app,
+      lapsed,
+      signing: watching.has(id),
     })),
     grants: (
       await pool.query(
@@ -82,6 +89,55 @@ async function state(): Promise<AppState> {
 }
 const appOf = (account: Linked) => apps.find((t) => t.id === account.app)!;
 const service = (a: Linked) => appOf(a).name + " · " + a.label;
+const again = (a: Linked) =>
+  `${service(a)} needs a new sign-in. The person can choose Sign in again for it in Marketplace.`;
+
+// Changes to the list of accounts happen one after another, in the order they
+// were asked for. Each one starts from what the last one saved.
+let last: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>) {
+  const next = last.then(work);
+  last = next.catch(() => {});
+  return next;
+}
+const find = (id: string) => store.accounts.find((item) => item.id === id);
+const replace = (a: Linked, next: Linked) =>
+  save({
+    ...store,
+    accounts: store.accounts.map((item) => (item === a ? next : item)),
+  });
+// Asks Composio where one account stands. True once it can be used.
+async function settle(a: Linked) {
+  const { next, lapsed, ...known } = a;
+  const now = { ...known, ...next };
+  const valid = await active(store.key, now);
+  if (valid && next)
+    // Anything a bot had started with the old sign-in ends here.
+    await pool.query(
+      "UPDATE app_grants SET revision=gen_random_uuid() WHERE account=$1",
+      [a.id],
+    );
+  if (valid && (next || !a.active)) await replace(a, { ...now, active: true });
+  else if (!valid && a.active)
+    await replace(a, { ...a, active: false, lapsed: true });
+  return valid;
+}
+// Finishes a sign-in even when Marketplace was closed in the meantime.
+const watching = new Map<string, symbol>();
+async function watch(id: string) {
+  const turn = Symbol();
+  watching.set(id, turn);
+  for (let n = 0; n < 90; n++) {
+    await delay(n < 40 ? 3000 : 10000, undefined, { ref: false });
+    if (watching.get(id) !== turn) return;
+    const done = await inTurn(async () => {
+      const a = find(id);
+      return !a || settle(a);
+    }).catch(() => false);
+    if (done) break;
+  }
+  if (watching.get(id) === turn) watching.delete(id);
+}
 const running = new Set<string>();
 async function run(
   grant: Grant,
@@ -90,10 +146,18 @@ async function run(
   args: Record<string, unknown>,
   signal: AbortSignal,
   manual = false,
+  // Asks for this one change, whatever the bot may do otherwise.
+  why?: string,
 ) {
   const bot = grant.conversation;
   const key = store.key;
+  let asked = false;
+  const call: typeof request = (...args) => {
+    asked = true;
+    return request(...args);
+  };
   const check = async () => {
+    requireThat(!find(a.id)?.lapsed, again(a));
     const row = await pool.query(
       "SELECT 1 FROM app_grants g JOIN conversations c ON c.id=g.conversation WHERE g.conversation=$1 AND g.account=$2 AND g.revision=$3 AND c.lifecycle='active'",
       [bot, a.id, grant.revision],
@@ -116,6 +180,7 @@ async function run(
           field(action, k).label,
           value,
         ]),
+        ...(why && { why }),
       },
       signal,
     );
@@ -133,25 +198,40 @@ async function run(
       a,
       action,
       args,
-      grant.level,
+      why && grant.level === "full" ? "ask" : grant.level,
       check,
       manual ? async () => {} : approve,
       signal,
+      call,
     );
+  } catch (error) {
+    // An expired or withdrawn sign-in looks like any other refusal.
+    if (asked && !signal.aborted && !(error instanceof Unreachable)) {
+      const usable = await inTurn(async () => {
+        const now = find(a.id);
+        return now !== a || settle(a);
+      }).catch(() => true);
+      if (!usable)
+        throw new ConnectionError(
+          (action.write ? (error as Error).message + " " : "") + again(a),
+        );
+    }
+    throw error;
   } finally {
     if (action.write) running.delete(a.id);
   }
 }
 // Only ordinary, owner-initiated chat turns get these tools. Each call checks
 // the current grant again after approval and session creation.
-export async function appTools(bot: string): Promise<Tool[]> {
+export async function appTools(bot: string, turn: Turn): Promise<Tool[]> {
   if (!store.key || locked) return [];
   const grants: Grant[] = (
     await pool.query("SELECT * FROM app_grants WHERE conversation=$1", [bot])
   ).rows;
   const usable = store.accounts.flatMap((a) => {
     const grant = grants.find((g) => g.account === a.id);
-    if (!grant || !a.active) return [];
+    // A bot can still say what is wrong when only the sign-in is missing.
+    if (!grant || (!a.active && !a.lapsed)) return [];
     const actions = appOf(a).actions.filter(
       (action) => !action.write || grant.level !== "read",
     );
@@ -179,7 +259,13 @@ export async function appTools(bot: string): Promise<Tool[]> {
       );
       attempts.add(fingerprint);
     }
-    return run(grant, a, action, args, signal);
+    const why =
+      grant.level === "full" && strayed(action, args, turn)
+        ? "You gave full access, but this came up while reading something you didn’t write. Approve it only if you want it."
+        : undefined;
+    // From here on, what this answer does may come from someone else.
+    if (!action.write) turn.outside = true;
+    return run(grant, a, action, args, signal, false, why);
   };
   const careful =
     "Changes the account. Only on the person's explicit request. Never retry automatically.";
@@ -220,7 +306,6 @@ export async function appTools(bot: string): Promise<Tool[]> {
     })),
   );
 }
-let updating = false;
 export async function connectedApps(bot: string, b: any) {
   if (b.op === "review") return { review: approvals.find(bot) };
   if (b.op === "decide") {
@@ -232,8 +317,14 @@ export async function connectedApps(bot: string, b: any) {
     "Unlock your keychain and restart Posse to access connected apps.",
   );
   if (b.op === "state") return state();
-  const a = store.accounts.find((item) => item.id === b.id);
+  if (b.op === "cancelLogin") {
+    requireThat(typeof b.attempt === "string" && !!b.attempt);
+    login.cancel(b.attempt);
+    return state();
+  }
   if (b.op === "manual") {
+    const a = find(b.id);
+    requireThat(!a?.lapsed, a && again(a));
     requireThat(a?.active);
     const grant: Grant | undefined = (
       await pool.query(
@@ -254,18 +345,15 @@ export async function connectedApps(bot: string, b: any) {
       ),
     };
   }
-  requireThat(!updating, "Another connection is being updated. Try again.");
-  updating = true;
-  try {
+  return inTurn(async () => {
+    const a = find(b.id);
     if (b.op === "signin") {
       requireThat(!store.key);
       const start = await login.begin();
       return { ...(await state()), opened: await openPage(start.url) };
-    } else if (b.op === "cancelLogin") {
-      requireThat(typeof b.attempt === "string" && !!b.attempt);
-      login.cancel(b.attempt);
     } else if (b.op === "pollLogin") {
-      requireThat(!store.key && typeof b.attempt === "string");
+      if (store.key) return state();
+      requireThat(typeof b.attempt === "string");
       const personal = await login.advance(b.attempt, b.org);
       if (personal) await save({ key: personal, accounts: [] });
     } else if (b.op === "available" || b.op === "adopt") {
@@ -342,6 +430,7 @@ export async function connectedApps(bot: string, b: any) {
         "That account is already connected.",
       );
       await save({ ...store, accounts: [...store.accounts, account] });
+      void watch(account.id);
       return {
         ...(await state()),
         link: { id: account.id, url, opened: await openPage(url) },
@@ -355,16 +444,20 @@ export async function connectedApps(bot: string, b: any) {
         });
         await pool.query("DELETE FROM app_grants WHERE account=$1", [a.id]);
       } else if (b.op === "check") {
-        const valid = await active(store.key, a);
-        if (valid !== a.active) {
-          await pool.query("DELETE FROM app_grants WHERE account=$1", [a.id]);
-          await save({
-            ...store,
-            accounts: store.accounts.map((item) =>
-              item === a ? { ...item, active: valid } : item,
-            ),
-          });
-        }
+        await settle(a);
+      } else if (b.op === "renew") {
+        requireThat(!a.active);
+        const { account, url } = await link(store.key, a.app, a.label);
+        const { user, remote } = account;
+        await replace(
+          a,
+          a.lapsed ? { ...a, next: { user, remote } } : { ...a, user, remote },
+        );
+        void watch(a.id);
+        return {
+          ...(await state()),
+          link: { id: a.id, url, opened: await openPage(url) },
+        };
       } else if (b.op === "access") {
         requireThat(
           a.active &&
@@ -390,7 +483,5 @@ export async function connectedApps(bot: string, b: any) {
       } else throw new ConnectionError("Unknown connected app action.");
     }
     return state();
-  } finally {
-    updating = false;
-  }
+  });
 }

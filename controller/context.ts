@@ -1,3 +1,4 @@
+import { isHello } from "./hello.ts";
 import { execFile } from "node:child_process";
 import {
   existsSync,
@@ -9,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { pool } from "./database.ts";
-import { describe, fitting, type Exchange } from "./briefing.ts";
+import { annotated, describe, fitting, type Exchange } from "./briefing.ts";
 import { keyAuth, onPlan } from "./providers.ts";
 import type { Message, Picture } from "./inference.ts";
 
@@ -117,7 +118,11 @@ export async function conversationFor(
 ): Promise<Message[]> {
   const space = room(auth);
   const sees = space.pictures > 0;
-  const earlier = before.slice(0, space.exchanges);
+  // The small models on this Mac do better without notes.
+  const { before: marked, lead } = onPlan(auth)
+    ? annotated(before)
+    : { before, lead: "" };
+  const earlier = marked.slice(0, space.exchanges);
   const files = await uploads(conversation, [
     now.id,
     ...earlier.flatMap((x) => (x.id ? [x.id] : [])),
@@ -158,12 +163,12 @@ export async function conversationFor(
   return [
     ...past.flatMap((x) => [
       message(x.id, x.prompt),
-      { role: "assistant", content: x.reply },
+      ...(x.reply.trim() ? [{ role: "assistant", content: x.reply }] : []),
     ]),
     message(
       now.id,
       [
-        now.text,
+        lead + now.text,
         attached.length &&
           describe(
             attached.filter((f) => !missing.includes(f)),
@@ -179,13 +184,34 @@ export async function conversationFor(
     ),
   ];
 }
+// What another bot was asked to do and gave back belongs to the chat it came
+// back to.
+export const returned =
+  "(r.id IN (SELECT result FROM handoffs WHERE source=r.conversation) OR r.id IN (SELECT id FROM team_plans WHERE source=r.conversation))";
+// Everything said in a chat, newest first. A plan's models also hear about
+// answers that were stopped or failed, so "continue" and "try again" work.
 export async function history(conversation: string, run: string, auth: string) {
+  if (!onPlan(auth))
+    return (
+      await pool.query(
+        `SELECT r.id,r.prompt,x.reply FROM (SELECT id,prompt,created FROM runs r WHERE conversation=$1 AND id<>$2 AND (NOT restricted OR ${isHello}) AND status='done' ORDER BY created DESC LIMIT $3) r
+       JOIN LATERAL (SELECT string_agg(value,'' ORDER BY seq) AS reply FROM events WHERE run=r.id AND kind='text') x ON x.reply IS NOT NULL
+       ORDER BY r.created DESC`,
+        [conversation, run, room(auth).exchanges],
+      )
+    ).rows as Exchange[];
   return (
     await pool.query(
-      `SELECT r.id,r.prompt,x.reply FROM (SELECT id,prompt,created FROM runs WHERE conversation=$1 AND id<>$2 AND NOT restricted AND status='done' ORDER BY created DESC LIMIT $3) r
-       JOIN LATERAL (SELECT string_agg(value,'' ORDER BY seq) AS reply FROM events WHERE run=r.id AND kind='text') x ON x.reply IS NOT NULL
+      `SELECT r.id,r.created,r.status,EXISTS(SELECT FROM deliveries d WHERE d.run=r.id) AS scheduled,
+         CASE WHEN r.returned THEN coalesce((SELECT value FROM events WHERE run=r.id AND kind='user' ORDER BY seq LIMIT 1),'') ELSE r.prompt END AS prompt,
+         coalesce((SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text'),'') AS reply
+       FROM (SELECT id,prompt,created,status,restricted AND ${returned} AS returned FROM runs r
+         WHERE conversation=$1 AND id<>$2 AND side_id IS NULL AND round_id IS NULL
+           AND (NOT restricted OR ${isHello} OR ${returned})
+           AND status IN ('done','cancelled','error','interrupted')
+         ORDER BY created DESC LIMIT $3) r
        ORDER BY r.created DESC`,
       [conversation, run, room(auth).exchanges],
     )
-  ).rows as Exchange[];
+  ).rows.filter((x) => x.reply.trim() || x.status !== "done") as Exchange[];
 }

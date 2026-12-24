@@ -7,10 +7,12 @@ import {
   dailyBrief,
 } from "./routine-work.ts";
 import { catalog } from "./models.ts";
+import { clock, day } from "./cadence.ts";
 import { publishTime } from "./calendar.ts";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool, transaction } from "./database.ts";
+import { separately } from "./separately.ts";
 import { included } from "./providers.ts";
 export const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
@@ -215,6 +217,7 @@ export async function manage(
         !uuid.test(p.id) ||
         typeof p.source !== "string" ||
         p.source.length > 4000 ||
+        (p.reminder !== undefined && typeof p.reminder !== "boolean") ||
         typeof p.prompt !== "string" ||
         p.prompt.length > 4000 ||
         typeof p.zone !== "string" ||
@@ -244,7 +247,7 @@ export async function manage(
   if (op === "list") {
     const routines = (
       await pool.query(
-        `SELECT r.id,r.conversation,r.name,r.prompt,r.zone,r.minutes,to_char(r.until_day,'YYYY-MM-DD') AS until_day,r.mail_binding IS NOT NULL AS mail_digest,r.team_binding->'names' AS helpers,r.changes_only,r.local_model,
+        `SELECT r.id,r.conversation,r.name,r.prompt,r.zone,r.minutes,to_char(r.until_day,'YYYY-MM-DD') AS until_day,r.mail_binding IS NOT NULL AS mail_digest,r.team_binding->'names' AS helpers,r.changes_only,r.local_model,r.reminder,
             (SELECT outcome FROM routine_checks k WHERE k.routine=r.id AND NOT EXISTS(SELECT FROM deliveries d WHERE d.routine=k.routine AND d.due>=k.due) ORDER BY k.due DESC LIMIT 1) AS quiet,r.daily,r.enabled,r.due,r.revision,r.days,r.exceptions,r.calendar_digest IS NOT NULL AS published,to_char(r.wall,'YYYY-MM-DD"T"HH24:MI') AS wall,
             (SELECT late FROM deliveries WHERE routine=r.id ORDER BY due DESC LIMIT 1) AS late,
             (SELECT runs.status FROM deliveries d JOIN runs ON runs.id=d.run
@@ -458,9 +461,11 @@ export async function manage(
   )
     return bad;
   const changes = input.changes_only ?? false,
-    model = input.local_model ?? null;
+    model = input.local_model ?? null,
+    reminder = input.reminder ?? false;
   if (
     typeof changes !== "boolean" ||
+    typeof reminder !== "boolean" ||
     (changes && !daily) ||
     (model !== null && !catalog().some((m) => m.id === model && m.installed))
   )
@@ -479,6 +484,7 @@ export async function manage(
       input.team ?? null,
       input.mail ?? null,
       ...(minutes || end ? [minutes, end] : []),
+      ...(reminder ? ["reminder"] : []),
     ]),
   );
   const args = [
@@ -545,6 +551,7 @@ export async function manage(
         name !== prompt.slice(0, 80) ||
         (p.minutes ?? null) !== minutes ||
         (p.until_day ?? null) !== end ||
+        (p.reminder ?? false) !== reminder ||
         p.problem ||
         p.zone !== zone ||
         p.wall !== wall ||
@@ -568,8 +575,8 @@ export async function manage(
       )
         return { status: 409 };
       const inserted = await c.query(
-        `INSERT INTO routines(conversation,id,name,prompt,zone,wall,daily,enabled,due,days,changes_only,local_model,minutes,until_day) VALUES($1,$2,$3,$4,$5,$6,$7,$8,${due},$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING`,
-        [...args, changes, model, minutes, end],
+        `INSERT INTO routines(conversation,id,name,prompt,zone,wall,daily,enabled,due,days,changes_only,local_model,minutes,until_day,reminder) VALUES($1,$2,$3,$4,$5,$6,$7,$8,${due},$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING`,
+        [...args, changes, model, minutes, end, reminder],
       );
       if (!inserted.rowCount) return { status: 409 };
       if (p.mail)
@@ -594,7 +601,8 @@ export async function manage(
         body: await record(
           c,
           conversation,
-          p.source.trim() || prompt,
+          // Offered by the bot, so there is nothing the person typed.
+          p.source.trim(),
           change("save", undefined, await timing(c, conversation, id)),
         ),
       };
@@ -603,7 +611,7 @@ export async function manage(
   return apply(
     revision
       ? `UPDATE routines SET minutes=$15,until_day=$16,changes_only=coalesce($12,changes_only),local_model=CASE WHEN $13 THEN $14 ELSE local_model END,exceptions=coalesce($11,exceptions),days=$9,name=$3,prompt=$4,zone=$5,wall=$6,daily=$7,enabled=$8,due=${due},revision=gen_random_uuid() WHERE conversation=$1 AND id=$2 AND revision=$10 AND ((team_binding IS NULL AND mail_binding IS NULL) OR prompt=$4) AND NOT (to_char($6::timestamp,'YYYY-MM-DD')=ANY(coalesce($11,exceptions))) RETURNING revision`
-      : `INSERT INTO routines(conversation,id,name,prompt,zone,wall,daily,enabled,due,days,changes_only,local_model,minutes,until_day) VALUES($1,$2,$3,$4,$5,$6,$7,$8,${due},$9,$10,$11,$12,$13) ON CONFLICT DO NOTHING RETURNING revision`,
+      : `INSERT INTO routines(conversation,id,name,prompt,zone,wall,daily,enabled,due,days,changes_only,local_model,minutes,until_day,reminder) VALUES($1,$2,$3,$4,$5,$6,$7,$8,${due},$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING RETURNING revision`,
     revision
       ? [
           ...args,
@@ -615,7 +623,7 @@ export async function manage(
           minutes,
           end,
         ]
-      : [...args, changes, model, minutes, end],
+      : [...args, changes, model, minutes, end, reminder],
   );
 }
 // One lock and one commit for the chat, queue job, receipt and next calendar date.
@@ -636,79 +644,118 @@ export async function tick(
   const due = await pool.query(
     "SELECT id FROM routines WHERE enabled AND due<=now() ORDER BY due",
   );
-  for (const item of due.rows)
-    await transaction(async (c) => {
-      const r = (
-        await c.query(
-          "SELECT *,until_day<(now() AT TIME ZONE zone)::date AS expired FROM routines WHERE id=$1 AND enabled AND due<=now() FOR UPDATE SKIP LOCKED",
-          [item.id],
-        )
-      ).rows[0];
-      if (!r) return;
-      const owner = (
-        await c.query(
-          "SELECT auth,c.generation,b.identity_revision AS revision FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.id=$1 AND lifecycle='active' FOR UPDATE",
-          [r.conversation],
-        )
-      ).rows[0];
-      let reason = r.expired ? "expired" : await checkAccess(c, r, owner?.auth);
-      let cursor: number | null = null;
-      if (r.changes_only && !reason) {
-        const progress = await chatProgress(c, r);
-        cursor = progress.latest;
-        reason = progress.reason;
-      }
-      const run = randomUUID();
-      if (!reason && r.mail_binding) {
-        if (!(await mailDigest(c, r.conversation, run, r.id, r.prompt)))
-          reason = "unchanged";
-      }
-      if (!reason && r.team_binding) {
-        const team = await resolveTeam(c, r.conversation, r.prompt);
-        if (!team || team.binding !== r.team_binding.binding)
-          reason = "team changed";
-        else {
-          const result = await startTeam(
-            c,
-            r.conversation,
-            { op: "team", id: run, goal: r.prompt, steps: team.steps },
-            owner,
-          );
-          if (result.status === 429) reason = "team limit reached";
-          else if (result.status === 409) return;
-          else if (result.status !== 202) reason = "team changed";
-        }
-      }
-      if (reason)
-        await c.query(
-          "INSERT INTO routine_checks(routine,due,outcome) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
-          [r.id, r.due, reason],
-        );
-      else {
-        if (!r.team_binding && !r.mail_binding) {
-          if (dailyBrief(r.prompt))
-            await makeBrief(c, r.conversation, run, r.id, r.prompt);
-          else if ((await enqueue(c, run, r.prompt, r.conversation)) !== 202)
-            return;
-        }
-        if (!r.mail_binding && r.local_model && !dailyBrief(r.prompt))
+  // A schedule that can't run keeps its place and never delays another one.
+  await separately(
+    due.rows,
+    (item) =>
+      transaction(async (c) => {
+        const r = (
           await c.query(
-            "UPDATE runs SET model=$2,fixed_model=true,auth='none' WHERE id=$1",
-            [run, r.local_model],
+            `SELECT *,until_day<(now() AT TIME ZONE zone)::date AS expired,now()-due>interval '5 minutes' AS overdue,to_char(due AT TIME ZONE zone,'YYYY-MM-DD"T"HH24:MI') AS due_wall,(due AT TIME ZONE zone)::date=(now() AT TIME ZONE zone)::date AS same_day FROM routines WHERE id=$1 AND enabled AND due<=now() FOR UPDATE SKIP LOCKED`,
+            [item.id],
+          )
+        ).rows[0];
+        if (!r) return;
+        const owner = (
+          await c.query(
+            "SELECT auth,c.generation,b.identity_revision AS revision FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.id=$1 AND lifecycle='active' FOR UPDATE",
+            [r.conversation],
+          )
+        ).rows[0];
+        let reason = r.expired
+          ? "expired"
+          : await checkAccess(c, r, owner?.auth);
+        let cursor: number | null = null;
+        if (r.changes_only && !reason) {
+          const progress = await chatProgress(c, r);
+          cursor = progress.latest;
+          reason = progress.reason;
+        }
+        const run = randomUUID();
+        if (!reason && r.mail_binding) {
+          if (!(await mailDigest(c, r.conversation, run, r.id, r.prompt)))
+            reason = "unchanged";
+        }
+        if (!reason && r.team_binding) {
+          const team = await resolveTeam(c, r.conversation, r.prompt);
+          if (!team || team.binding !== r.team_binding.binding)
+            reason = "team changed";
+          else {
+            const result = await startTeam(
+              c,
+              r.conversation,
+              { op: "team", id: run, goal: r.prompt, steps: team.steps },
+              owner,
+            );
+            if (result.status === 429) reason = "team limit reached";
+            else if (result.status === 409) return;
+            else if (result.status !== 202) reason = "team changed";
+          }
+        }
+        if (reason)
+          await c.query(
+            "INSERT INTO routine_checks(routine,due,outcome) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+            [r.id, r.due, reason],
           );
+        else {
+          if (!r.team_binding && !r.mail_binding) {
+            if (r.reminder) await remind(c, run, r);
+            else if (dailyBrief(r.prompt))
+              await makeBrief(c, r.conversation, run, r.id, r.prompt);
+            else if ((await enqueue(c, run, r.prompt, r.conversation)) !== 202)
+              return;
+          }
+          if (!r.mail_binding && r.local_model && !dailyBrief(r.prompt))
+            await c.query(
+              "UPDATE runs SET model=$2,fixed_model=true,auth='none' WHERE id=$1",
+              [run, r.local_model],
+            );
+          await c.query(
+            "INSERT INTO deliveries(routine,due,name,run,late,source_seq) VALUES($1,$2,$3,$4,$2::timestamptz < now() - interval '5 minutes',$5)",
+            [r.id, r.due, r.name, run, cursor],
+          );
+        }
         await c.query(
-          "INSERT INTO deliveries(routine,due,name,run,late,source_seq) VALUES($1,$2,$3,$4,$2::timestamptz < now() - interval '5 minutes',$5)",
-          [r.id, r.due, r.name, run, cursor],
-        );
-      }
-      await c.query(
-        `WITH next AS (SELECT id,CASE WHEN daily THEN following_wall(wall,zone,days,exceptions,minutes,until_day,now()) END AS dt FROM routines WHERE id=$1)
+          `WITH next AS (SELECT id,CASE WHEN daily THEN following_wall(wall,zone,days,exceptions,minutes,until_day,now()) END AS dt FROM routines WHERE id=$1)
  UPDATE routines r SET enabled=dt IS NOT NULL, revision=gen_random_uuid(),wall=coalesce(dt,wall),due=coalesce(routine_instant(dt,zone),due) FROM next WHERE r.id=next.id`,
-        [r.id],
-      );
-    });
+          [r.id],
+        );
+      }),
+    "Schedules",
+  );
 }
 
+// Someone's own words come back to them as they are. A reminder never needs a
+// model, so it still arrives when a plan is out of messages or offline.
+async function remind(
+  c: PoolClient,
+  run: string,
+  r: {
+    conversation: string;
+    prompt: string;
+    overdue: boolean;
+    due_wall: string;
+    same_day: boolean;
+  },
+) {
+  const what = r.prompt.charAt(0).toUpperCase() + r.prompt.slice(1);
+  const words =
+    "**Reminder:** " +
+    what +
+    (/[.!?…]$/.test(what) ? "" : ".") +
+    (r.overdue
+      ? `\n\nThis was due ${r.same_day ? "today" : day(r.due_wall)} at ${clock(r.due_wall)}. Posse couldn’t show it then.`
+      : "");
+  await c.query(
+    "INSERT INTO runs(id,conversation,prompt,status,selection) VALUES($1,$2,$3,'done','Your own words · no model')",
+    [run, r.conversation, r.prompt],
+  );
+  await c.query(
+    // Like a hello, nobody typed this, so it stands alone.
+    "INSERT INTO events(run,kind,value) VALUES($1,'user',$2),($1,'spoken','reminder'),($1,'text',$3),($1,'done','completed')",
+    [run, r.prompt, words],
+  );
+}
 async function checkAccess(
   c: PoolClient,
   r: {

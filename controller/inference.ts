@@ -11,6 +11,8 @@ export type Tool = {
   parameters: Record<string, any>;
   // Whose it is, as the person knows it.
   service: string;
+  // What it is doing, for one of Posse's own.
+  step?: string;
   run: (args: Record<string, unknown>, signal: AbortSignal) => Promise<string>;
 };
 export type Extras = {
@@ -26,6 +28,8 @@ export type Extras = {
   // OpenAI's Trusted Access for Cyber. OpenAI decides who may use a level.
   cyber?: string;
   doing?: (what: string) => void;
+  // It is about to read something from outside, such as a page.
+  outside?: () => void;
 };
 export type Usage = {
   input: number;

@@ -26,9 +26,12 @@ const lab =
     ? readFileSync(pointer, "utf8").trim()
     : resolve(".lab");
 const test = process.env.TEST_WORKSPACE === "1";
-const hostSocket = "/run/posse/display.sock";
+// Checks talk to a pretend screen on a socket of their own.
+const pretend = test ? process.env.TEST_DISPLAY : undefined;
+const hostSocket = pretend || "/run/posse/display.sock";
 const hosted =
-  process.env.PERSONAL_AI_DATABASE === "container" && existsSync(hostSocket);
+  (!!pretend || process.env.PERSONAL_AI_DATABASE === "container") &&
+  existsSync(hostSocket);
 const enabled =
   hosted ||
   (!process.env.PERSONAL_AI_DATABASE?.startsWith("compose") &&

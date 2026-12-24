@@ -95,8 +95,6 @@ export async function screen({ page, click, request, path }) {
     [1440, 1],
   ]) {
     await size(width);
-    // Below 901 the details cover the chat and its header.
-    if (width === 900) await click("Hide details");
     await toggle.click();
     await page.locator(".computer img").waitFor();
     assert.equal(await docked(), beside, "docked at " + width);
@@ -110,7 +108,8 @@ export async function screen({ page, click, request, path }) {
     await page.keyboard.press("Escape");
     await page.locator(".computer").waitFor({ state: "detached" });
   }
-  await click("Show details");
+  // The details that stepped aside for the narrow window are back.
+  await page.getByRole("button", { name: "Hide details" }).waitFor();
   // A wider bot list leaves less room and opens over the chat.
   await size(1000);
   const divider = page.getByRole("separator", { name: "Bot list width" });

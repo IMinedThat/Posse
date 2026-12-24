@@ -141,7 +141,6 @@ export async function voiceCall({ page, path, request, leaving }) {
     await hear(["What is the capital of Italy?"]);
     await said(/Rome/);
     await page.setViewportSize({ width: 390, height: 780 });
-    await button("Hide details").click();
     await page.waitForTimeout(400);
     await page.screenshot({ path: out + "away-phone.png" });
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -402,7 +401,6 @@ export async function voiceCall({ page, path, request, leaving }) {
   await said(/after we hang up/);
   await status("Listening");
   await page.setViewportSize({ width: 390, height: 780 });
-  await button("Hide details").click();
   await page.waitForTimeout(400);
   await page.screenshot({ path: out + "phone.png" });
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -414,7 +412,9 @@ export async function voiceCall({ page, path, request, leaving }) {
   const card = page.locator(".call-card");
   await card.getByText(/packing list for a weekend trip/i).waitFor();
   assert.equal(await card.count(), 1);
-  await page.getByText(/I’m still working on the short email/).waitFor();
+  await page
+    .getByText(/Still in progress when the call ended: short email/)
+    .waitFor();
   await card.getByRole("button").click();
   await card
     .getByText(/capital of France/i)
@@ -446,23 +446,16 @@ export async function voiceCall({ page, path, request, leaving }) {
   await said(/Madrid/);
   await button("Hang up").click();
   const review = turns.last().locator(".call-review");
-  const film = async (name, times) => {
-    for (let i = 0; i < times; i++) {
-      await page.screenshot({ path: out + `${name}-${i}.png` });
-      await page.waitForTimeout(350);
-    }
-  };
-  await review.getByText("Listening back").waitFor();
-  await film("quiet", 3);
-  await review.getByText("Checking what’s left to do").waitFor();
-  await review.getByText("Nothing left to do").waitFor();
-  await film("settled", 2);
-  await review.waitFor({ state: "detached" });
+  await turns.last().locator(".call-card").waitFor();
+  assert.equal(await review.count(), 0);
   await turns
     .last()
     .getByRole("button", { name: /^Voice call, .*capital/i })
     .waitFor();
   assert.equal(await turns.last().locator(".reply, .mine").count(), 0);
+  const activeBot = page.locator(".roster [data-bot-name].active");
+  assert.equal(await activeBot.getAttribute("data-status"), null);
+  assert.equal(await activeBot.locator('[data-gesture="cheer"]').count(), 0);
   await page.screenshot({ path: out + "reviewed.png" });
 
   // Asked to write something, it does.
@@ -472,7 +465,7 @@ export async function voiceCall({ page, path, request, leaving }) {
   await hear(["When you review this call, say something in the chat."]);
   await said(/once we hang up/);
   await button("Hang up").click();
-  await review.getByText("Writing to you").waitFor();
+  await turns.last().locator(".call-card[data-follow-up]").waitFor();
   await turns.last().locator(".reply").waitFor();
   assert.equal(await review.count(), 0);
   await page.waitForTimeout(400);

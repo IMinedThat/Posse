@@ -1,6 +1,8 @@
 use std::io::{self, Read};
 use tauri::{webview::{DownloadEvent, PermissionKind, PermissionResponse}, Manager, WebviewUrl, WebviewWindowBuilder};
 
+mod alerts;
+
 fn main() {
     // The local launcher passes the workspace key by pipe, never in argv.
     let mut key = String::new();
@@ -22,6 +24,7 @@ fn main() {
     let url = format!("http://127.0.0.1:{port}/#{key}").parse().unwrap();
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![alerts::alerts, alerts::alert, alerts::quiet])
         .setup(move |app| {
             let mut window = WebviewWindowBuilder::new(app,"workspace",WebviewUrl::External(url))
                 .title("Posse")
@@ -71,13 +74,18 @@ fn main() {
             }
             if smoke {
                 window = window.visible(false)
-                    .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
-                    .initialization_script(include_str!("check.js"));
+                    .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+                // Measuring wants the window as it is, with nothing driving it.
+                if std::env::var_os("DESKTOP_MEASURE").is_none() {
+                    window = window.initialization_script(include_str!("check.js"));
+                }
             }
             window = window.on_document_title_changed(move |view,title| {
                 #[cfg(target_os = "macos")]
-                if matches!(title.as_str(), "Posse" | "(1) Posse" | "(2) Posse") {
-                    let count = title.strip_prefix('(').and_then(|s| s.split_once(')')).map(|(n,_)| n.to_owned());
+                let count = title.strip_prefix('(').and_then(|s| s.strip_suffix(") Posse"))
+                    .filter(|n| (1..=3).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_digit())).map(str::to_owned);
+                #[cfg(target_os = "macos")]
+                if title == "Posse" || count.is_some() {
                     if view.set_badge_label(count.clone()).is_ok() && smoke && count.is_some() {
                         println!("Desktop accepted the unread badge");
                         let _ = view.eval("document.body.dataset.badge='seen'");
@@ -99,6 +107,7 @@ fn main() {
                 }
             });
             window.build()?;
+            if !smoke { alerts::listen(app.handle().clone()); }
             Ok(())
         })
         .build(tauri::generate_context!())

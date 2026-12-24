@@ -440,11 +440,11 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
   await page.reload();
   await row(created.id).waitFor();
   await click("Create");
-  await click("Inactive bots");
+  await click("Paused and deleted bots");
   await page
     .locator(".inactive-row")
     .filter({ hasText: "Chief of Staff" })
-    .getByText("Restore")
+    .getByRole("button", { name: "Put back Chief of Staff" })
     .click();
   await row("main").waitFor();
   assert.equal(
@@ -453,9 +453,9 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
     false,
   );
   await click("Create");
-  await click("Inactive bots");
-  await click("Delete permanently");
-  await click("Delete bot");
+  await click("Paused and deleted bots");
+  await page.getByRole("button", { name: /^Erase .+ forever$/ }).click();
+  await click("Erase forever");
   await page.getByRole("dialog").waitFor({ state: "detached" });
   assert.deepEqual((await list()).inactive, []);
   const chief = (await list()).bots.find((b) => b.id === "main");

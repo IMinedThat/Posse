@@ -78,13 +78,13 @@ export function DeleteReview({
   return (
     <div className="delete-review">
       <p>
-        {permanent ? "Permanently delete" : "Delete"}{" "}
-        <strong>{bot.name}</strong>?
+        {permanent ? "Erase" : "Delete"} <strong>{bot.name}</strong>
+        {permanent ? " forever?" : "?"}
       </p>
       <p>
         {permanent
-          ? "This erases the chat, attachments, tasks and local connections. It leaves the Linux computer’s home directory in place."
-          : "Routines stop and linked devices, calendar links and incoming addresses disconnect. You can restore the chat from Inactive bots."}
+          ? "This erases the chat, attachments, tasks and local connections, and can’t be undone. It leaves the Linux computer’s home directory in place."
+          : "It leaves your list and keeps its chat. Schedules stop, and paired devices, calendar links and incoming addresses are disconnected. You can put it back later from Paused and deleted bots."}
       </p>
       {!!rows.length && impact && (
         <details className="delete-impact">
@@ -110,8 +110,8 @@ export function DeleteReview({
       )}
       {stop && !problem && (
         <p>
-          Stop this reply or decline its pending approval before moving the bot
-          to Inactive bots. Restoring won’t restart it.
+          This also stops its current reply or declines what it is asking for.
+          Putting the bot back won’t restart that.
         </p>
       )}
       {problem && <p role="status">{problem}</p>}
@@ -142,7 +142,11 @@ export function DeleteReview({
               }
             }}
           >
-            {stop ? "Stop and delete" : "Delete bot"}
+            {permanent
+              ? "Erase forever"
+              : stop
+                ? "Stop and delete"
+                : "Delete bot"}
           </button>
         )}
       </div>

@@ -1033,10 +1033,10 @@
 }
 /* Heads rest at a slight tilt and straighten when something has their eye. */
 .face > svg {
-  rotate: var(--tilt, -13deg);
+  rotate: var(--tilt, var(--home-tilt, -13deg));
 }
 .face[data-symbol] > svg {
-  rotate: -6deg;
+  rotate: var(--task-tilt, -6deg);
 }
 .face[data-symbol][data-look] > svg {
   rotate: 0deg;
@@ -1045,19 +1045,18 @@
   transform-box: fill-box;
   transform-origin: center;
 }
-.face[data-symbol]:not([data-still]) .symbol-eyes {
-  transform: translate(var(--look-x, 0), var(--look-y, 0));
+.face .thought {
+  opacity: 0;
 }
-/* These two have little room around the eyes. */
-.face[data-symbol]:is([data-symbol="11"], [data-symbol="12"]):not([data-still])
-  .symbol-eyes {
-  transform: translate(
-    calc(var(--look-x, 0px) * 0.4),
-    calc(var(--look-y, 0px) * 0.4)
-  );
+.face[data-mood="thinking"] .thought {
+  opacity: 1;
 }
-.face[data-look] .symbol-eyes {
-  rotate: 20deg;
+.face[data-symbol][data-mood="thinking"] > svg {
+  rotate: 0deg;
+}
+.face[data-mood="thinking"] .symbol-eyes {
+  opacity: 0;
+  scale: 0.72 0.32;
 }
 .face[data-cheer] > svg {
   rotate: 0deg;
@@ -1136,23 +1135,29 @@
     transition: rotate 90ms linear;
   }
   .face[data-symbol]:not([data-still]) > svg {
-    transition: rotate 0.22s ease-out;
+    transition: rotate 180ms ease-out;
   }
   .face[data-symbol]:not([data-still]) .symbol-eyes {
     transition:
-      transform 110ms ease-out,
-      rotate 0.22s ease-out;
+      transform 155ms ease-out,
+      rotate 180ms ease-out,
+      scale 145ms ease-out,
+      opacity 110ms ease-out;
   }
-  .face[data-mood="working"]:not([data-still], [data-look]) {
-    &[data-symbol] > svg {
-      animation: lean 5.2s ease-in-out calc(var(--seed) * -0.9s) infinite;
-    }
-    .symbol-eyes {
-      animation: read 5.2s ease-in-out calc(var(--seed) * -0.9s) infinite;
-    }
+  .face[data-symbol]:is([data-cheer], [data-mood="asleep"]) .symbol-eyes {
+    transition: none;
   }
-  .face[data-mood="writing"]:not([data-still], [data-look]) .symbol-eyes {
-    animation: jot 1.3s ease-in-out infinite;
+  .face[data-symbol]:not([data-still]) .thought {
+    transition: opacity 140ms ease-in-out;
+  }
+  .face[data-mood="thinking"]:not([data-still]) .thought circle {
+    animation: ponder 1.5s ease-in-out var(--delay, 0ms) infinite;
+  }
+  .thought circle:nth-child(2) {
+    --delay: 130ms;
+  }
+  .thought circle:nth-child(3) {
+    --delay: 260ms;
   }
   .face[data-mood="asleep"]:not([data-still]) > :is(svg, img) {
     animation: breathe 3.7s ease-in-out calc(var(--seed, 0) * -0.7s) infinite;
@@ -1167,19 +1172,17 @@
     > :is(svg, img) {
     animation: search 2.7s ease-in-out 2;
   }
-  .face:not([data-still]) > :is(svg, img) {
-    [data-gesture="cheer"] > & {
-      animation: hop 0.95s ease-in-out;
-    }
-    [data-gesture="wake"] > & {
-      animation: start 0.6s ease-out;
-    }
-    [data-gesture="nod"] > & {
-      animation: nod 0.5s ease-in-out;
-    }
-    [data-gesture="turn"]:is([data-symbol], [data-photo]) > & {
-      animation: turn 0.9s ease-in-out;
-    }
+  .face[data-gesture="cheer"]:not([data-still]) > :is(svg, img) {
+    animation: hop 680ms ease-in-out;
+  }
+  .face[data-gesture="wake"]:not([data-still]) > :is(svg, img) {
+    animation: start 520ms ease-out;
+  }
+  .face[data-gesture="nod"]:not([data-still]) > :is(svg, img) {
+    animation: nod 400ms ease-in-out;
+  }
+  .face[data-gesture="turn"]:not([data-still]) > :is(svg, img) {
+    animation: turn 480ms ease-in-out;
   }
   .thinking-dots:not([data-still]) i {
     animation: bounce 1.1s ease-in-out infinite;
@@ -1236,22 +1239,18 @@
   }
 }
 @keyframes nod {
-  25%,
-  75% {
-    translate: 0 6%;
+  42% {
+    translate: 0 5%;
     scale: 1.02 0.96;
-  }
-  50% {
-    translate: 0 0;
   }
 }
 @keyframes turn {
-  25%,
-  75% {
-    scale: 0.08 1.03;
+  32% {
+    rotate: 8deg;
+    scale: 0.94 1.02;
   }
-  50% {
-    scale: 1 1.03;
+  68% {
+    rotate: -9deg;
   }
 }
 @keyframes search {
@@ -1262,71 +1261,30 @@
     rotate: 13deg;
   }
 }
-@keyframes jot {
+@keyframes ponder {
   0%,
+  48%,
   100% {
-    translate: -8px 9px;
+    translate: 0 0;
+    opacity: 0.68;
   }
-  20%,
-  52% {
-    translate: -2px 12px;
-  }
-  36% {
-    translate: 1px 7px;
-  }
-  78% {
-    translate: 9px 9px;
-  }
-}
-/* Two lines read across, then a look up to think about them. */
-@keyframes read {
-  0%,
-  100% {
-    translate: -9px 3px;
-  }
-  22% {
-    translate: 9px 3px;
-  }
-  28% {
-    translate: -9px 8px;
-  }
-  52% {
-    translate: 9px 8px;
-  }
-  62%,
-  84% {
-    translate: 4px -9px;
-  }
-}
-@keyframes lean {
-  0%,
-  100% {
-    rotate: -4deg;
-  }
-  50% {
-    rotate: 4deg;
-  }
-  64%,
-  84% {
-    rotate: -10deg;
+  23% {
+    translate: 0 -5px;
+    opacity: 1;
   }
 }
 @keyframes hop {
-  14% {
-    translate: 0 6%;
-    scale: 1.1 0.88;
-  }
-  36% {
-    translate: 0 -14%;
-    scale: 0.95 1.06;
-  }
-  56% {
+  18% {
     translate: 0 3%;
-    scale: 1.07 0.93;
+    scale: 1.045 0.95;
   }
-  74% {
-    translate: 0 -5%;
-    scale: 0.99 1.02;
+  46% {
+    translate: 0 -8%;
+    scale: 0.97 1.04;
+  }
+  72% {
+    translate: 0 1%;
+    scale: 1.02 0.98;
   }
 }
 @keyframes bounce {
@@ -1810,52 +1768,6 @@
   width: 13px;
   height: 13px;
 }
-/* The bot's look back at a call. It folds away when there is nothing to say. */
-.call-review > .progress {
-  min-height: 0;
-  height: 44px;
-  overflow: clip;
-  overflow-clip-margin: 12px;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .call-review {
-    transition: opacity 0.2s ease-out;
-  }
-  .call-review .progress {
-    transition: height 0.3s ease-in-out;
-  }
-  .call-review .face {
-    animation: look-in 0.42s cubic-bezier(0.3, 1.5, 0.5, 1);
-  }
-  .call-review .progress [role="status"] {
-    animation:
-      slide-in 0.28s ease-out,
-      shimmer 2s linear infinite;
-  }
-  .call-review[data-step="settled"] .progress [role="status"] {
-    animation: slide-in 0.28s ease-out;
-    color: var(--muted);
-    background: none;
-  }
-}
-.call-review[data-step="leaving"] {
-  opacity: 0;
-}
-.call-review[data-step="leaving"] > .progress {
-  height: 0;
-}
-@keyframes look-in {
-  from {
-    opacity: 0;
-    scale: 0.4;
-  }
-}
-@keyframes slide-in {
-  from {
-    opacity: 0;
-    translate: -5px 0;
-  }
-}
 /* The same call, seen from anywhere else. */
 main[data-live] {
   position: relative;
@@ -1941,7 +1853,7 @@ main[data-live] {
       opacity 90ms linear;
   }
   .face[data-mood="talking"]:not([data-still]) > :is(svg, img):not(.lids) {
-    animation: talk 0.62s ease-in-out infinite;
+    animation: talk 1.64s ease-in-out infinite;
   }
 }
 @keyframes answer {
@@ -1951,13 +1863,21 @@ main[data-live] {
   }
 }
 @keyframes talk {
-  35% {
-    translate: 0 -3%;
-    scale: 0.985 1.025;
+  12%,
+  54% {
+    translate: 0 -2.2%;
+    scale: 0.99 1.018;
   }
+  26%,
   70% {
-    translate: 0 1.5%;
-    scale: 1.015 0.985;
+    translate: 0 1%;
+    scale: 1.01 0.99;
+  }
+  38% {
+    translate: 0 -0.8%;
+  }
+  84% {
+    translate: 0 0;
   }
 }
 /* Making a bot: its face, a name, how it looks. Everything else can wait. */
@@ -2046,7 +1966,7 @@ main[data-live] {
 }
 [data-live] .create-bot .looks .portraits button:not(.close) {
   flex: none;
-  width: 48px;
+  width: clamp(42px, 100% / var(--across, 7) - 2px, 48px);
   height: 48px;
   margin: 0;
   padding: 0;
@@ -2327,6 +2247,50 @@ main[data-live] {
 .inactive-row small {
   display: block;
   opacity: 0.65;
+}
+.inactive-row .face {
+  flex: none;
+  width: 38px;
+  height: 38px;
+}
+.empty-roster {
+  text-align: center;
+  padding: 24px;
+}
+.empty-roster small {
+  max-width: 300px;
+  text-wrap: balance;
+}
+.empty-roster .setting-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(320px, 80vw);
+  padding: 9px 16px 9px 12px;
+  text-align: left;
+  border-radius: 14px;
+  background: var(--control, #292929);
+}
+.empty-roster .setting-row .face {
+  flex: none;
+}
+.empty-roster .setting-row > span:not(.face) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.empty-roster em {
+  font-style: normal;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+.empty-roster .actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin-top: 6px;
 }
 .bot-menu {
   max-height: calc(100vh - 16px);
@@ -2811,15 +2775,6 @@ main[data-live] {
 [data-live][data-fresh] .details .profile-id {
   display: none;
 }
-[data-live] .welcome .hello {
-  margin: 10px auto 0;
-  padding: 0;
-  max-width: 320px;
-  background: none;
-  color: var(--ink-soft);
-  text-wrap: balance;
-  overflow-wrap: anywhere;
-}
 [data-live] .welcome strong {
   color: var(--ink, #ededed);
 }
@@ -3118,4 +3073,12 @@ header .model[data-offline] {
   .composer textarea::placeholder {
     color: var(--muted);
   }
+}
+/* Scrolling up brings in earlier messages. This is the same for a keyboard. */
+.direct .earlier {
+  align-self: center;
+  margin: 4px auto 12px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--muted);
 }

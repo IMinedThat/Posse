@@ -91,7 +91,7 @@ export async function testFiles({ page, request, path, origin, crash, start }) {
   for (const missing of [false, true]) {
     const client = new Client({
       host: "127.0.0.1",
-      port: 55443,
+      port: process.env.NATIVE_SMOKE === "1" ? 55448 : 55443,
       user: "postgres",
       database: "postgres",
       password: readFileSync(path + "password", "utf8"),

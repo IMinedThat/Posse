@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { ConnectionError, Unreachable } from "../controller/native.ts";
 import { PersonalLogin } from "../controller/composio-login.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -60,11 +61,14 @@ const samples = {
   html: "Hello",
   page: "Title\nText",
   record: "Name: Test",
+  rows: "one\ttwo\nthree\tfour",
 };
 const special: Record<string, string> = {
   recipient_email: "test@example.test",
   time_min: "2027-01-31T15:00:00Z",
   time_max: "2027-01-31T16:00:00Z",
+  start_time: "2027-01-31T15:00:00Z",
+  end_time: "2027-01-31T16:00:00Z",
   range: "Sheet1!A1",
   address: "A1",
 };
@@ -231,7 +235,7 @@ test("one tool per account keeps the same actions and fields", () => {
     assert(!Object.hasOwn(t.fields, "action"), t.slug);
 });
 test("services that only report money have no way to move it", () => {
-  for (const id of ["stripe", "quickbooks"])
+  for (const id of ["stripe", "quickbooks", "ynab"])
     assert(!apps.find((a) => a.id === id)!.actions.some((t) => t.write), id);
   assert.deepEqual(act("SUPABASE_RUN_READ_ONLY_QUERY").write, false);
 });
@@ -521,4 +525,68 @@ test("For You imports only the requested private active accounts and strips secr
     execute(personal, a, send, mail, "full", nothing, nothing, signal),
     /Wrong personal/,
   );
+});
+test("a dropped connection keeps a sign-in waiting and never hides a refusal", async () => {
+  let broken: Error | undefined;
+  let reads = 0;
+  const session = {
+    id: "session",
+    code: "ABC-123",
+    expiresAt: new Date(900000).toISOString(),
+  };
+  let now = 0;
+  const login = new PersonalLogin(
+    async (_, path) => {
+      if (path === "/cli/create-session")
+        return { ...session, status: "pending", code_challenge_method: "S256" };
+      if (path.startsWith("/cli/get-session")) {
+        if (broken) throw broken;
+        // The approval can be read only once.
+        assert.equal(++reads, 1);
+        broken = new Unreachable("offline");
+        return { ...session, status: "linked", api_key: personal.token };
+      }
+      if (broken) throw broken;
+      return { organizations: [{ id: personal.org, name: personal.name }] };
+    },
+    () => now,
+  );
+  const { attempt } = await login.begin();
+  const poll = () => {
+    now += 5000;
+    return login.advance(attempt);
+  };
+  broken = new Unreachable("offline");
+  assert.equal(await poll(), undefined);
+  assert.ok(login.view(), "still waiting");
+  broken = undefined;
+  assert.equal(await poll(), undefined);
+  assert.equal(reads, 1);
+  assert.ok(login.view(), "approved, and still waiting for the network");
+  broken = new ConnectionError("Refused");
+  await assert.rejects(poll(), /Refused/);
+  assert.equal(login.view(), undefined);
+});
+test("nobody answering is told apart from a refusal, and every waiting bot is listed", async () => {
+  const approvals = new Approvals(20);
+  const review = { id: "one", title: "Send email", service: "G", fields: [] };
+  const late = approvals.wait("a", review, signal);
+  const other = approvals.wait("b", { ...review, id: "two" }, signal);
+  assert.deepEqual(approvals.waiting(), { a: "Send email", b: "Send email" });
+  approvals.decide("b", "two", false);
+  await assert.rejects(other, /^Error: Not approved\. /);
+  await assert.rejects(late, /nobody answered in time/);
+  assert.deepEqual(approvals.waiting(), {});
+});
+test("an event can start without an end, but a moved one needs both in order", () => {
+  const zoom = apps.find((a) => a.id === "zoom")!.actions.find((t) => t.write)!;
+  assert.doesNotThrow(() => inputs(zoom, sample(zoom, true)));
+  const move = act("GOOGLECALENDAR_PATCH_EVENT");
+  const args = sample(move, true);
+  assert.deepEqual(inputs(move, args), {
+    ...args,
+    calendar_id: "primary",
+    send_updates: "none",
+  });
+  assert.throws(() => inputs(move, { ...args, end_time: args.start_time }));
 });

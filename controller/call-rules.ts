@@ -3,7 +3,7 @@
 const filler =
   /^(?:(?:so|and|also|hey|hi|okay|ok|well|um|uh|great|cool|thanks|thank you|yeah|yes|actually|oh|now|then|alright|right|perfect|nice)\b[,.! ]*)+/i;
 const manners =
-  /^(?:(?:(?:can|could|would|will) you|(?:i|i['’]d|i would) (?:need|want|like) you to|please|go ahead and|let['’]s|help me(?: to)?|start|just|quickly|also)\s+)+/i;
+  /^(?:(?:(?:can|could|would|will) you|(?:i|i['’]d|i would) (?:need|want|like) you to|please|go ahead and|let['’]s|help me(?: to)?|do (?:me|us) a (?:big |quick |small )?favou?r(?:,? and|[,:])|start|just|quickly|also)\s+)+/i;
 const later =
   /(?:^|[, ]+)(?:after (?:(?:this|the|our) (?:phone )?call|this|that|we hang up|we['’]re done|i hang up)\b(?! \w+ (?:is|was)\b)|(?:when|once) (?:we['’]re|we are|this is|the call is|we) (?:done|over|finished|hang up)|later(?: on)?|afterwards?)[,. ]*/i;
 const things =
@@ -21,6 +21,9 @@ const work = new RegExp(
     ")s?\\b)",
   "i",
 );
+// Talk that only sounds like work, or an answer someone wants to hear now.
+const chat =
+  /^(?:(?:do|make|give) (?:me|us) (?:a (?:big |quick |small )?)?favou?r\b|do (?:the|some|a bit of) (?:math|maths|sums?)\b|i(?:['’]ll| will)? (?:still |also |just )*(?:need|want|['’]d like|would like) (?:a|another|one|some|just a) (?:second|sec|moment|minute|break|bit|while|hand)\b)|\b(?:out loud|aloud)\b/i;
 // Something to keep, which is better read than heard.
 export const written = (text: string) =>
   new RegExp("\\b(?:" + things + ")s?\\b", "i").test(text);
@@ -43,6 +46,7 @@ export function jobRequest(text: string, earlier = false): Job | undefined {
     const s = bare(sentence.replace(later, " "));
     if (
       /^make (?:sure|sense|it (?:to|through))\b/i.test(s) ||
+      chat.test(s) ||
       !(work.test(s) || (earlier && revise.test(s)))
     )
       continue;
@@ -250,17 +254,20 @@ export function title(jobs: string[], lines: string[]) {
 export function owed(state: {
   cut: boolean;
   going: string[];
+  failed?: string[];
   asking?: string;
   missed: string[];
 }) {
   const parts: string[] = [];
   if (state.going.length)
     parts.push(
-      "I’m still working on the " +
-        joined(state.going) +
-        ". I’ll post " +
-        (state.going.length > 1 ? "them" : "it") +
-        " here.",
+      "Still in progress when the call ended: " + joined(state.going) + ".",
+    );
+  if (state.failed?.length)
+    parts.push(
+      "I couldn’t finish " +
+        joined(state.failed) +
+        ". You can ask me to try again here.",
     );
   if (state.asking) parts.push(state.asking);
   if (state.missed.length)
@@ -334,6 +341,43 @@ export function afterwards(text: string) {
     )
       return s;
   }
+}
+// Keep the review tied to the recorded turns. A rejected job (for example,
+// a full queue) must not silently become a second request to the model.
+type Turn = { speaker: string; value: string; handled: boolean };
+export function followUps(lines: Turn[], jobs: { prompt: string }[]) {
+  const tasks = new Set<string>();
+  const missed = new Set<string>();
+  const prompts = new Set(jobs.map((j) => j.prompt));
+  for (const line of lines) {
+    const { value, handled } = line;
+    if (line.speaker !== "person" || prompts.has(value) || outside(value))
+      continue;
+    const last = line === lines.at(-1);
+    const task = afterwards(value);
+    const request = asksFor(value);
+    if (!handled && !last && jobRequest(value)) missed.add(value);
+    else if (task) tasks.add(task);
+    else if (
+      last &&
+      !leaves(value) &&
+      !agrees(value) &&
+      !declines(value) &&
+      (/\?\s*$/.test(value) || request)
+    )
+      tasks.add(value);
+    else if (
+      (!handled && (request || jobRequest(value))) ||
+      (inChat.test(value) &&
+        /^put (?:it|this|that)\b/i.test(bare(value.replace(afterCall, " "))))
+    )
+      missed.add(value);
+  }
+  // Keep the existing limit on composition. Surface any overflow for the
+  // person to decide about instead of dropping it or running more work.
+  const unique = [...tasks];
+  for (const task of unique.slice(0, -3)) missed.add(task);
+  return { tasks: unique.slice(-3), missed: [...missed] };
 }
 // The words themselves, when that is all that was asked: "say hello".
 export function wording(task: string) {

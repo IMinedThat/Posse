@@ -73,6 +73,12 @@ export async function firstRun({ page, click, request, start, stop }) {
   await card.waitFor({ state: "detached" });
   await tile("main").getByText("Juniper").waitFor();
   assert.equal((await list()).welcome, false);
+  // A new bot speaks first. Its hello is a message that stays, already read
+  // and not counted as work.
+  const said = (text) =>
+    page.locator(".turn .reply").getByText(text, { exact: true });
+  await said("Hey! What are we working on?").waitFor();
+  await page.locator(".turn .response").waitFor();
   await stop();
   await start();
   await page.reload();
@@ -80,6 +86,65 @@ export async function firstRun({ page, click, request, start, stop }) {
   assert.equal((await list()).bots.length, 1);
   assert.equal(await card.count(), 0);
   console.log("One starter, optional welcome, rename and restart passed");
+
+  await said("Hey! What are we working on?").waitFor();
+  assert.equal(await page.locator(".turn .mine").count(), 0);
+  assert.equal(
+    await page.getByRole("button", { name: "Share" }).isDisabled(),
+    true,
+  );
+  await click("Settings");
+  await page.getByLabel("Your name").fill("Alex");
+  await click("Close");
+  await click("Create");
+  await click("New bot");
+  await page.getByPlaceholder("Bot name").fill("Luna");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Create/ })
+    .click();
+  await said("Hey Alex! What are we working on?").waitFor();
+  assert.equal(await page.locator(".turn").count(), 1);
+  await page.reload();
+  const luna = (await list()).bots.find((b) => b.name === "Luna").id;
+  await row(luna).getByText("Hey Alex! What are we working on?").waitFor();
+  await row(luna).click();
+  await said("Hey Alex! What are we working on?").waitFor();
+  const work = async (op) => (await request("/tasks", { op })).json();
+  assert.deepEqual((await work("list")).items, []);
+  assert.equal((await work("counts")).updates, 0);
+  // It can still be pinned and found again.
+  await page.locator(".turn .response").hover();
+  await click("More reply actions");
+  await item("Pin reply").click();
+  await page.locator(".reply-marks").waitFor();
+  assert.equal((await work("list")).items.length, 1);
+  // Nothing makes it say hello again.
+  assert.equal((await request("/bots", { op: "hello" })).status, 409);
+  await tile("main").click();
+  await said("Hey! What are we working on?").waitFor();
+  assert.equal(await page.locator(".turn").count(), 1);
+  assert.equal(await act(luna, "trash"), 200);
+  await row(luna).waitFor({ state: "detached" });
+  // Writing before the hello is there loses nothing.
+  await click("Create");
+  await click("New bot");
+  await page.getByPlaceholder("Bot name").fill("Hasty");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Create/ })
+    .click();
+  await page.getByLabel("Message Hasty").fill("What is the capital of Italy?");
+  await page.keyboard.press("Enter");
+  await said("Rome").waitFor();
+  assert.deepEqual(await page.locator(".turn .reply").allInnerTexts(), [
+    "Hey Alex! What are we working on?",
+    "Rome",
+  ]);
+  const hasty = (await list()).bots.find((b) => b.name === "Hasty").id;
+  assert.equal(await act(hasty, "trash"), 200);
+  await row(hasty).waitFor({ state: "detached" });
+  console.log("New bots said hello once, by name, and it stayed");
 
   // The main bot offers Replace and never Delete.
   await tile("main").click({ button: "right" });

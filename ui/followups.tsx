@@ -1,6 +1,8 @@
 import { repeatedSchedule, type Proposal } from "../controller/actions.ts";
 import { useEffect, useState } from "react";
 import { api } from "./bots.tsx";
+import { repeat } from "./repeat.ts";
+import { unless } from "./thread.ts";
 type Followup = { id: string; prompt: string; blocked: boolean };
 export function Followups({
   bot,
@@ -42,16 +44,16 @@ export function Followups({
     const read = async () => {
       try {
         const result = await api("followups", bot, { op: "list" });
-        if (active) set(result.items);
+        if (active) set(unless(result.items));
       } catch {
         if (active) fail("Couldn’t load queued replies.");
       }
     };
     void read();
-    const timer = setInterval(read, 3000);
+    const stop = repeat(read, 3000);
     return () => {
       active = false;
-      clearInterval(timer);
+      stop();
     };
   }, [bot, refresh, busy]);
   async function remove(item: Followup, restore: boolean) {

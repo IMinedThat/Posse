@@ -20,7 +20,7 @@ tar xzf "$file" -C "$work"
 (
   cd "$work/Posse"
   [[ "$(cat SOURCE-COMMIT)" = "$sha" ]]
-  grep -Fq '**Source beta.**' README.md
+  grep -Fq '**Very early beta.**' README.md
   python3 -I deploy/release/scope.py --tree .
   export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
   export GIT_AUTHOR_NAME="Local review" GIT_AUTHOR_EMAIL=review@example.invalid

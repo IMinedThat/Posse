@@ -162,7 +162,15 @@ export async function chatgptTurn(
   messages: Message[],
   signal: AbortSignal,
   write: (part: string) => void,
-  { tools = [], web, quick, effort, cyber, doing = () => {} }: Extras = {},
+  {
+    tools = [],
+    web,
+    quick,
+    effort,
+    cyber,
+    doing = () => {},
+    outside,
+  }: Extras = {},
 ) {
   if (!standIn() && !(await loginState()).direct)
     return codexTurn(model, messages, signal, write);
@@ -250,13 +258,16 @@ export async function chatgptTurn(
       const { type, item } = event;
       if (type === "response.output_item.added") {
         if (item?.phase === "commentary") remarks.add(item.id);
-        if (item?.type === "web_search_call") doing("Searching the web…");
+        if (item?.type === "web_search_call") {
+          outside?.();
+          doing("Searching the web…");
+        }
         if (item?.type === "function_call") {
           const tool = tools.find((t) => t.name === item.name);
           doing(
             tool?.service
-              ? "Checking " + tool.service + "…"
-              : "Looking back in this chat…",
+              ? (tool.write ? "Using " : "Checking ") + tool.service + "…"
+              : (tool?.step ?? "Looking back in this chat…"),
           );
         }
       } else if (type === "response.output_item.done") items.push(item);

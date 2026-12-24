@@ -45,6 +45,7 @@ export async function flow(context) {
     const shared = { ...context, shot, db, ids, sends, computer };
     await reading(shared);
     await presence(shared);
+    await longChat(shared);
   } finally {
     await db.end().catch(() => {});
   }
@@ -428,4 +429,66 @@ async function presence(context) {
   console.log(
     "One state per bot, truthful steps, review path and reconnect held",
   );
+}
+
+// A long chat opens at its newest part. The rest joins it on the way up, or
+// when a link points there, without moving the line being read.
+async function longChat({ page, path }) {
+  const db = await database(path);
+  await db.query(
+    `WITH made AS (
+       INSERT INTO runs(id,conversation,prompt,status,created)
+       SELECT gen_random_uuid(),'main','Old question '||n,'done',now()-interval '40 days'+n*interval '1 minute'
+       FROM generate_series(1,200) n RETURNING id,prompt,created)
+     INSERT INTO events(run,kind,value)
+     SELECT id,kind,CASE kind WHEN 'user' THEN prompt WHEN 'text' THEN 'Answer to '||prompt ELSE '' END
+     FROM made CROSS JOIN (VALUES(1,'user'),(2,'text'),(3,'done')) k(o,kind) ORDER BY created,o`,
+  );
+  await db.end();
+  await page.reload();
+  const last = page.locator(".turn .mine", { hasText: "Old question 200" });
+  await last.waitFor();
+  await page.waitForTimeout(300);
+  const pane = page.locator(".direct article");
+  const turns = () => page.locator(".turn").count();
+  assert.equal(await turns(), 60, "only the newest part is drawn");
+  assert(
+    (await pane.evaluate(
+      (el) => el.scrollHeight - el.scrollTop - el.clientHeight,
+    )) < 2,
+    "a long chat opens at the end",
+  );
+  await page.mouse.move(700, 400);
+  // Reading upwards keeps the text under the eyes where it is.
+  for (let i = 0; i < 60 && (await turns()) === 60; i++) {
+    await page.mouse.wheel(0, -400);
+    await page.waitForTimeout(30);
+  }
+  assert.equal(await turns(), 120, "earlier messages joined");
+  const seen = await pane.evaluate((el) => {
+    const top = el.getBoundingClientRect().top;
+    const turn = [...el.querySelectorAll(".turn")].find(
+      (t) => t.getBoundingClientRect().top > top + 80,
+    );
+    window.reading = turn;
+    return [turn.getBoundingClientRect().top, el.scrollTop];
+  });
+  assert(seen[1] > 900, "the added part sits above the reader");
+  await page.waitForTimeout(200);
+  const now = await page.evaluate(
+    () => window.reading.getBoundingClientRect().top,
+  );
+  assert(Math.abs(now - seen[0]) < 2, "the line being read moved");
+  // A link from search reaches a message that isn't drawn yet.
+  await page.keyboard.press("Meta+k");
+  const search = page.getByRole("dialog");
+  await search.getByRole("textbox").first().fill("Old question 7");
+  await search.getByText("Old question 7", { exact: true }).first().click();
+  await page
+    .locator(".turn.task-focus", { hasText: "Old question 7" })
+    .waitFor();
+  // The button does the same for a keyboard.
+  const count = await turns();
+  assert(count > 120, "the way to the message was drawn");
+  console.log("A long chat opened at the end, grew upwards and reached a link");
 }

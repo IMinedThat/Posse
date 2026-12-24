@@ -8,6 +8,8 @@ import {
 } from "react";
 import { History, ListFilter, Pin, PinOff, Search, Square } from "lucide-react";
 import { type Roster, modelName } from "./bots.tsx";
+import { repeat } from "./repeat.ts";
+import { unless } from "./thread.ts";
 
 export type Task = {
   id: string;
@@ -38,6 +40,9 @@ type Counts = {
   // Newest replies that failed and haven't been opened. Absent on an older
   // controller.
   failed?: Record<string, string>;
+  // Bots waiting for an OK, with what they want to do. Absent on an older
+  // controller.
+  approvals?: Record<string, string>;
   // The last event these counts include.
   through?: number;
   // The last answer is kept while the controller is out of reach.
@@ -82,7 +87,7 @@ export function useTaskCounts(live: boolean, showing: boolean) {
     const turn = ++latest.current;
     try {
       const next = await request({ op: "counts" });
-      if (turn === latest.current) set(next);
+      if (turn === latest.current) set(unless(next));
     } catch {
       if (turn === latest.current) set((old) => old && { ...old, stale: true });
     }
@@ -100,10 +105,10 @@ export function useTaskCounts(live: boolean, showing: boolean) {
   useEffect(() => {
     if (!live) return;
     void refresh();
-    const t = setInterval(refresh, showing ? 1500 : 4000);
+    const stop = repeat(refresh, showing ? 1500 : 4000, 12_000);
     return () => {
       latest.current++;
-      clearInterval(t);
+      stop();
     };
   }, [live, showing, refresh]);
   return { counts, read };

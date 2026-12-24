@@ -25,3 +25,13 @@ test("profile changes require direct requests", () => {
     role_label: "Writer",
   });
 });
+test("flat portrait IDs round-trip through templates alongside earlier choices", () => {
+  const read = (avatar: number) =>
+    parsePreset(JSON.stringify({ name: "Example", avatar }), "bot.json").avatar;
+  for (let id = 0; id <= 26; id++) {
+    if ([3, 4, 5].includes(id))
+      assert.throws(() => read(id), /Invalid portrait/);
+    else assert.equal(read(id), id);
+  }
+  assert.throws(() => read(27), /Invalid portrait/);
+});

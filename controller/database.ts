@@ -3,6 +3,7 @@ import { PgBoss } from "pg-boss";
 import { connection } from "./workspace.ts";
 import { readFileSync } from "node:fs";
 import { includedAuth } from "./providers.ts";
+import { report } from "./news.ts";
 export const pool = new Pool(connection);
 pool.on("error", () => console.error("Database connection lost"));
 // Prevent a second controller from treating live work as interrupted.
@@ -16,7 +17,11 @@ lock.on("error", () => {
   console.error("Workspace lock lost. Restart Posse.");
   process.exit(1);
 });
-export const boss = new PgBoss(connection);
+// This connection lasts as long as the workspace is open, so it also listens.
+lock.on("notification", ({ payload }) => report(payload ?? ""));
+await lock.query("LISTEN posse_chat");
+// Work wakes its bot by itself. Asking the queue is only the fallback.
+export const boss = new PgBoss({ ...connection, useListenNotify: true });
 boss.on("error", () => console.error("Queue unavailable"));
 await boss.start();
 
@@ -44,7 +49,7 @@ await transaction(async (c) => {
   for (const version of [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
     22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
-    41, 42, 43, 44, 45, 46, 47, 48, 49,
+    41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54,
   ]) {
     const applied = await c.query(
       "INSERT INTO migrations VALUES($1) ON CONFLICT DO NOTHING",

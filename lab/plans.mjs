@@ -36,6 +36,7 @@ export async function fixture() {
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
     asked.push(body);
+    if (plan.out) return void res.writeHead(503).end();
     const send = (event) =>
       res.write("data: " + JSON.stringify(event) + "\n\n");
     res.writeHead(200, { "content-type": "text/event-stream" });
@@ -46,12 +47,15 @@ export async function fixture() {
           type: "response.output_item.added",
           item: { id, type: "web_search_call" },
         });
-      if (step.text)
-        send({
-          type: "response.output_text.delta",
-          item_id: id,
-          delta: step.text,
-        });
+      // A pace in milliseconds writes the answer word by word.
+      for (const delta of step.pace
+        ? step.text.match(/\S+\s*/g)
+        : step.text
+          ? [step.text]
+          : []) {
+        send({ type: "response.output_text.delta", item_id: id, delta });
+        if (step.pace) await new Promise((ok) => setTimeout(ok, step.pace));
+      }
       if (step.use) {
         const item = {
           id,
@@ -263,6 +267,7 @@ export async function plans({ page, click, request, path, fixture }) {
     "web_search",
     "Clock_current_time",
     "earlier_in_this_chat",
+    "propose_schedule",
   ]);
   assert.match(first.instructions, /You are Chief of Staff/);
   assert.match(
@@ -276,7 +281,7 @@ export async function plans({ page, click, request, path, fixture }) {
     first.instructions,
     new RegExp(String(new Date().getFullYear())),
   );
-  await page.getByText("What it looked up").first().click();
+  await page.getByText("What it did").first().click();
   await page
     .locator(".tool-result p")
     .first()
@@ -392,6 +397,61 @@ export async function plans({ page, click, request, path, fixture }) {
   await idle();
   plan.answer = () => [{ text: "Fine." }];
   console.log("A long chat went along, and older messages could be found");
+
+  // A new bot writes its own hello, with nothing to act with, and knows later
+  // what it asked.
+  const meet = async (name) => {
+    const { id } = await post(
+      "/bots",
+      { op: "create", name, avatar: 7, category: "My bots" },
+      201,
+    );
+    await post(
+      "/bots?conversation=" + id,
+      { op: "hello", person: "Alex" },
+      202,
+    );
+    return id;
+  };
+  plan.answer = (body) => [
+    {
+      text: said(body).includes("Say hello to Alex")
+        ? "Alex! Gardener here. What needs planting?"
+        : "Fine.",
+    },
+  ];
+  const gardener = await meet("Gardener");
+  const opened = await heard("Say hello to Alex");
+  assert.match(opened.instructions, /You are Gardener/);
+  assert.match(opened.instructions, /you speak first/);
+  assert.deepEqual(toolNames(opened), []);
+  assert.equal(opened.input.length, 1, "no other chat goes along");
+  await idle();
+  await post(
+    "/send?conversation=" + gardener,
+    { id: randomUUID(), text: "Tomatoes, mostly." },
+    202,
+  );
+  const answered = JSON.stringify((await heard("Tomatoes, mostly.")).input);
+  assert.match(answered, /What needs planting\?.*Tomatoes, mostly/);
+  await idle();
+  // Its model can't be reached, so a plain line stands in for an error.
+  plan.out = true;
+  const quiet = await meet("Quiet");
+  await idle();
+  plan.out = false;
+  assert.deepEqual(
+    (
+      await query(
+        path,
+        "SELECT status,string_agg(value,'' ORDER BY seq) AS text FROM runs JOIN events ON run=id WHERE conversation=$1 AND kind='text' GROUP BY status",
+        [quiet],
+      )
+    ).map(({ status, text }) => ({ status, text })),
+    [{ status: "done", text: "Hi! What would you like help with?" }],
+  );
+  plan.answer = () => [{ text: "Fine." }];
+  console.log("A new bot wrote its own hello and remembered it");
 
   // Everything else a bot does by itself.
   const wall = new Date(Date.now() + 864e5).toISOString().slice(0, 16);

@@ -14,6 +14,7 @@ test("the catalog has local artwork or an explicit fallback", () => {
     "Pipedrive",
     "Splitwise",
     "Microsoft To Do",
+    "YNAB",
   ];
   const names = [...official, ...apps]
     .map(({ name }) => name)

@@ -34,7 +34,7 @@ export async function testChoice({
   const db = new Client({
     user: "postgres",
     host: "127.0.0.1",
-    port: 55443,
+    port: process.env.NATIVE_SMOKE === "1" ? 55448 : 55443,
     password: readFileSync(path + "password", "utf8"),
   });
   await db.connect();

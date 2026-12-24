@@ -4,6 +4,7 @@ import {
   action,
   describe,
   feeling,
+  fresh,
   presence,
   planFor,
   step,
@@ -192,4 +193,32 @@ test("a face shows only what its label says", () => {
     });
   assert.equal(plan("paused", "Team paused"), "asleep");
   assert.equal(plan("attention", "Quill couldn’t finish"), "stuck");
+});
+
+test("a bot waiting for an OK says so before anything else", () => {
+  const waiting = presence({ status: "running", approval: true });
+  assert.equal(waiting.signal, "review");
+  assert.equal(waiting.label, "Needs your OK");
+  assert.equal(feeling(waiting), undefined);
+});
+test("background replies and requests are news once, and muted bots stay quiet", () => {
+  const first = fresh(undefined, { updated: ["a"] }, ["main"], []);
+  assert.deepEqual(first.news, []);
+  const next = fresh(
+    first.now,
+    { updated: ["a", "b", "main", "m"], approvals: { c: "Send", m: "Send" } },
+    ["main"],
+    ["m"],
+  );
+  assert.deepEqual(next.news, ["b", "ok-c"]);
+  const again = fresh(
+    next.now,
+    { updated: ["b"], approvals: { c: "Send" } },
+    [],
+    [],
+  );
+  assert.deepEqual(again.news, []);
+  // Read, then something new arrives.
+  const read = fresh(again.now, {}, [], []);
+  assert.deepEqual(fresh(read.now, { updated: ["b"] }, [], []).news, ["b"]);
 });

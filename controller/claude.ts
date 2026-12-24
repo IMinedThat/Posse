@@ -267,7 +267,7 @@ export async function claudeTurn(
   write: (part: string) => void,
   extras: Extras = {},
 ) {
-  const { tools = [], doing = () => {} } = extras;
+  const { tools = [], doing = () => {}, outside } = extras;
   const { system, prompt, images } = conversation(messages);
   const args = answering(model, system, extras);
   const ready =
@@ -330,14 +330,15 @@ export async function claudeTurn(
     ) {
       const { name } = event.content_block;
       const tool = tools.find((t) => "mcp__posse__" + t.name === name);
+      if (/^Web(?:Search|Fetch)$/.test(name)) outside?.();
       doing(
         name === "WebSearch"
           ? "Searching the web…"
           : name === "WebFetch"
             ? "Opening the page…"
             : tool?.service
-              ? "Checking " + tool.service + "…"
-              : "Looking back in this chat…",
+              ? (tool.write ? "Using " : "Checking ") + tool.service + "…"
+              : (tool?.step ?? "Looking back in this chat…"),
       );
     }
     if (row.type === "stream_event" && part?.type === "text_delta") {

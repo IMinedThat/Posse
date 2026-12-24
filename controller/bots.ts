@@ -24,6 +24,7 @@ import {
 } from "./chatgpt.ts";
 import { claudeModels, claudeSignin, claudeSignout } from "./claude.ts";
 import { includedAuth } from "./providers.ts";
+import { isHello } from "./hello.ts";
 const valid = (s: unknown, n: number): s is string =>
   typeof s === "string" &&
   !!s.trim() &&
@@ -35,7 +36,8 @@ export async function roster() {
        latest.created,latest.preview
      FROM conversations c JOIN bots b ON c.bot=b.id CROSS JOIN roster_settings s
      LEFT JOIN LATERAL (
-       SELECT r.created, CASE WHEN r.restricted AND r.status<>'schedule' THEN 'Inbox message'
+       SELECT r.created, CASE WHEN ${isHello} THEN left((SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text'),120)
+         WHEN r.restricted AND r.status<>'schedule' THEN 'Inbox message'
          ELSE left(coalesce((SELECT string_agg(value,'' ORDER BY seq) FROM events
                              WHERE run=r.id AND kind='text'),r.prompt),120) END AS preview
        FROM runs r WHERE r.conversation=c.id AND r.round_id IS NULL AND r.side_id IS NULL
@@ -63,13 +65,25 @@ export async function roster() {
       .map(({ folders, workspace_id, welcomed, ...bot }) => bot),
     inactive: rows
       .filter((b) => b.lifecycle !== "active")
-      .map(({ id, name, lifecycle, generation, identity_revision }) => ({
-        id,
-        name,
-        lifecycle,
-        generation,
-        identity_revision,
-      })),
+      .map(
+        ({
+          id,
+          name,
+          avatar,
+          color,
+          lifecycle,
+          generation,
+          identity_revision,
+        }) => ({
+          id,
+          name,
+          avatar,
+          color,
+          lifecycle,
+          generation,
+          identity_revision,
+        }),
+      ),
     // A paused main bot keeps the role, but it isn't in the list to show.
     featured:
       rows.find((b) => b.id === b.featured && b.lifecycle === "active")?.id ??

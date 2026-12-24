@@ -1,0 +1,52 @@
+.call-review > .progress {
+  min-height: 0;
+  height: 44px;
+  overflow: clip;
+  overflow-clip-margin: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .call-review .face {
+    animation: call-look-in 0.42s cubic-bezier(0.3, 1.5, 0.5, 1);
+  }
+  .call-review .progress [role="status"] {
+    animation:
+      call-step-in 0.28s ease-out,
+      shimmer 2s linear infinite;
+  }
+}
+@keyframes call-look-in {
+  from {
+    opacity: 0;
+    scale: 0.4;
+  }
+}
+@keyframes call-step-in {
+  from {
+    opacity: 0;
+    translate: -5px 0;
+  }
+}
+.call-card .call-interrupted {
+  flex: none;
+  color: var(--ink-soft);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .call-card[data-follow-up] > button svg {
+    transition:
+      transform 220ms ease-out,
+      color 220ms ease-out;
+  }
+  .call-card[data-follow-up]:has(~ .call-review) > button svg {
+    transform: scale(1.15);
+    color: var(--ink-soft);
+  }
+  .call-card .call-words {
+    animation: call-transcript-in 160ms ease-out;
+  }
+}
+@keyframes call-transcript-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}

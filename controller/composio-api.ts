@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ConnectionError } from "./native.ts";
+import { ConnectionError, Unreachable } from "./native.ts";
 import { pinned } from "./remote.ts";
 import {
   field,
@@ -12,7 +12,9 @@ import {
 
 import type { Credential, Personal } from "./composio-login.ts";
 
-export type Linked = AppAccount & { user: string; remote: string };
+type Remote = { user: string; remote: string };
+// While someone signs in again, the new connection waits here.
+export type Linked = AppAccount & Remote & { next?: Remote };
 const session = "/tool_router/session";
 const checkId = (s: unknown): string => {
   if (typeof s !== "string" || !/^[-\w]{1,200}$/.test(s))
@@ -26,10 +28,32 @@ export async function transport(
   signal?: AbortSignal,
 ) {
   const deadline = AbortSignal.timeout(30000);
+  try {
+    return await exchange(
+      headers,
+      path,
+      signal ? AbortSignal.any([signal, deadline]) : deadline,
+      body,
+    );
+  } catch (error) {
+    if (error instanceof ConnectionError || signal?.aborted) throw error;
+    throw new Unreachable(
+      deadline.aborted
+        ? "Composio took too long to answer. Try again."
+        : "Couldn’t reach Composio. Check your internet connection and try again.",
+    );
+  }
+}
+async function exchange(
+  headers: Record<string, string>,
+  path: string,
+  signal: AbortSignal,
+  body?: object,
+) {
   const send = await pinned(new URL("https://backend.composio.dev"));
   const response = await send(
     "/api/v3.1" + path,
-    signal ? AbortSignal.any([signal, deadline]) : deadline,
+    signal,
     {
       ...headers,
       accept: "application/json",
@@ -38,11 +62,15 @@ export async function transport(
     body && JSON.stringify(body),
   );
   const status = response.statusCode!;
+  if (status >= 500) {
+    response.destroy();
+    throw new Unreachable("Composio is having trouble. Try again in a moment.");
+  }
   if (status < 200 || status >= 300) {
     response.destroy();
     throw new ConnectionError(
       status === 401
-        ? "Composio access expired or was refused. Reconnect in Connected apps."
+        ? "Composio no longer accepts this sign-in. Disconnect Composio in Marketplace, then sign in again."
         : status === 403
           ? "Check project permissions and the connected app’s access."
           : status === 429
@@ -253,6 +281,12 @@ const convert: Record<NonNullable<Field["as"]>, (text: string) => unknown> = {
     return new Date(text).toISOString().slice(0, 19) + "Z";
   },
   html: markup,
+  rows(text) {
+    const rows = text.split(/\r?\n/).map((r) => r.split("\t"));
+    if (rows.some((r) => r.length !== rows[0].length))
+      throw new ConnectionError("Use equally sized rows.");
+    return rows;
+  },
   page(text) {
     const [title, ...rest] = text.trim().split(/\r?\n/);
     return `<!DOCTYPE html><html><head>${markup(title).replace("<p>", "<title>").replace("</p>", "</title>")}</head><body>${markup(rest.join("\n") || title)}</body></html>`;
@@ -352,8 +386,12 @@ export function inputs(action: AppAction, args: Record<string, unknown>) {
     const { as, into } = field(action, key);
     place(params, into ?? key, as ? convert[as](value.trim()) : value);
   }
-  const start = values.start_datetime ?? values.time_min,
-    end = values.end_datetime ?? values.time_max;
+  // An event that only has a start, such as a Zoom meeting, has no order.
+  const start =
+      values.start_datetime ??
+      values.time_min ??
+      (values.end_time && values.start_time),
+    end = values.end_datetime ?? values.time_max ?? values.end_time;
   if (
     start &&
     (![start, end].every((t) => /T.*(?:Z|[+-]\d\d:\d\d)$/.test(t)) ||
@@ -435,11 +473,28 @@ export function combined(actions: AppAction[]) {
     },
   };
 }
+// How long a change waits for an answer. A whole reply gets five minutes.
+const patience = 180000;
+const unanswered = {
+  declined: "Not approved. Do not retry this action.",
+  late: "Not approved: nobody answered in time, so nothing was changed. Do not retry it now. Say they can ask again.",
+};
 export class Approvals {
   pending = new Map<
     string,
-    { bot: string; review: Review; finish: (allow: boolean) => void }
+    {
+      bot: string;
+      review: Review;
+      finish: (answer: "yes" | keyof typeof unanswered) => void;
+    }
   >();
+  constructor(private time = patience) {}
+  // Which bots are waiting, so their rows can say so from any chat.
+  waiting() {
+    return Object.fromEntries(
+      [...this.pending.values()].map((p) => [p.bot, p.review.title]),
+    );
+  }
   find(bot: string) {
     return [...this.pending.values()].find((p) => p.bot === bot)?.review;
   }
@@ -447,22 +502,19 @@ export class Approvals {
     const p = this.pending.get(id);
     if (!p || p.bot !== bot)
       throw new ConnectionError("This request has expired.");
-    p.finish(allow === true);
+    p.finish(allow === true ? "yes" : "declined");
   }
   wait(bot: string, review: Review, signal: AbortSignal) {
     signal.throwIfAborted();
     return new Promise<void>((resolve, reject) => {
-      const cancel = () => finish(false);
-      const timer = setTimeout(cancel, 90000);
-      const finish = (allow: boolean) => {
+      const cancel = () => finish("declined");
+      const timer = setTimeout(() => finish("late"), this.time);
+      const finish = (answer: "yes" | keyof typeof unanswered) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", cancel);
         this.pending.delete(review.id);
-        if (allow) resolve();
-        else
-          reject(
-            new ConnectionError("Not approved. Do not retry this action."),
-          );
+        if (answer === "yes") resolve();
+        else reject(new ConnectionError(unanswered[answer]));
       };
       this.pending.set(review.id, { bot, review, finish });
       signal.addEventListener("abort", cancel, { once: true });

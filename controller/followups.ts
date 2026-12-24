@@ -1,5 +1,6 @@
 import { patterns, dismissPattern } from "./patterns.ts";
 import { pool, transaction } from "./database.ts";
+import { separately } from "./separately.ts";
 import { included, includedAuth } from "./providers.ts";
 import { plain } from "./routines.ts";
 import type { PoolClient } from "pg";
@@ -79,54 +80,58 @@ export async function drain(
   const pending = await pool.query(
     "SELECT DISTINCT conversation FROM followups WHERE NOT blocked",
   );
-  for (const { conversation } of pending.rows)
-    await transaction(async (c) => {
-      const bot = (
-        await c.query(
-          "SELECT c.generation,b.identity_revision,b.auth FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.id=$1 AND c.lifecycle='active' FOR UPDATE SKIP LOCKED",
-          [conversation],
-        )
-      ).rows[0];
-      if (!bot) return;
-      const item = (
-        await c.query(
-          "SELECT * FROM followups WHERE conversation=$1 ORDER BY created LIMIT 1 FOR UPDATE",
-          [conversation],
-        )
-      ).rows[0];
-      if (!item || item.blocked) return;
-      if (
-        (
+  await separately(
+    pending.rows,
+    ({ conversation }) =>
+      transaction(async (c) => {
+        const bot = (
           await c.query(
-            "SELECT FROM runs WHERE conversation=$1 AND status IN ('queued','running','review','writing','coordinating')",
+            "SELECT c.generation,b.identity_revision,b.auth FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.id=$1 AND c.lifecycle='active' FOR UPDATE SKIP LOCKED",
             [conversation],
           )
-        ).rowCount
-      )
-        return;
-      if (
-        !included(bot.auth) ||
-        bot.generation !== item.generation ||
-        bot.identity_revision !== item.revision ||
-        Date.now() - item.created.getTime() > 3600000
-      ) {
-        await c.query(
-          "UPDATE followups SET blocked=true WHERE conversation=$1",
-          [conversation],
-        );
-        return;
-      }
-      if (
-        (await enqueue(
-          c,
-          item.id,
-          item.prompt,
-          conversation,
-          item.generation,
-          undefined,
-          item.revision,
-        )) === 202
-      )
-        await c.query("DELETE FROM followups WHERE id=$1", [item.id]);
-    });
+        ).rows[0];
+        if (!bot) return;
+        const item = (
+          await c.query(
+            "SELECT * FROM followups WHERE conversation=$1 ORDER BY created LIMIT 1 FOR UPDATE",
+            [conversation],
+          )
+        ).rows[0];
+        if (!item || item.blocked) return;
+        if (
+          (
+            await c.query(
+              "SELECT FROM runs WHERE conversation=$1 AND status IN ('queued','running','review','writing','coordinating')",
+              [conversation],
+            )
+          ).rowCount
+        )
+          return;
+        if (
+          !included(bot.auth) ||
+          bot.generation !== item.generation ||
+          bot.identity_revision !== item.revision ||
+          Date.now() - item.created.getTime() > 3600000
+        ) {
+          await c.query(
+            "UPDATE followups SET blocked=true WHERE conversation=$1",
+            [conversation],
+          );
+          return;
+        }
+        if (
+          (await enqueue(
+            c,
+            item.id,
+            item.prompt,
+            conversation,
+            item.generation,
+            undefined,
+            item.revision,
+          )) === 202
+        )
+          await c.query("DELETE FROM followups WHERE id=$1", [item.id]);
+      }),
+    "Queued messages",
+  );
 }

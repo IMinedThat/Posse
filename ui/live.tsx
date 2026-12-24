@@ -16,14 +16,31 @@ import { TeamNote, type TeamWork } from "./team.tsx";
 import { publish } from "./notifications.tsx";
 import {
   cloneElement,
+  memo,
   useEffect,
+  useImperativeHandle,
   useState,
   useRef,
   type ReactElement,
+  type Ref,
+  type RefObject,
 } from "react";
 import type { FaceProps } from "./avatar.tsx";
 import { modelName } from "./bots.tsx";
 import { ModelMark } from "./model-picker.tsx";
+import {
+  absorb,
+  blank,
+  firstShown,
+  type Identity,
+  keep,
+  type Message,
+  type Model,
+  page,
+  recall,
+  type Row,
+} from "./thread.ts";
+export type { Identity } from "./thread.ts";
 const controller = document.querySelector<HTMLMetaElement>(
   "meta[name=local-controller]",
 );
@@ -34,17 +51,6 @@ if (live && location.hash) {
   sessionStorage.setItem("workspace", location.hash.slice(1));
   history.replaceState(null, "", "/");
 }
-export type Identity = {
-  name: string;
-  avatar: number;
-  role_label?: string;
-  color?: string | null;
-  instructions: string;
-  auto_team?: boolean;
-  auto_model?: boolean;
-  economy?: boolean;
-  revision: number;
-};
 const notices: Record<string, string> = {
   done: "Reply ready",
   review: "Review needed",
@@ -54,144 +60,39 @@ const notices: Record<string, string> = {
   written: "File saved",
   expired: "Review expired",
 };
-type Model = { id: string; label: string; installed: boolean };
-type Row = {
-  created?: string;
-  source?: string;
-  seq: number;
-  kind: string;
-  run: string;
-  value: string;
-};
-type Message = {
-  created?: string;
-  // What was chosen to answer it.
-  source?: { auth: string; model: string };
-  computer?: string;
-  receipt?: string;
-  usageAlert?: string;
-  ticket?: number;
-  id: string;
-  prompt: string;
-  text: string;
-  status: string;
-  detail: string;
-  // Where it starts, where the answer starts and where it ended.
-  from: number;
-  answered?: number;
-  ended?: number;
-  // A finished voice call, kept as one line.
-  call?: Spoken;
-  // Asked for on a call, so the person never typed it.
-  spoken?: boolean;
-  attached?: { id: string; name: string }[];
-};
 const busy = (status: string) =>
   ["working", "delegating", "review", "tool", "approval", "writing"].includes(
     status,
   );
-// Events that leave a turn unfinished. Anything else is worth marking as read.
-const progress = new Set([
-  "user",
-  "text",
-  "call",
-  "spoken",
-  "attached",
-  "reviewing",
-  "tool",
-  "computer",
-  "receipt",
-  "delegating",
-  "review",
-  "fileReview",
-  "approval",
-  "writing",
-]);
-function reduce(rows: Row[]) {
-  const turns = new Map<string, Message>();
-  for (const e of rows) {
-    if (e.kind === "user")
-      turns.set(e.run, {
-        id: e.run,
-        created: e.created,
-        source: e.source ? JSON.parse(e.source) : undefined,
-        from: e.seq,
-        prompt: e.value,
-        text: "",
-        status: "working",
-        detail: "",
-      });
-    const m = turns.get(e.run);
-    if (!m) continue;
-    if (!progress.has(e.kind)) m.ended = e.seq;
-    if (e.kind === "text") {
-      m.answered ??= e.seq;
-      m.text += e.value;
-      // The step that gathered material is over once the reply begins.
-      if (["tool", "delegating"].includes(m.status)) m.status = "working";
-    } else if (e.kind === "computer") {
-      m.computer = e.value;
-      m.detail = "Connecting to the desktop…";
-      m.status = "tool";
-    } else if (e.kind === "call") {
-      m.call = JSON.parse(e.value);
-      m.status = "reviewing";
-      m.detail ||= "Listening back";
-    } else if (e.kind === "spoken") m.spoken = true;
-    else if (e.kind === "attached") m.attached = JSON.parse(e.value);
-    else if (e.kind === "receipt") m.receipt = e.value;
-    else if (e.kind === "usageAlert") m.usageAlert = e.value;
-    else if (e.kind !== "user") {
-      if (e.kind === "fileReview") m.ticket = e.seq;
-      m.status = e.kind === "fileReview" ? "review" : e.kind;
-      m.detail = e.value;
-    }
-  }
-  return [...turns.values()];
-}
-export function useChat(conversation: string, muted = false) {
+export function useChat(conversation: string, muted = false, name = "") {
   const mutedRef = useRef(muted);
+  const nameRef = useRef(name);
+  nameRef.current = name;
   useEffect(() => {
     mutedRef.current = muted;
   }, [muted]);
-  const [identity, identify] = useState<Identity>();
+  const [thread, set] = useState(() => recall(conversation));
+  const { identity, files, profile, thinking, messages } = thread;
   const [alert, notify] = useState("");
   const [refreshing, refresh] = useState(false);
   const [catalogMessage, setCatalogMessage] = useState("");
   const scope = "?conversation=" + conversation;
-  const [files, grant] = useState<{ enabled: boolean; revision: number }>();
-  const [profile, bind] = useState<{
-    generation: number;
-    engine: string;
-    model?: string;
-    provider?: string;
-    auth?: string;
-    remote?: string;
-    options?: Model[];
-  }>();
-  // How long its model thinks. Empty is the model's own choice.
-  const [thinking, think] = useState<{
-    effort?: string | null;
-    cyber?: string | null;
-  }>({});
-  const [rows, set] = useState<Row[]>([]),
-    [online, connect] = useState(false),
+  const [online, connect] = useState(false),
     [error, fail] = useState(""),
     [sending, pending] = useState(false);
   const [previous, remember] = useState(conversation);
   if (previous !== conversation) {
     remember(conversation);
-    set([]);
-    identify(undefined);
-    bind(undefined);
-    grant(undefined);
-    think({});
+    set(recall(conversation));
     notify("");
     connect(false);
     fail("");
     pending(false);
     setCatalogMessage("");
   }
+  useEffect(() => {
+    if (conversation) keep(conversation, thread);
+  }, [conversation, thread]);
   const headers = {
     "X-Posse-Protocol": "3",
     authorization:
@@ -201,7 +102,7 @@ export function useChat(conversation: string, muted = false) {
     if (!live || !conversation) return;
     const abort = new AbortController();
     let synced = false;
-    let cursor = legacy ? 0 : -1;
+    let cursor = Math.max(legacy ? 0 : -1, recall(conversation).cursor);
     const calls = new Set<string>();
     async function stream() {
       while (!abort.signal.aborted) {
@@ -230,10 +131,7 @@ export function useChat(conversation: string, muted = false) {
             cursor = -1;
             synced = false;
             connect(false);
-            set([]);
-            identify(undefined);
-            bind(undefined);
-            grant(undefined);
+            set(blank);
             continue;
           }
           if (res.status === 401) {
@@ -272,6 +170,7 @@ export function useChat(conversation: string, muted = false) {
                 synced = true;
                 continue;
               }
+              row.seq = Number(row.seq);
               if (row.seq > cursor) {
                 // A call reviewed without a message is no news.
                 if (row.kind === "call") calls.add(row.run);
@@ -279,7 +178,17 @@ export function useChat(conversation: string, muted = false) {
                 const news =
                   notices[row.kind] &&
                   !(row.kind === "done" && calls.has(row.run));
-                if (synced && !mutedRef.current && news) void publish(row.run);
+                if (synced && !mutedRef.current && news)
+                  void publish(
+                    row.run,
+                    nameRef.current
+                      ? {
+                          bot: conversation,
+                          name: nameRef.current,
+                          event: row.kind,
+                        }
+                      : undefined,
+                  );
                 if (
                   synced &&
                   (news ||
@@ -293,33 +202,11 @@ export function useChat(conversation: string, muted = false) {
                     ].includes(row.kind))
                 )
                   notify(mutedRef.current ? "" : (notices[row.kind] ?? ""));
-                if (row.kind === "identity")
-                  identify({ ...JSON.parse(row.value), revision: row.seq });
-                else if (row.kind === "engine") {
-                  const current = row.options
-                    ? JSON.parse(row.value)
-                    : { engine: row.value };
-                  bind({
-                    generation: row.seq,
-                    engine: current.engine,
-                    auth: current.auth,
-                    remote: current.remote,
-                    model: current.model,
-                    options: row.options,
-                    provider: row.provider,
-                  });
-                } else if (row.kind === "effort") think(JSON.parse(row.value));
-                else if (row.kind === "permission")
-                  grant({ enabled: row.value === "true", revision: row.seq });
-                else batch.push(row);
+                batch.push(row);
                 cursor = row.seq;
               }
             }
-            if (batch.length)
-              set((old) => {
-                const reset = batch.findLastIndex((e) => e.kind === "reset");
-                return reset < 0 ? [...old, ...batch] : batch.slice(reset + 1);
-              });
+            if (batch.length) set((old) => absorb(old, batch));
             if (synced) connect(true);
           }
         } catch {
@@ -337,7 +224,6 @@ export function useChat(conversation: string, muted = false) {
     void stream();
     return () => abort.abort();
   }, [conversation]);
-  const messages = reduce(rows);
   // A schedule can be confirmed while a reply is still going. The reply stays
   // current, in the same order the controller uses.
   const last = messages.findLast((m) => busy(m.status)) ?? messages.at(-1);
@@ -348,7 +234,9 @@ export function useChat(conversation: string, muted = false) {
       const result = await fetch("/models" + scope, { headers });
       if (!result.ok) throw Error();
       const options: Model[] = await result.json();
-      bind((old) => old && { ...old, options });
+      set((old) =>
+        old.profile ? { ...old, profile: { ...old.profile, options } } : old,
+      );
       setCatalogMessage(
         options.filter((m) => m.installed).length + " installed",
       );
@@ -503,7 +391,7 @@ export function useChat(conversation: string, muted = false) {
     post,
     last,
     // How far this chat can be marked as read.
-    settled: Number(rows.findLast((r) => !progress.has(r.kind))?.seq ?? 0),
+    settled: thread.settled,
     download,
     busy: last && busy(last.status),
   };
@@ -605,8 +493,10 @@ function Progress({
     </div>
   );
 }
-// After a call the bot looks up, goes back over it, and either writes or shows
-// that it has nothing to add before it leaves.
+// Naming a call in the background needs no progress indicator.
+export const preparingFollowUp = (turn?: Message) =>
+  turn?.call?.followUp && turn.status === "reviewing";
+
 function CallReview({
   turn,
   avatar,
@@ -614,55 +504,254 @@ function CallReview({
   turn: Message;
   avatar: ReactElement<FaceProps>;
 }) {
-  const reviewing = turn.status === "reviewing";
-  const [step, show] = useState(reviewing ? "busy" : "gone");
-  const [was, note] = useState(reviewing);
-  if (was !== reviewing) {
-    note(reviewing);
-    show(reviewing ? "busy" : turn.text ? "gone" : "settled");
-  }
-  useEffect(() => {
-    if (step !== "settled" && step !== "leaving") return;
-    const timer = setTimeout(
-      () => show(step === "settled" ? "leaving" : "gone"),
-      step === "settled" ? 2000 : 320,
-    );
-    return () => clearTimeout(timer);
-  }, [step]);
-  if (step === "gone") return null;
-  const label = step === "busy" ? turn.detail : "Nothing left to do";
+  if (!preparingFollowUp(turn)) return null;
   return (
-    <div className="call-review" data-step={step}>
+    <div className="call-review">
       <div className="progress">
         {cloneElement(avatar, {
-          signal: step === "busy" ? "working" : "",
+          signal: "working",
           feeling: undefined,
           thinking: false,
-          succeeded: true,
+          succeeded: false,
           unread: false,
         })}
-        <span key={label} role="status">
-          {label}
+        <span key={turn.detail} role="status">
+          {turn.detail}
         </span>
       </div>
     </div>
   );
 }
-function Teammates({
-  turn,
-  teams,
+type Actions = Pick<
+  Parameters<typeof Conversation>[0],
+  "quote" | "reuse" | "branch" | "routine" | "watch" | "library" | "schedule"
+> & { pin: (id: string) => void; post: ReturnType<typeof useChat>["post"] };
+// One exchange. It redraws only when something about it changes, so typing and
+// a reply streaming in below leave the rest of a long chat alone.
+const Turn = memo(function Turn({
+  m,
+  act,
+  bot,
+  name,
+  time,
+  switched,
+  line,
+  team,
   work,
+  pinned,
+  can,
+  sending,
+  newest,
+  idle,
+  state,
+  avatar,
+  receipt,
 }: {
-  turn: string;
-  teams: Team[];
-  work: TeamWork;
+  m: Message;
+  act: RefObject<Actions>;
+  bot: string;
+  name: string;
+  time: boolean;
+  switched: boolean;
+  line?: "whole" | "reply";
+  team?: Team;
+  work?: TeamWork;
+  pinned: boolean;
+  // What the person may do with this message.
+  can: string;
+  sending: boolean;
+  newest: boolean;
+  idle: boolean;
+  // Only while it is being worked on.
+  state?: Presence;
+  avatar?: ReactElement<FaceProps>;
+  receipt?: ScheduleReceipt;
 }) {
-  const team = planFor(teams, turn);
-  return team ? <TeamNote key={team.id} {...{ team, work }} /> : null;
-}
+  return (
+    <div id={"turn-" + m.id} tabIndex={-1} className="turn">
+      {line === "whole" && <NewLine />}
+      {time && <ChatTime stamp={m.created} />}
+      {switched && (
+        <div className="switched">
+          <ModelMark brand={m.source!.auth} />
+          Now on{" "}
+          {m.source!.auth === "none" ? "Local AI" : modelName(m.source!.model)}
+        </div>
+      )}
+      {m.call ? (
+        <CallCard bot={bot} name={name} call={m.call} />
+      ) : m.spoken || !m.prompt ? null : (
+        <p className="mine">
+          {m.attached && <SentFiles bot={bot} files={m.attached} />}
+          {can.includes("schedule") &&
+            m.status === "done" &&
+            !m.prompt.trim().startsWith("/") && (
+              <button
+                className="repeat-prompt"
+                aria-label="Schedule this message"
+                title="Schedule this message"
+                onClick={() => act.current.routine?.(m.prompt)}
+              >
+                <Clock3 />
+              </button>
+            )}
+          {/^\/(save|file) /.test(m.prompt) ? (
+            <>
+              <span
+                className="command-type"
+                title={
+                  m.prompt.startsWith("/save ") ? "Library note" : "Text file"
+                }
+              >
+                <FileText />
+                <span>{m.prompt.slice(0, 6)}</span>
+              </span>
+              {m.prompt.slice(6)}
+            </>
+          ) : m.prompt.startsWith("> ") && m.prompt.includes("\n\n") ? (
+            <>
+              <span className="sent-quote">
+                {m.prompt.split("\n\n")[0].replace(/^> /gm, "")}
+              </span>
+              {m.prompt.slice(m.prompt.indexOf("\n\n") + 2)}
+            </>
+          ) : (
+            m.prompt
+          )}
+        </p>
+      )}
+      {line === "reply" && <NewLine />}
+      {team && work && <TeamNote key={team.id} {...{ team, work }} />}
+      {m.text && (
+        <ReplyBubble
+          message={m.id}
+          bot={bot}
+          branch={
+            can.includes("branch")
+              ? () => act.current.branch?.(m.id, m.text)
+              : undefined
+          }
+          pin={() => act.current.pin(m.id)}
+          pinned={pinned}
+          text={m.text}
+          complete={m.status === "done"}
+          quote={(text) => act.current.quote(text)}
+        />
+      )}
+      {can.includes("save") && m.status === "done" && m.text && (
+        <button
+          className="save-reply"
+          disabled={sending || can.includes("wait")}
+          onClick={() => act.current.post("propose", crypto.randomUUID(), m.id)}
+        >
+          Save as text file
+        </button>
+      )}
+      {m.usageAlert && <small role="status">{m.usageAlert}</small>}
+      {m.noted?.map((line) => (
+        <small className="noted" key={line}>
+          {line}
+        </small>
+      ))}
+      {m.receipt && (
+        <details className="tool-result">
+          <summary>{m.computer ? "Computer activity" : "What it did"}</summary>
+          <p>{m.receipt}</p>
+        </details>
+      )}
+      {m.computer && idle && (
+        <button
+          className="save-reply"
+          onClick={() => act.current.watch(m.computer === "shared")}
+        >
+          View computer
+        </button>
+      )}
+      {avatar && m.call && <CallReview turn={m} avatar={avatar} />}
+      {avatar && state && (
+        <Progress
+          turn={m}
+          state={state}
+          avatar={avatar}
+          watch={() => act.current.watch(m.computer === "shared")}
+        />
+      )}
+      {m.status === "schedule" && (
+        <ScheduleNote
+          // The note can arrive before the answer that allows Undo.
+          key={String(!!receipt)}
+          text={outcome(m.detail)}
+          receipt={receipt}
+          view={() => act.current.schedule.view()}
+          undone={() => act.current.schedule.undone()}
+        />
+      )}
+      {["written", "saved"].includes(m.status) && (
+        <div className="outcome">
+          <small>
+            {m.status === "written"
+              ? m.detail + " saved to Library"
+              : "Saved to Library"}
+          </small>
+          <button onClick={() => act.current.library()}>Open Library</button>
+        </div>
+      )}
+      {m.status === "review" && (
+        <div className="bubble" role="group" aria-label="Review needed">
+          <b>
+            {m.ticket
+              ? "Create Reply-" + m.ticket + ".txt in " + name + "’s Library?"
+              : "Save to " + name + "’s Library?"}
+          </b>
+          {m.ticket && (
+            <small>
+              Local text file · One-time approval · Expires in 5 minutes
+            </small>
+          )}
+          <div className="reply">{m.detail}</div>
+          <div className="actions">
+            <button
+              disabled={sending}
+              className="white"
+              onClick={() =>
+                m.ticket
+                  ? act.current.post("write", m.id, undefined, m.ticket)
+                  : act.current.post("saved", m.id)
+              }
+            >
+              Allow once
+            </button>
+            <button
+              disabled={sending}
+              onClick={() => act.current.post("denied", m.id)}
+            >
+              Deny
+            </button>
+          </div>
+        </div>
+      )}
+      {["interrupted", "expired", "cancelled", "denied", "error"].includes(
+        m.status,
+      ) &&
+        !(m.status === "cancelled" && team) && (
+          <div className="outcome">
+            <small>{m.detail}</small>
+            {can.includes("reuse") &&
+              newest &&
+              (["interrupted", "expired", "error"].includes(m.status) ||
+                // After you give the computer back, the bot can go on.
+                (m.status === "cancelled" && m.computer)) && (
+                <button onClick={() => act.current.reuse?.(m.prompt)}>
+                  Edit and try again
+                </button>
+              )}
+          </div>
+        )}
+    </div>
+  );
+});
 export function Conversation({
   welcome,
-  hello,
   fresh,
   reuse,
   branch,
@@ -678,10 +767,10 @@ export function Conversation({
   work,
   library,
   schedule,
+  wanted,
+  ref,
 }: {
   welcome?: React.ReactNode;
-  // Just created, so the bot opens the conversation.
-  hello?: boolean;
   fresh?: Fresh;
   reuse?: (prompt: string) => void;
   branch?: (id: string, text: string) => void;
@@ -699,7 +788,35 @@ export function Conversation({
   library: () => void;
   // The change made in this window, which is the only one it can still undo.
   schedule: { recent?: ScheduleReceipt; view: () => void; undone: () => void };
+  // A message someone is on their way to, which may be further back.
+  wanted?: string;
+  // Asks for older messages when the reader nears the top.
+  ref?: Ref<{ earlier: () => void }>;
 }) {
+  // Once the chat has arrived, its first message stays put as new ones come.
+  const [head, hold] = useState<string>();
+  const start = firstShown(chat.messages, head, wanted);
+  const first = chat.messages[start]?.id;
+  useEffect(() => {
+    if (chat.online && first !== head) hold(first);
+  }, [chat.online, first, head]);
+  function earlier() {
+    if (start) hold(chat.messages[Math.max(0, start - page)].id);
+  }
+  useImperativeHandle(ref, () => ({ earlier }));
+  // The latest callbacks, kept out of what decides whether a message redraws.
+  const act = useRef<Actions>(undefined!);
+  act.current = {
+    quote,
+    reuse,
+    branch,
+    routine,
+    watch,
+    library,
+    schedule,
+    pin: (id) => void pins.toggle(id),
+    post: chat.post,
+  };
   const switched = switches(chat.messages);
   return (
     <>
@@ -709,11 +826,6 @@ export function Conversation({
             {avatar}
             <strong>{chat.name}</strong>
           </div>
-          {hello && (
-            <p className="hello">
-              Hi, I’m {chat.name}. What would you like help with?
-            </p>
-          )}
           {chat.online &&
             (chat.unavailable ? (
               chat.local ? (
@@ -741,197 +853,68 @@ export function Conversation({
           {chat.online && (chat.local || !chat.unavailable) && welcome}
         </div>
       )}
-      {chat.messages.map((m, index) => (
-        <div key={m.id} id={"turn-" + m.id} tabIndex={-1} className="turn">
-          {fresh?.run === m.id && fresh.whole && <NewLine />}
-          {m.created &&
-            (!index ||
-              Date.parse(m.created) -
-                Date.parse(chat.messages[index - 1].created ?? "") >=
-                15 * 60_000) && <ChatTime stamp={m.created} />}
-          {switched.has(m.id) && (
-            <div className="switched">
-              <ModelMark brand={m.source!.auth} />
-              Now on{" "}
-              {m.source!.auth === "none"
-                ? "Local AI"
-                : modelName(m.source!.model)}
-            </div>
-          )}
-          {m.call ? (
-            <CallCard bot={chat.conversation} name={chat.name} call={m.call} />
-          ) : m.spoken ? null : (
-            <p className="mine">
-              {m.attached && (
-                <SentFiles bot={chat.conversation} files={m.attached} />
-              )}
-              {routine &&
-                m.status === "done" &&
-                !m.prompt.trim().startsWith("/") && (
-                  <button
-                    className="repeat-prompt"
-                    aria-label="Schedule this message"
-                    title="Schedule this message"
-                    onClick={() => routine(m.prompt)}
-                  >
-                    <Clock3 />
-                  </button>
-                )}
-              {/^\/(save|file) /.test(m.prompt) ? (
-                <>
-                  <span
-                    className="command-type"
-                    title={
-                      m.prompt.startsWith("/save ")
-                        ? "Library note"
-                        : "Text file"
-                    }
-                  >
-                    <FileText />
-                    <span>{m.prompt.slice(0, 6)}</span>
-                  </span>
-                  {m.prompt.slice(6)}
-                </>
-              ) : m.prompt.startsWith("> ") && m.prompt.includes("\n\n") ? (
-                <>
-                  <span className="sent-quote">
-                    {m.prompt.split("\n\n")[0].replace(/^> /gm, "")}
-                  </span>
-                  {m.prompt.slice(m.prompt.indexOf("\n\n") + 2)}
-                </>
-              ) : (
-                m.prompt
-              )}
-            </p>
-          )}
-          {fresh?.run === m.id && !fresh.whole && <NewLine />}
-          <Teammates turn={m.id} {...{ teams, work }} />
-          {m.text && (
-            <ReplyBubble
-              message={m.id}
-              bot={chat.conversation}
-              branch={branch ? () => branch(m.id, m.text) : undefined}
-              pin={() => void pins.toggle(m.id)}
-              pinned={pins.ids.has(m.id)}
-              text={m.text}
-              complete={m.status === "done"}
-              quote={quote}
-            />
-          )}
-          {chat.files?.enabled && m.status === "done" && m.text && (
-            <button
-              className="save-reply"
-              disabled={!chat.online || chat.sending || !!chat.busy}
-              onClick={() => chat.post("propose", crypto.randomUUID(), m.id)}
-            >
-              Save as text file
-            </button>
-          )}
-          {m.usageAlert && <small role="status">{m.usageAlert}</small>}
-          {m.receipt && (
-            <details className="tool-result">
-              <summary>
-                {m.computer ? "Computer activity" : "What it looked up"}
-              </summary>
-              <p>{m.receipt}</p>
-            </details>
-          )}
-          {m.computer && m === chat.last && !chat.busy && (
-            <button
-              className="save-reply"
-              onClick={() => watch(m.computer === "shared")}
-            >
-              View computer
-            </button>
-          )}
-          {m.call && <CallReview turn={m} avatar={avatar} />}
-          <Progress
-            turn={m}
-            state={
-              m === chat.last && current
-                ? current
-                : presence({ turn: m, online: chat.online })
+      {start > 0 && (
+        <button type="button" className="earlier" onClick={earlier}>
+          Show earlier messages
+        </button>
+      )}
+      {chat.messages.slice(start).map((m, n) => {
+        const before = chat.messages[start + n - 1];
+        const newest = m === chat.last;
+        const state =
+          newest && current
+            ? current
+            : presence({ turn: m, online: chat.online });
+        const active =
+          !!preparingFollowUp(m) ||
+          (!!state.signal && state.signal !== "review");
+        const team = planFor(teams, m.id);
+        return (
+          <Turn
+            key={m.id}
+            {...{ m, act, newest, team }}
+            bot={chat.conversation}
+            name={chat.name}
+            state={active ? state : undefined}
+            avatar={active ? avatar : undefined}
+            work={team && work}
+            time={
+              !!m.created &&
+              (!before ||
+                Date.parse(m.created) - Date.parse(before.created ?? "") >=
+                  15 * 60_000)
             }
-            avatar={avatar}
-            watch={() => watch(m.computer === "shared")}
+            switched={switched.has(m.id)}
+            line={
+              fresh?.run === m.id
+                ? fresh.whole
+                  ? "whole"
+                  : "reply"
+                : undefined
+            }
+            pinned={pins.ids.has(m.id)}
+            can={
+              // A hello is only something to read and answer.
+              m.hello
+                ? ""
+                : (branch ? "branch " : "") +
+                  (routine ? "schedule " : "") +
+                  (reuse ? "reuse " : "") +
+                  (chat.files?.enabled ? "save " : "") +
+                  (chat.files?.enabled && (!chat.online || chat.busy)
+                    ? "wait "
+                    : "")
+            }
+            sending={
+              chat.sending && (m.status === "review" || !!chat.files?.enabled)
+            }
+            idle={newest && !chat.busy}
+            receipt={
+              schedule.recent?.run === m.id ? schedule.recent : undefined
+            }
           />
-          {m.status === "schedule" && (
-            <ScheduleNote
-              // The note can arrive before the answer that allows Undo.
-              key={String(schedule.recent?.run === m.id)}
-              text={outcome(m.detail)}
-              receipt={
-                schedule.recent?.run === m.id ? schedule.recent : undefined
-              }
-              view={schedule.view}
-              undone={schedule.undone}
-            />
-          )}
-          {["written", "saved"].includes(m.status) && (
-            <div className="outcome">
-              <small>
-                {m.status === "written"
-                  ? m.detail + " saved to Library"
-                  : "Saved to Library"}
-              </small>
-              <button onClick={library}>Open Library</button>
-            </div>
-          )}
-          {m.status === "review" && (
-            <div className="bubble" role="group" aria-label="Review needed">
-              <b>
-                {m.ticket
-                  ? "Create Reply-" +
-                    m.ticket +
-                    ".txt in " +
-                    chat.name +
-                    "’s Library?"
-                  : "Save to " + chat.name + "’s Library?"}
-              </b>
-              {m.ticket && (
-                <small>
-                  Local text file · One-time approval · Expires in 5 minutes
-                </small>
-              )}
-              <div className="reply">{m.detail}</div>
-              <div className="actions">
-                <button
-                  disabled={chat.sending}
-                  className="white"
-                  onClick={() =>
-                    m.ticket
-                      ? chat.post("write", m.id, undefined, m.ticket)
-                      : chat.post("saved", m.id)
-                  }
-                >
-                  Allow once
-                </button>
-                <button
-                  disabled={chat.sending}
-                  onClick={() => chat.post("denied", m.id)}
-                >
-                  Deny
-                </button>
-              </div>
-            </div>
-          )}
-          {["interrupted", "expired", "cancelled", "denied", "error"].includes(
-            m.status,
-          ) &&
-            !(m.status === "cancelled" && planFor(teams, m.id)) && (
-              <div className="outcome">
-                <small>{m.detail}</small>
-                {reuse &&
-                  m === chat.last &&
-                  ["interrupted", "expired", "error"].includes(m.status) && (
-                    <button onClick={() => reuse(m.prompt)}>
-                      Edit and try again
-                    </button>
-                  )}
-              </div>
-            )}
-        </div>
-      ))}
+        );
+      })}
       {chat.error && <small role="alert">{chat.error}</small>}
     </>
   );

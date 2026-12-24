@@ -11,7 +11,7 @@ slack-icon, dropbox, microsoft-onedrive, box, asana-icon, monday-icon, salesforc
 Simple Icons contributors, CC0 1.0
 https://github.com/simple-icons/simple-icons/tree/16.41.0/icons
 googledocs.svg, googlesheets.svg, googleslides.svg, calendly.svg, grafana.svg, wolfram.svg (Wolfram supplies Facts and math), anthropic.svg, googlegemini.svg, qwen.svg, elevenlabs.svg, deepgram.svg
-googletasks.svg, googlemeet.svg, zoom.svg, trello.svg, jira.svg, confluence.svg, clickup.svg, hubspot.svg, stripe.svg, quickbooks.svg, mailchimp.svg, googlesearchconsole.svg, ticktick.svg, supabase.svg
+googleclassroom.svg, googletasks.svg, googlemeet.svg, zoom.svg, trello.svg, jira.svg, confluence.svg, clickup.svg, hubspot.svg, stripe.svg, quickbooks.svg, mailchimp.svg, googlesearchconsole.svg, ticktick.svg, supabase.svg
 https://github.com/simple-icons/simple-icons/tree/10.4.0/icons
 microsoftoutlook.svg, microsoftteams.svg, microsoftexcel.svg, microsoftonenote.svg
 https://github.com/simple-icons/simple-icons/blob/13.0.0/icons/canva.svg

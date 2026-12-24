@@ -35,11 +35,22 @@ test("real requests become jobs, and talk stays talk", () => {
     "Make sure you drink water.",
     "I wrote an email yesterday.",
     "I need a break.",
+    "I need a minute to find my notes.",
+    "Do me a favor.",
+    "Do the math: 12 times 9.",
+    "Summarize it out loud for me.",
     "My plan is to leave on Friday.",
     "Tell me a bit about Lisbon.",
     "Great, thanks. Bye.",
   ])
     assert.equal(rules.jobRequest(text), undefined, text);
+});
+test("a favor with a task in it is still a task", () => {
+  assert.equal(
+    rules.jobRequest("Do me a favor and write a packing list for Lisbon.")
+      ?.label,
+    "packing list for Lisbon",
+  );
 });
 test("work for later waits, and a follow-up needs earlier work", () => {
   const job = rules.jobRequest(
@@ -150,7 +161,7 @@ test("the review names the call and lists only what is owed", () => {
   assert.equal(rules.owed(nothing), "");
   assert.equal(
     rules.owed({ ...nothing, cut: false, going: ["packing list", "email"] }),
-    "I’m still working on the packing list and email. I’ll post them here.",
+    "Still in progress when the call ended: packing list and email.",
   );
   assert.match(
     rules.owed({ ...nothing, missed: ["Don't forget the numbers slide."] }),
@@ -293,4 +304,64 @@ test("the Mac window asks for the microphone however it is opened", () => {
   );
   assert(window);
   for (const app of apps) assert.equal(app, window);
+});
+
+test("a review separates unanswered speech, missed requests and existing jobs", () => {
+  const person = (value: string, handled = true) => ({
+    speaker: "person",
+    value,
+    handled,
+  });
+  const bot = { speaker: "bot", value: "Okay.", handled: true };
+  const quiet = { tasks: [], missed: [] };
+  assert.deepEqual(rules.followUps([], []), quiet);
+  assert.deepEqual(
+    rules.followUps(
+      [person("What time is it?"), bot, person("Thanks, bye.")],
+      [],
+    ),
+    quiet,
+  );
+  assert.deepEqual(
+    rules.followUps([person("Can you call my mom?", false)], []),
+    quiet,
+  );
+  const pending = "After this call, write a shopping list.";
+  assert.deepEqual(
+    rules.followUps([person(pending, false)], [{ prompt: pending }]),
+    quiet,
+  );
+  for (const value of [
+    "Write a list.",
+    "Send me a packing list.",
+    "Could you help me with this?",
+  ])
+    assert.deepEqual(rules.followUps([person(value, false), bot], []), {
+      tasks: [],
+      missed: [value],
+    });
+  const put = "After we hang up, put that in the chat.";
+  assert.deepEqual(rules.followUps([person(put), bot], []), {
+    tasks: [],
+    missed: [put],
+  });
+  const wish = person("After this call, say hello in the chat.");
+  const question = "Where is Madrid?";
+  assert.deepEqual(
+    rules.followUps([wish, bot, wish, bot, person(question, false)], []),
+    { tasks: ["say hello", question], missed: [] },
+  );
+  assert.deepEqual(
+    rules.followUps(
+      ["one", "two", "three", "four"].map((x) =>
+        person("After this call, say " + x),
+      ),
+      [],
+    ),
+    { tasks: ["say two", "say three", "say four"], missed: ["say one"] },
+  );
+  assert.match(
+    rules.owed({ cut: true, going: [], failed: ["the itinerary"], missed: [] }),
+    /^The call cut off\.\n\nI couldn’t finish the itinerary/,
+  );
 });

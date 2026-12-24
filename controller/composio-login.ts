@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { ConnectionError } from "./native.ts";
+import { ConnectionError, Unreachable } from "./native.ts";
 
 export type Personal = {
   token: string;
@@ -23,6 +23,8 @@ type Pending = {
   verifier: string;
   expires: number;
   next: number;
+  // Kept once received, because the browser approval may only be read once.
+  token?: string;
   choice?: { token: string; organizations: Organization[] };
 };
 const invalid = () =>
@@ -103,20 +105,23 @@ export class PersonalLogin {
         if (org !== undefined) throw invalid();
         if (p.next > this.now()) return;
         p.next = this.now() + 5000;
-        const data = await this.send(
-          { "x-cli-session-secret": p.verifier },
-          "/cli/get-session?id=" + p.id,
-        );
-        current();
-        if (data.id !== p.id || data.code !== p.code) throw invalid();
-        if (data.status === "pending") return;
-        const token = data.api_key;
-        if (
-          data.status !== "linked" ||
-          typeof token !== "string" ||
-          !/^uak_[\w.-]{10,500}$/.test(token)
-        )
-          throw invalid();
+        if (!p.token) {
+          const data = await this.send(
+            { "x-cli-session-secret": p.verifier },
+            "/cli/get-session?id=" + p.id,
+          );
+          current();
+          if (data.id !== p.id || data.code !== p.code) throw invalid();
+          if (data.status === "pending") return;
+          if (
+            data.status !== "linked" ||
+            typeof data.api_key !== "string" ||
+            !/^uak_[\w.-]{10,500}$/.test(data.api_key)
+          )
+            throw invalid();
+          p.token = data.api_key as string;
+        }
+        const token = p.token;
         const organizations: Organization[] = [];
         let cursor = "";
         do {
@@ -176,6 +181,11 @@ export class PersonalLogin {
         name: selected.name,
       };
     } catch (error) {
+      // A dropped connection says nothing about the sign-in, so keep waiting.
+      if (error instanceof Unreachable && this.pending === p) {
+        if (org) throw error;
+        return;
+      }
       this.cancel(attempt);
       throw error instanceof ConnectionError ? error : invalid();
     }

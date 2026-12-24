@@ -121,7 +121,9 @@ export async function settings({ page, click, request, path }) {
       button: "right",
     });
     await page.getByRole("menuitem", { name: "Delete bot" }).click();
-    await dialog.getByText(/Stop this reply|active work first/).waitFor();
+    await dialog
+      .getByText(/also stops its current reply|active work first/)
+      .waitFor();
     await shot("delete-active");
     await click("Cancel");
     await db.query("UPDATE runs SET status='done' WHERE id=$1", [work]);
@@ -249,7 +251,10 @@ export async function settings({ page, click, request, path }) {
 
     // Phone width and large text.
     await page.setViewportSize({ width: 390, height: 844 });
-    await click("Hide details");
+    // The details step aside by themselves in a narrow window.
+    await page
+      .getByRole("button", { name: "Hide details" })
+      .waitFor({ state: "detached" });
     await click("More");
     await page.getByRole("menuitem", { name: "Details" }).click();
     await click("Bot settings");

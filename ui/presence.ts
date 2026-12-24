@@ -146,6 +146,7 @@ export function presence({
   team,
   status,
   failed,
+  approval,
   group,
   online = true,
 }: {
@@ -157,6 +158,8 @@ export function presence({
   status?: string;
   // Its latest reply ended this way and nobody has opened the chat since.
   failed?: string;
+  // It wants to change something and waits for an OK.
+  approval?: boolean;
   group?: boolean;
   online?: boolean;
 }): Presence {
@@ -167,6 +170,7 @@ export function presence({
     label,
     stale: !online,
   });
+  if (approval) return show("review", "Needs your OK");
   switch (state) {
     case "review":
       return show("review", "Review needed");
@@ -200,9 +204,10 @@ export function presence({
   return group ? show("working", "Working in a group") : show("", "");
 }
 
+const asking = new Set(["Review needed", "Needs your OK"]);
 // Read from the label, so the face never says something the words don't.
 export function feeling({ signal, label }: Presence): Feeling | undefined {
-  if (signal === "review" && label !== "Review needed") return "stuck";
+  if (signal === "review" && !asking.has(label)) return "stuck";
   if (label === "Team paused") return "asleep";
   if (label === "Writing a reply") return "writing";
 }
@@ -212,3 +217,25 @@ export function describe({ label, stale }: Presence) {
   return stale && label ? "Reconnecting · last seen " + lower(label) : label;
 }
 const lower = (s: string) => s[0].toLowerCase() + s.slice(1);
+
+// Which bots have something new since the last look. The first look only
+// remembers, so opening Posse never repeats old news.
+export function fresh(
+  before: Set<string> | undefined,
+  { updated = [], approvals = {} }: News,
+  streamed: string[],
+  muted: string[],
+) {
+  const now = new Set([
+    // Chats with an open stream announce their own replies.
+    ...updated.filter((bot) => !streamed.includes(bot)),
+    ...Object.keys(approvals).map((bot) => "ok-" + bot),
+  ]);
+  const news = !before
+    ? []
+    : [...now].filter(
+        (tag) => !before.has(tag) && !muted.includes(tag.replace(/^ok-/, "")),
+      );
+  return { now, news };
+}
+export type News = { updated?: string[]; approvals?: Record<string, string> };

@@ -1,3 +1,4 @@
+import { wallNow, when } from "./when.ts";
 export type Proposal = {
   prompt: string;
   days: number[];
@@ -8,111 +9,169 @@ export type Proposal = {
   until_day?: string;
   zone?: string;
   problem?: string;
+  // "Remind me to…": said back when it is due, without asking a model.
+  reminder?: boolean;
 };
 const names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 // "9 p.m." means 9 pm. Speech recognition writes it with the dots.
 const plainTime = (text: string) =>
   text.replace(/(\d)\s*([ap])\.\s?m\b\.?/gi, "$1 $2m");
-export function propose(text: string, prior?: Proposal): Proposal | undefined {
-  let s = plainTime(text)
-    .trim()
-    .replace(/^(?:hey[,!]?\s+)?(?:please\s+)?(?:can you\s+)?/i, "");
-  if (/^(?:["“‘'`]|explain |how |do not |don.t |never |show me how )/i.test(s))
+const manners =
+  /^(?:(?:hey|hi|ok|okay|so|also|and)\b[,!]?\s+)?(?:please\s+)?(?:(?:can|could|would|will) you\s+|i(?:['’]d| would) like you to\s+|i (?:want|need) you to\s+)?(?:please\s+)?/i;
+// What a request to do something starts with.
+const orders =
+  /^(?:please |then |just |also |always )*(?:remind|tell|give|send|get|show|write|draft|make|create|prepare|plan|list|summari[sz]e|check|review|look|find|search|read|watch|track|monitor|compare|collect|gather|report|update|message|text|email|e-mail|mail|post|ask|have|let|call|ring|phone|wake|nudge|ping|greet|say|wish|suggest|recommend|pick|choose|propose|brief|clean|sort|organi[sz]e|go|run|do|start|stop|open|close|take|drink|eat|walk|water|feed|pay|buy|order|book|renew|cancel|stretch|exercise|train|practi[sc]e|study|learn|journal|meditate|rest|sleep|turn|set|save|add|count|calculate|translate|proofread|follow|help|motivate|quiz|test|teach|share|analy[sz]e|research|generate|compile|log|note|record|test|back up|clear|empty|include)\b/i;
+// Someone talking about their day, not asking for anything.
+const telling =
+  /^(?:(?:that|because|since|when|if|and|but) )?(?:i(?!['’]d like| (?:want|need|would like))(?:['’]\w+)?|we|he|she|it|they|you(?! (?:should|must|could|can))|there|this|these|those|my|our|his|her|their|the|people|everyone|everybody|someone|nobody|is|are|was|were|has|have been|feels?|seems?|gets?|makes? me)\b/i;
+const asking = /\?\s*$/;
+const cadences =
+  "(?:every|each) (?:single )?(?:(?:\\d+|half|other|a|one|two|three|four|five|six|eight|ten|twelve|fifteen|twenty|thirty|forty-five|ninety) )?(?:minutes?|hours?|day|weekday|weekend|morning|afternoon|evening|night|month|year|week|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\\b";
+const starts = new RegExp(
+  "^(?:" + cadences + "|daily\\b|weekdays\\b|nightly\\b|hourly\\b)",
+  "i",
+);
+const moments =
+  /^(?:tomorrow|today|tonight|at \d|at (?:noon|midnight)|in (?:the (?:morning|evening|afternoon)|(?:about )?(?:\d+|an?|half|one|two|three|five|ten|fifteen|twenty|thirty) )|on (?:the \d|\w+day\b|\w+ \d)|(?:next|this) \w+day\b)/i;
+// A schedule only starts from a request for one. Everything else is talk, and
+// a bot that wants to offer one can still do so from its answer.
+function wantsSchedule(s: string, polite: boolean): string | undefined {
+  const made =
+    /^(?:set up|create|schedule|make|start|set|add) (?:me )?(?:a |an )?(?:new )?(daily |weekly |weekday |recurring )?(?:routine|reminder)\b/i.exec(
+      s,
+    );
+  if (made)
+    return (
+      (/daily|weekday/i.test(made[1] ?? "")
+        ? made[1].trim().toLowerCase() === "daily"
+          ? "every day "
+          : "every weekday "
+        : "") + s.slice(made[0].length)
+    );
+  if (/^remind me\b/i.test(s)) {
+    const rest = s.slice(9).trim();
+    // "Remind me what we decided" is a question.
+    if (
+      /^(?:again\b,? ?)?(?:what|why|who|whom|whose|where|when|which|how|if|whether)\b/i.test(
+        rest,
+      )
+    )
+      return;
+    if (/^(?:of|again|please)\b/i.test(rest) && !when(rest).time) return;
+    return rest;
+  }
+  if (starts.test(s)) {
+    const { text, time } = when(s);
+    const rest = text.replace(/^[,:;\s-]+/, "");
+    if (telling.test(rest)) return;
+    if (
+      !rest ||
+      orders.test(rest) ||
+      /^i(?:['’]d like| (?:want|need|would like))\b/i.test(rest) ||
+      (time && !asking.test(s)) ||
+      // "Every day: water the plants"
+      (/^\S+(?: \S+){0,3}[,:]/.test(s) && !asking.test(s)) ||
+      (/^every (?:day|weekday|\d+)\b/i.test(s) && !asking.test(s))
+    )
+      return s;
     return;
+  }
+  // "Tomorrow at 9, call mom" and "At 5, remind me to stretch".
+  if (moments.test(s)) {
+    const { text, time } = when(s);
+    const rest = text.replace(/^[,:;\s-]+/, "");
+    if (/^remind me\b/i.test(rest)) return s;
+    if (time && /^tomorrow\b/i.test(s) && orders.test(rest)) return s;
+    return;
+  }
+  // "Check the news every morning at 8": one plain request that ends in when.
   if (
-    !prior &&
-    !/^(?:(?:set up|create|schedule|make|start) (?:a |an )?(?:(?:daily|weekly) )?(?:routine|reminder)\b|remind me\b|every(?: (?:[0-9]+ )?(?:minutes?|hours?)| day| weekday| morning| (?:mon|tue|wed|thu|fri|sat|sun)\w*)\b|daily\b|weekdays\b|tomorrow at\b)/i.test(
+    orders.test(s) &&
+    (polite || !asking.test(s)) &&
+    s.length < 300 &&
+    !/[.!?\n]\s*\S/.test(s) &&
+    !/\b(?:who|that|which|where|because|if|whether|why|how|when|about (?:a|an|the|my|someone))\b/i.test(
       s,
     )
-  )
+  ) {
+    const tail = new RegExp(cadences, "i").exec(s);
+    if (!tail) return;
+    const { time, minutes } = when(s);
+    // Nothing but the time may come after "every morning".
+    const { text } = when(s.slice(tail.index));
+    if ((time || minutes) && !/[\p{L}\p{N}]/u.test(text)) return s;
+  }
+}
+export function propose(
+  text: string,
+  prior?: Proposal,
+  now = new Date(),
+): Proposal | undefined {
+  const plain = plainTime(text).trim();
+  const polite = manners.exec(plain)![0];
+  let s = plain.slice(polite.length);
+  if (/^(?:["“‘'`]|explain |how |do not |don.t |never |show me how )/i.test(s))
     return;
-  let days = prior?.days ?? [],
-    tomorrow = prior?.tomorrow ?? false,
-    time = prior?.time ?? "";
-  s = s.replace(
-    /^(?:(?:set up|create|schedule|make|start) (?:a |an )?(?:(daily|weekly) )?(?:routine|reminder)|remind me)\b/i,
-    "$1 ",
-  );
-  let minutes = prior?.minutes,
-    start = prior?.start,
-    until_day = prior?.until_day,
-    zone = prior?.zone;
-  s = s.replace(/\bevery (?:(\d+) )?(minute|hour)s?\b/i, (_, amount, unit) => {
-    minutes = Number(amount ?? 1) * (unit.toLowerCase() === "hour" ? 60 : 1);
-    days = [0, 1, 2, 3, 4, 5, 6];
-    return "";
-  });
-  s = s.replace(
-    /\b(starting|from|on|through|until|ending) (20\d\d-\d\d-\d\d)\b/gi,
-    (_, key, date) => {
-      if (/^(through|until|ending)$/i.test(key)) until_day = date;
-      else start = date;
-      return "";
-    },
-  );
-  s = s.replace(
-    /(?:\bin\s+|\btime zone\s+|\b)(UTC|(?:America|Pacific|Asia|Europe|Australia|Africa|Atlantic|Indian|Antarctica|Arctic|Etc)\/[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)?)\b/,
-    (match, raw) => {
-      zone = raw;
-      return "";
-    },
-  );
-  s = s.replace(
-    /\b(every day|every morning|daily|every weekday[s]?|weekdays|tomorrow|today|once)\b/i,
-    (value) => {
-      const v = value.toLowerCase();
-      tomorrow = v === "tomorrow";
-      days = v.includes("weekday")
-        ? [1, 2, 3, 4, 5]
-        : /today|tomorrow|once/.test(v)
-          ? []
-          : [0, 1, 2, 3, 4, 5, 6];
-      return "";
-    },
-  );
-  s = s.replace(
-    /\b(?:every|on) ((?:(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)s?(?:(?:, | and )(?=(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)))?)+)\b/i,
-    (_, v: string) => {
-      days = names.flatMap((n, i) => (v.toLowerCase().includes(n) ? [i] : []));
-      return "";
-    },
-  );
-  s = s.replace(
-    /\bexcept (Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)s?\b/i,
-    (_, d: string) => {
-      days = days.filter((n) => names[n] !== d.toLowerCase().slice(0, 3));
-      return "";
-    },
-  );
-  s = s.replace(
-    /(?:\bat\s+|^\s*|(?=\b\d{1,2}(?::\d\d)?\s*[ap]m\b))(\d{1,2})(?::([0-5]\d))?\s*([ap]m)?\b(?!:)/i,
-    (match, h, m, mer) => {
-      if (!mer && !m && !/at/i.test(match) && s.trim() !== match.trim())
-        return match;
-      if (+h > 23 || (mer && (+h === 0 || +h > 12))) return match;
-      time =
-        String(
-          mer ? (+h % 12) + (mer.toLowerCase() === "pm" ? 12 : 0) : +h,
-        ).padStart(2, "0") +
-        ":" +
-        (m ?? "00");
-      return "";
-    },
-  );
-  s = s
-    .trim()
-    .replace(/^[,.:\s-]*(?:(?:to|for|that)\s+)?/i, "")
-    .replace(/[,.?\s]+$/, "");
+  const asked = wantsSchedule(s, /you/i.test(polite));
+  if (asked === undefined && !prior) return;
+  const reminds =
+    /\bremind me\b/i.test(s) || /^\S+(?: \S+){0,3} reminder\b/i.test(s);
+  s =
+    asked ??
+    // "Make it ten" is about the time on the card.
+    s.replace(
+      /^(?:(?:no|actually|sorry|oh|wait)\b[,. ]*)*(?:make (?:it|that)|change (?:it|that) to|let['’]?s (?:say|do)|how about|what about|better) (?=\d)/i,
+      "at ",
+    );
+  const found = when(s, now, asked === undefined ? prior : undefined);
+  // What is already on the card can be changed, but talking about something
+  // else shouldn't change it.
+  if (asked === undefined && prior) {
+    const about = found.text.replace(
+      /^(?:(?:no|actually|sorry|oh|wait|make (?:it|that)|change (?:it|that)(?: to)?|instead|better|rather|let['’]?s (?:say|do)|how about|what about|do it|and|at|on|to|please)\b[,.\s]*)+|(?:\b(?:instead|please|then|only)\b[,.?!\s]*)+$/gi,
+      "",
+    );
+    const said =
+      found.time !== undefined ||
+      found.days !== undefined ||
+      found.minutes !== undefined ||
+      !!(found.start || found.until || found.zone || found.tomorrow);
+    const rest = about.replace(/^[,.:;\s-]+|[,.?!\s]+$/g, "");
+    if (!prior.prompt) {
+      if (asking.test(s) && !orders.test(rest)) return;
+    } else if (!said || (rest && !orders.test(rest))) return;
+    if (prior.prompt && !rest) found.text = "";
+    else if (prior.prompt) found.text = rest;
+  }
+  // A new day replaces the old one, and a new time leaves it alone.
+  const moved = !!(found.days || found.start || found.tomorrow);
+  const days = found.days ?? prior?.days ?? [];
   const result: Proposal = {
     days,
-    time,
-    tomorrow,
-    prompt: s || prior?.prompt || "",
+    time: found.time ?? prior?.time ?? "",
+    tomorrow: found.tomorrow ?? (moved ? false : (prior?.tomorrow ?? false)),
+    prompt:
+      found.text
+        .replace(/^[\s,.:;-]*(?:(?:and )?remind me\b)?/i, "")
+        .replace(/^[\s,.:;-]*(?:(?:to|for|that|about)\s+)?/i, "")
+        .replace(/[,.?\s]+$/, "") ||
+      prior?.prompt ||
+      "",
   };
+  if (reminds || prior?.reminder) result.reminder = true;
+  const minutes = found.minutes ?? (found.days ? undefined : prior?.minutes);
   if (minutes !== undefined) result.minutes = minutes;
+  const start =
+    found.start ??
+    (moved && !(found.days?.length && prior?.days.length)
+      ? undefined
+      : prior?.start);
   if (start) result.start = start;
-  if (until_day) result.until_day = until_day;
+  const until = found.until ?? prior?.until_day;
+  if (until) result.until_day = until;
+  const zone = found.zone ?? prior?.zone;
   if (zone) result.zone = zone;
+  if (found.problem) result.problem = found.problem;
   if (
     minutes !== undefined &&
     (!Number.isInteger(minutes) ||
@@ -123,13 +182,13 @@ export function propose(text: string, prior?: Proposal): Proposal | undefined {
     result.problem =
       "Choose an interval of one minute to one week without a weekday filter.";
   if (
-    [start, until_day].some(
+    [start, until].some(
       (d) =>
         d &&
         (!Number.isFinite(Date.parse(d)) ||
           new Date(d).toISOString().slice(0, 10) !== d),
     ) ||
-    (start && until_day && start > until_day)
+    (start && until && start > until)
   )
     result.problem =
       "Check the dates. Use YYYY-MM-DD and end on or after the first day.";
@@ -141,25 +200,15 @@ export function propose(text: string, prior?: Proposal): Proposal | undefined {
   }
   return result;
 }
+// The one moment asked for has already gone by.
+export function tooLate(p: Proposal, now = new Date()) {
+  if (p.problem || !p.time || p.minutes || p.days.length || !p.start) return;
+  return Date.parse(p.start + "T" + p.time + "Z") <= wallNow(now, p.zone);
+}
 export function nextWall(p: Proposal, now = new Date()) {
   if (p.problem || !p.prompt || (!p.time && !p.minutes)) return;
-  const local = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: p.zone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    })
-      .formatToParts(now)
-      .map((x) => [x.type, x.value]),
-  );
-  const today = local.year + "-" + local.month + "-" + local.day;
-  const current = Date.parse(
-    today + "T" + local.hour + ":" + local.minute + "Z",
-  );
+  const current = wallNow(now, p.zone);
+  const today = new Date(current).toISOString().slice(0, 10);
   const first =
     p.start ??
     new Date(Date.parse(today) + Number(p.tomorrow) * 86400000)

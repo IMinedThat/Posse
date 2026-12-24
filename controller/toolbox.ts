@@ -1,4 +1,5 @@
 import { pool } from "./database.ts";
+import { returned } from "./context.ts";
 import type { Tool } from "./inference.ts";
 import { currentLogin, read, usable } from "./integrations.ts";
 import { host, listed } from "./official.ts";
@@ -138,7 +139,7 @@ export function lookBack(conversation: string, run: string): Tool {
       if (!words?.length) return "Say what to look for.";
       const { rows } = await pool.query(
         `SELECT * FROM (SELECT r.created,r.prompt,coalesce(string_agg(e.value,'' ORDER BY e.seq),'') AS reply FROM runs r LEFT JOIN events e ON e.run=r.id AND e.kind='text'
-          WHERE r.conversation=$1 AND r.id<>$2 AND NOT r.restricted AND r.status='done' AND r.side_id IS NULL AND r.round_id IS NULL GROUP BY r.id) t
+          WHERE r.conversation=$1 AND r.id<>$2 AND (NOT r.restricted OR ${returned}) AND r.status IN ('done','cancelled') AND r.side_id IS NULL AND r.round_id IS NULL GROUP BY r.id) t
          ORDER BY (SELECT count(*) FROM unnest($3::text[]) w WHERE strpos(lower(t.prompt||' '||t.reply),w)>0) DESC,created DESC LIMIT 6`,
         [conversation, run, words],
       );

@@ -306,7 +306,7 @@ export function Integrations({
   const [project, setProject] = useState<AppState | null>();
   const linked = apps.flatMap((app) => {
     const accounts = project?.accounts.filter(
-      (a) => a.app === app.id && a.active,
+      (a) => a.app === app.id && (a.active || a.lapsed),
     );
     if (!accounts?.length) return [];
     const granted = new Set(
@@ -323,6 +323,7 @@ export function Integrations({
       {
         ...app,
         labels: accounts.map((a) => a.label),
+        lapsed: accounts.some((a) => a.lapsed),
         botIds: [...granted],
       },
     ];
@@ -656,9 +657,11 @@ export function Integrations({
                         <b>{app.name}</b>
                         <small>Composio · {app.labels.join(", ")}</small>
                         <small>
-                          {app.botIds.length
-                            ? app.botIds.map((id) => bots[id].name).join(", ")
-                            : "No bots have access"}
+                          {app.lapsed
+                            ? "Needs a new sign-in"
+                            : app.botIds.length
+                              ? app.botIds.map((id) => bots[id].name).join(", ")
+                              : "No bots have access"}
                         </small>
                       </span>
                       <ChevronRight />

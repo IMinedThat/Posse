@@ -60,6 +60,19 @@ const first: App[] = [
       read("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID", "Read email", {
         message_id: "Message ID",
       }),
+      read("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", "Read whole thread", {
+        thread_id: "Thread ID",
+      }),
+      read(
+        "GMAIL_SEARCH_PEOPLE",
+        "Find someone’s address",
+        { query: "Name or part of an address" },
+        {
+          other_contacts: true,
+          page_size: 10,
+          person_fields: "names,emailAddresses",
+        },
+      ),
       write("GMAIL_CREATE_EMAIL_DRAFT", "Save draft", mail, plain),
       write("GMAIL_SEND_EMAIL", "Send email", mail, plain),
       write(
@@ -78,7 +91,30 @@ const first: App[] = [
     id: "googlesheets",
     name: "Google Sheets",
     actions: [
+      read(
+        "GOOGLESHEETS_SEARCH_SPREADSHEETS",
+        "Find spreadsheets",
+        { query: "Words in the name or the cells" },
+        { max_results: 10, search_type: "both" },
+      ),
+      read("GOOGLESHEETS_GET_SHEET_NAMES", "List sheets in a spreadsheet", {
+        spreadsheet_id: "Spreadsheet ID",
+      }),
       read("GOOGLESHEETS_VALUES_GET", "Read cells", cells),
+      write(
+        "GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND",
+        "Add rows below a table",
+        {
+          spreadsheetId: "Spreadsheet ID",
+          range: "Sheet and A1 range of the table, e.g. Sales!A1:C1",
+          rows: {
+            label: "Rows of values, separated by tabs and new lines",
+            as: "rows",
+            into: "values",
+          },
+        },
+        { valueInputOption: "RAW", insertDataOption: "INSERT_ROWS" },
+      ),
       write("GOOGLESHEETS_CREATE_GOOGLE_SHEET1", "Create spreadsheet", title),
       write(
         "GOOGLESHEETS_VALUES_UPDATE",
@@ -92,6 +128,12 @@ const first: App[] = [
     id: "googledocs",
     name: "Google Docs",
     actions: [
+      read(
+        "GOOGLEDOCS_SEARCH_DOCUMENTS",
+        "Find documents",
+        { query: "Words in the document" },
+        { max_results: 10, response_detail: "minimal" },
+      ),
       read("GOOGLEDOCS_GET_DOCUMENT_PLAINTEXT", "Read document", {
         document_id: "Document ID",
       }),
@@ -160,6 +202,12 @@ const first: App[] = [
       write("GOOGLEDRIVE_CREATE_FOLDER", "Create folder", {
         name: "Folder name",
       }),
+      write(
+        "GOOGLEDRIVE_CREATE_FILE_FROM_TEXT",
+        "Save text file",
+        { file_name: "File name", text_content: "Text" },
+        { mime_type: "text/plain" },
+      ),
     ],
   },
   {
@@ -171,6 +219,22 @@ const first: App[] = [
         "Find events",
         { time_min: "Start with UTC offset", time_max: "End with UTC offset" },
         { max_results: 20 },
+      ),
+      read(
+        "GOOGLECALENDAR_FIND_FREE_SLOTS",
+        "Find free time",
+        { time_min: "Start with UTC offset", time_max: "End with UTC offset" },
+        { items: ["primary"] },
+      ),
+      write(
+        "GOOGLECALENDAR_PATCH_EVENT",
+        "Move event without telling guests",
+        {
+          event_id: "Event ID",
+          start_time: "New start with UTC offset",
+          end_time: "New end with UTC offset",
+        },
+        { calendar_id: "primary", send_updates: "none" },
       ),
       write(
         "GOOGLECALENDAR_CREATE_EVENT",
@@ -192,6 +256,14 @@ const first: App[] = [
         presentationId: "Presentation ID",
       }),
       write(
+        "GOOGLESLIDES_CREATE_SLIDES_MARKDOWN",
+        "Create presentation from an outline",
+        {
+          ...title,
+          markdown_text: "Slides in Markdown, with a line of --- between them",
+        },
+      ),
+      write(
         "GOOGLESLIDES_CREATE_PRESENTATION",
         "Create blank presentation",
         title,
@@ -200,6 +272,67 @@ const first: App[] = [
   },
 ];
 const more: App[] = [
+  {
+    id: "google_classroom",
+    name: "Google Classroom",
+    shelf: "Google Workspace",
+    words: "school homework assignments teacher student course",
+    note: "Schools can block other apps from using their accounts.",
+    actions: [
+      read(
+        "GOOGLE_CLASSROOM_COURSES_LIST",
+        "List courses",
+        {},
+        { pageSize: 30, courseStates: ["ACTIVE"] },
+      ),
+      read(
+        "GOOGLE_CLASSROOM_COURSE_WORK_LIST",
+        "List assignments",
+        { courseId: "Course ID" },
+        { orderBy: "dueDate desc", pageSize: 30 },
+      ),
+      read(
+        "GOOGLE_CLASSROOM_COURSES_ANNOUNCEMENTS_LIST",
+        "Read announcements",
+        { courseId: "Course ID" },
+        { pageSize: 20 },
+      ),
+      read(
+        "GOOGLE_CLASSROOM_COURSE_WORK_STUDENT_SUBMISSIONS_LIST",
+        "Check what I handed in",
+        { courseId: "Course ID", courseWorkId: "Assignment ID, or - for all" },
+        { userId: "me", pageSize: 30 },
+      ),
+    ],
+  },
+  {
+    id: "calendly",
+    name: "Calendly",
+    actions: [
+      read("CALENDLY_GET_USER", "Read my profile", {}, { uuid: "me" }),
+      read(
+        "CALENDLY_LIST_EVENT_TYPES",
+        "List meeting types",
+        { user: "User address from my profile" },
+        { active: true, count: 20 },
+      ),
+      read(
+        "CALENDLY_LIST_SCHEDULED_EVENTS",
+        "List booked meetings",
+        {
+          user: "User address from my profile",
+          min_start_time: { label: "From", as: "utc" },
+        },
+        { status: "active", sort: "start_time:asc", count: 20 },
+      ),
+      write(
+        "CALENDLY_CREATE_SINGLE_USE_SCHEDULING_LINK",
+        "Create one-time booking link",
+        { owner: "Meeting type address" },
+        { owner_type: "EventType", max_event_count: 1 },
+      ),
+    ],
+  },
   {
     id: "googletasks",
     name: "Google Tasks",
@@ -1135,6 +1268,27 @@ const more: App[] = [
       write("PIPEDRIVE_ADD_NOTE", "Add note to deal", {
         deal_id: number("Deal ID"),
         content: { label: "Note", as: "html" },
+      }),
+    ],
+  },
+  {
+    id: "ynab",
+    name: "YNAB",
+    shelf: "Everyday",
+    words: "budget money spending you need a budget personal finance",
+    note: "Posse only reads your budget. Your model sees the amounts you ask about.",
+    actions: [
+      read("YNAB_LIST_BUDGETS", "List budgets"),
+      read("YNAB_GET_BUDGET_MONTH", "Read a month’s budget", {
+        budget_id: "Budget ID, or last-used",
+        month: "First day of the month, like 2027-01-01, or current",
+      }),
+      read("YNAB_LIST_ACCOUNTS", "List accounts and balances", {
+        budget_id: "Budget ID, or last-used",
+      }),
+      read("YNAB_LIST_TRANSACTIONS", "List transactions", {
+        budget_id: "Budget ID, or last-used",
+        since_date: day("Since"),
       }),
     ],
   },

@@ -1,5 +1,7 @@
 import { MailDraft } from "./mail-draft.tsx";
 import type { Team } from "./presence.ts";
+import { repeat } from "./repeat.ts";
+import { unless } from "./thread.ts";
 import { useEffect, useRef, useState } from "react";
 import { Paperclip } from "lucide-react";
 async function request(bot: string, data: object, route = "automation") {
@@ -47,16 +49,18 @@ export function useTeams(bot: string, latest?: string) {
     try {
       const next = await request(bot, { op: "progress", recent });
       if (ticket !== seq.current) return;
-      set((old) => ({
-        ...next,
-        bot,
-        teams: [
-          ...next.teams,
-          ...(old?.bot === bot ? old.teams : []).filter(
-            (t) => !next.teams.some((n: Team) => n.id === t.id),
-          ),
-        ],
-      }));
+      set((old) =>
+        unless<typeof old>({
+          ...next,
+          bot,
+          teams: [
+            ...next.teams,
+            ...(old?.bot === bot ? old.teams : []).filter(
+              (t) => !next.teams.some((n: Team) => n.id === t.id),
+            ),
+          ],
+        })(old),
+      );
       fail("");
     } catch {
       if (ticket === seq.current) fail("Couldn’t load team progress.");

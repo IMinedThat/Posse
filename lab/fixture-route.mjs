@@ -8,6 +8,7 @@ if (process.env.TEST_WORKSPACE !== "1" || !process.env.TEST_RUN)
   throw Error("Test workspace required");
 const hosts = [
   "fixture.example.test",
+  "backend.composio.dev",
   "mcp.composio.dev",
   "mcp.notion.com",
   "mcp.kiwi.com",

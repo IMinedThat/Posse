@@ -76,6 +76,10 @@ export async function testExperience({ page, click }) {
   await click("Send");
   await page.locator(".turn .reply").first().waitFor({ timeout: 60000 });
   await page.locator(".turn time[datetime]").waitFor();
+  // A bot that is still answering can't be paused.
+  await page.getByRole("button", { name: "Stop", exact: true }).waitFor({
+    state: "detached",
+  });
   await click("Bots");
   await click("Settings");
   const dialog = page.getByRole("dialog");
@@ -89,7 +93,7 @@ export async function testExperience({ page, click }) {
   await dialog.getByRole("button", { name: "Bots", exact: true }).click();
   await dialog.getByText("Pause all bots", { exact: true }).click();
   await dialog.getByRole("button", { name: "Pause all 2 active bots" }).click();
-  await page.getByRole("dialog", { name: "Inactive bots" }).waitFor();
+  await page.getByRole("dialog", { name: "Paused and deleted bots" }).waitFor();
   assert.equal(await page.locator(".inactive-row").count(), 2);
   console.log("Settings paused both bots from the compact layout");
   console.log(

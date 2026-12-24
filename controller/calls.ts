@@ -315,6 +315,8 @@ async function answer(
         (!complete ||
           next.time !== asking.proposal.time ||
           next.tomorrow !== asking.proposal.tomorrow ||
+          next.start !== asking.proposal.start ||
+          next.minutes !== asking.proposal.minutes ||
           String(next.days) !== String(asking.proposal.days))
       ) {
         // A new time keeps the task that was already agreed on.
@@ -547,7 +549,10 @@ async function talk(
   const answered = await reply(owner, messages);
   if (plan) prepare(owner, manner(owner));
   if (!answered)
-    return { text: "Sorry, I lost my train of thought. Say that again?" };
+    return {
+      text: "Sorry, I lost my train of thought. Say that again?",
+      handled: false,
+    };
   const [spoken, question] = answered.text.split(/\bLOOK ?UP:\s*/);
   if (question?.trim()) {
     const looking = await lookUp(question.trim().slice(0, 4000));
@@ -605,6 +610,7 @@ async function schedule(bot: string, proposal: Proposal, source: string) {
     zone: plan.zone,
     name: plan.prompt.slice(0, 80),
     prompt: plan.prompt,
+    reminder: !!plan.reminder,
     daily: !!plan.days.length,
     days: plan.days.length && plan.days.length < 7 ? plan.days : null,
     enabled: true,
@@ -658,27 +664,19 @@ export async function finish(call: string, cut: boolean) {
       )
     ).rows[0];
     if (!row) return;
-    const lines = (
+    const transcript = (
       await c.query(
-        "SELECT value,handled FROM call_lines WHERE call=$1 AND speaker='person' ORDER BY seq",
+        "SELECT speaker,value,handled FROM call_lines WHERE call=$1 ORDER BY seq",
         [call],
       )
-    ).rows as { value: string; handled: boolean }[];
+    ).rows as { speaker: string; value: string; handled: boolean }[];
+    const lines = transcript.filter((x) => x.speaker === "person");
     if (!lines.length) {
       await c.query("DELETE FROM side_threads WHERE id=$1", [call]);
       return "empty";
     }
-    const unanswered = cutOff(
-      (
-        await c.query(
-          "SELECT speaker,value FROM call_lines WHERE call=$1 ORDER BY seq DESC LIMIT 1",
-          [call],
-        )
-      ).rows[0],
-    )
-      ? lines.at(-1)
-      : undefined;
     const jobs = await jobsOf(call, c);
+    const { tasks, missed } = rules.followUps(transcript, jobs);
     const labels = (...states: string[]) =>
       jobs.filter((j) => states.includes(j.state)).map((j) => j.label);
     // A result nobody got to hear goes to the chat instead.
@@ -698,16 +696,10 @@ export async function finish(call: string, cut: boolean) {
         : asking?.kind === "memory"
           ? `I didn’t save this, because you didn’t say yes: ${asking.note}.`
           : undefined,
-      missed: lines
-        .filter(
-          (x) =>
-            !x.handled &&
-            rules.asksFor(x.value) &&
-            !rules.afterwards(x.value) &&
-            x !== unanswered,
-        )
-        .map((x) => x.value)
-        .slice(-3),
+      missed,
+      failed: jobs
+        .filter((j) => j.state === "failed" && !j.told && !j.posted)
+        .map((j) => j.label),
     });
     await c.query(
       "UPDATE call_jobs SET state=CASE state WHEN 'after' THEN 'waiting' ELSE 'cancelled' END WHERE call=$1 AND state IN ('after','approval')",
@@ -732,7 +724,16 @@ export async function finish(call: string, cut: boolean) {
     );
     const events: [string, string][] = [
       ["user", "Voice chat · " + name],
-      ["call", JSON.stringify({ id: call, title: name, seconds })],
+      [
+        "call",
+        JSON.stringify({
+          id: call,
+          title: name,
+          seconds,
+          cut,
+          followUp: tasks.length > 0,
+        }),
+      ],
     ];
     for (const [kind, value] of events)
       await c.query("INSERT INTO events(run,kind,value) VALUES($1,$2,$3)", [
@@ -755,15 +756,6 @@ async function rest() {
     cool();
 }
 const reading = new Set<string>();
-// Someone hung up before hearing an answer.
-const cutOff = (last?: { speaker: string; value: string }) =>
-  last?.speaker === "person" &&
-  !rules.leaves(last.value) &&
-  !rules.agrees(last.value) &&
-  !rules.declines(last.value) &&
-  (/\?\s*$/.test(last.value) ||
-    rules.asksFor(last.value) ||
-    !!rules.afterwards(last.value));
 // What the person asked to find in the chat, written by the model on this Mac.
 async function compose(owner: Owner, task: string, words: string) {
   const exact = rules.wording(task);
@@ -791,7 +783,7 @@ async function compose(owner: Owner, task: string, words: string) {
         (about.plan
           ? !rules.boasts(about.text) && about.text
           : rules.retold(about.text, words))) ||
-      "Hi! I went over our call, and there’s nothing left for me to do."
+      "I couldn’t put together a reliable recap. Open the call above to read the transcript."
     );
   }
   const text = (
@@ -818,7 +810,6 @@ async function compose(owner: Owner, task: string, words: string) {
     ? text
     : `On the call you asked: “${task}”. I couldn’t do that. Try asking me here.`;
 }
-const pause = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 // The bot goes back over the call. It names it, writes what the person asked to
 // find in the chat, and adds what is still owed. That last part comes from
 // records and never from the model. With nothing to say it stays quiet.
@@ -826,28 +817,18 @@ async function review(call: string) {
   if (reading.has(call)) return;
   reading.add(call);
   try {
-    const { conversation, card, note } = (
-      await pool.query("SELECT conversation,card,note FROM calls WHERE id=$1", [
+    const { conversation, card } = (
+      await pool.query("SELECT conversation,card FROM calls WHERE id=$1", [
         call,
       ])
     ).rows[0];
     const owner = await speaker(conversation);
-    // Each step stays long enough to be read.
-    let shown = pause(1200);
-    const step = async (value: string) => {
-      await shown;
-      await pool.query(
-        "INSERT INTO events(run,kind,value) SELECT id,'reviewing',$2 FROM runs WHERE id=$1",
-        [card, value],
-      );
-      shown = pause(1200);
-    };
     const lines = (
       await pool.query(
-        "SELECT speaker,value FROM call_lines WHERE call=$1 ORDER BY seq",
+        "SELECT speaker,value,handled FROM call_lines WHERE call=$1 ORDER BY seq",
         [call],
       )
-    ).rows as { speaker: string; value: string }[];
+    ).rows as { speaker: string; value: string; handled: boolean }[];
     const words = lines
       .map((x) => (x.speaker === "bot" ? "Bot: " : "Person: ") + x.value)
       .join("\n")
@@ -869,39 +850,23 @@ async function review(call: string) {
           16,
         );
     const name = answer && rules.named(answer.text, words);
-    await step("Checking what’s left to do");
-    const last = lines.at(-1);
-    const tasks = lines
-      .filter(
-        (x) =>
-          x.speaker === "person" && !jobs.some((j) => j.prompt === x.value),
-      )
-      .map((x) =>
-        rules.outside(x.value)
-          ? undefined
-          : (rules.afterwards(x.value) ??
-            (x === last && cutOff(x) ? x.value : undefined)),
-      )
-      .filter((x) => x !== undefined);
+    const { tasks } = rules.followUps(lines, jobs);
     const parts: string[] = [];
     if (tasks.length) {
-      await step("Writing to you");
-      for (const task of [...new Set(tasks)].slice(-3))
-        parts.push(await compose(owner, task, words));
+      await pool.query(
+        "INSERT INTO events(run,kind,value) SELECT id,'reviewing',$2 FROM runs WHERE id=$1",
+        [card, "Writing to you"],
+      );
+      for (const task of tasks) parts.push(await compose(owner, task, words));
     }
-    if (note) parts.push(note);
-    await shown;
     await transaction(async (c) => {
-      // The chat may have been cleared while the bot was reading.
-      if (
-        !(
-          await c.query(
-            "UPDATE calls SET reviewed=true,title=coalesce($2,title) WHERE id=$1 AND NOT reviewed",
-            [call, name ?? null],
-          )
-        ).rowCount
-      )
-        return;
+      // A job can fail to start or the chat can be cleared during review.
+      const reviewed = await c.query(
+        "UPDATE calls SET reviewed=true,title=coalesce($2,title) WHERE id=$1 AND NOT reviewed RETURNING note",
+        [call, name ?? null],
+      );
+      if (!reviewed.rowCount) return;
+      if (reviewed.rows[0].note) parts.push(reviewed.rows[0].note);
       const events: [string, string][] = [];
       if (name) {
         await c.query("UPDATE runs SET prompt=$2 WHERE id=$1", [
@@ -986,6 +951,36 @@ export async function advanceCalls(deps: Deps) {
           await post(c, job.id);
       });
 }
+// A rejected enqueue has no run to post. While the call is open, news()
+// or finish() reports it. Otherwise add it to the same card, exactly once.
+async function rejected(c: PoolClient, job: Job) {
+  // Serialize with finish() even when its ended timestamp isn't visible yet.
+  const ended = (
+    await c.query(
+      "SELECT card,reviewed,note FROM calls WHERE id=$1 FOR UPDATE",
+      [job.call],
+    )
+  ).rows[0];
+  const changed = await c.query(
+    "UPDATE call_jobs SET state='failed' WHERE id=$1 AND state='waiting'",
+    [job.id],
+  );
+  if (!changed.rowCount || !ended?.card) return;
+  const message =
+    "I couldn’t start “" + job.label + "”. Try asking me again here.";
+  if (!ended.reviewed) {
+    await c.query("UPDATE calls SET note=$2 WHERE id=$1", [
+      job.call,
+      [ended.note, message].filter(Boolean).join("\n\n"),
+    ]);
+    return;
+  }
+  await c.query("INSERT INTO events(run,kind,value) VALUES($1,'text',$2)", [
+    ended.card,
+    "\n\n" + message,
+  ]);
+  await c.query("UPDATE runs SET seen_status=NULL WHERE id=$1", [ended.card]);
+}
 async function begin(
   job: Job & { conversation: string; generation: number; revision: number },
   deps: Deps,
@@ -1017,10 +1012,7 @@ async function begin(
             job.id,
           ]);
         });
-      else if (status !== 409)
-        await pool.query("UPDATE call_jobs SET state='failed' WHERE id=$1", [
-          job.id,
-        ]);
+      else if (status !== 409) await transaction((c) => rejected(c, job));
       return;
     }
   }
@@ -1053,11 +1045,8 @@ async function begin(
       remote ? job.revision : undefined,
       remote,
     );
-    await c.query("UPDATE call_jobs SET state=$2 WHERE id=$1", [
-      job.id,
-      status === 202 ? "working" : "failed",
-    ]);
-    if (status !== 202) return;
+    if (status !== 202) return rejected(c, job);
+    await c.query("UPDATE call_jobs SET state='working' WHERE id=$1", [job.id]);
     await c.query("UPDATE runs SET side_id=$2,restricted=true WHERE id=$1", [
       job.id,
       job.call,

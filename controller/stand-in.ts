@@ -34,6 +34,9 @@ export function standInReply(messages: Message[]) {
         : /what year/i.test(asked)
           ? seen.match(/\b20\d\d(?=-)/)?.[0]
           : undefined;
+  const newcomer = asked.match(/^\(You were just added\. Say hello(.*)\.\)$/);
+  if (newcomer)
+    return `Hey${newcomer[1].replace(" to", "")}! What are we working on?`;
   return (
     fact ??
     known.find(([question]) => question.test(asked))?.[1] ??

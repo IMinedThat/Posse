@@ -368,7 +368,10 @@ export async function windowTest({ page, click, request, stop, start }) {
   await click("Create bot");
   const input = page.getByLabel("Message Reel Edit");
   await input.waitFor();
-  await page.getByText("Hi, I’m Reel Edit.").waitFor();
+  await page
+    .locator(".turn .reply")
+    .getByText("Hey Alex! What are we working on?")
+    .waitFor();
   const created = (
     await (await request("/bots", { op: "list" })).json()
   ).bots.find((b) => b.name === "Reel Edit");
@@ -393,10 +396,14 @@ export async function windowTest({ page, click, request, stop, start }) {
   await page.keyboard.type("In one word.");
   assert.match(await input.inputValue(), /\nIn one/);
   await input.press("Enter");
-  await button("Reply").waitFor({ timeout: 60000 });
-  await page.locator(".response").hover();
+  // The hello comes first, and the answer after it.
+  const answer = page.locator(".turn", { hasText: "Name a French city." });
+  await answer
+    .getByRole("button", { name: "Reply", exact: true })
+    .waitFor({ timeout: 60000 });
+  await answer.locator(".response").hover();
   await shot("conversation");
-  await click("More reply actions");
+  await answer.getByRole("button", { name: "More reply actions" }).click();
   await page.getByRole("menuitem", { name: "Pin reply" }).click();
   await page.locator(".reply-marks").waitFor();
   await click("Library");
@@ -410,11 +417,11 @@ export async function windowTest({ page, click, request, stop, start }) {
   await click("Schedule this message");
   await page.getByText("When should I do that?").waitFor();
   await click("Cancel");
-  await page.locator(".response").hover();
-  await click("More reply actions");
+  await answer.locator(".response").hover();
+  await answer.getByRole("button", { name: "More reply actions" }).click();
   await page.getByRole("menuitem", { name: "Unpin reply" }).click();
   await page.locator(".reply-marks").waitFor({ state: "detached" });
-  await click("Reply");
+  await answer.getByRole("button", { name: "Reply", exact: true }).click();
   await page.locator(".quote").waitFor();
   await input.fill("What river is it on?");
   await page.locator(".chief").click();
@@ -482,7 +489,7 @@ export async function windowTest({ page, click, request, stop, start }) {
   await page.reload();
   await page.locator("main[data-size=Large][data-enter=false]").waitFor();
   await page.locator(".row").filter({ hasText: "Reel Edit" }).click();
-  await button("Reply").waitFor();
+  await button("Reply").last().waitFor();
   await click("Bot settings");
   await click("Change avatar");
   assert.equal(

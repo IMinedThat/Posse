@@ -7,6 +7,8 @@ import { respond } from "../lab/protocol.ts";
 import type { Binding } from "../lab/connectors.ts";
 
 export class ConnectionError extends Error {}
+// Nothing was refused. The service didn't answer, so asking again can help.
+export class Unreachable extends ConnectionError {}
 export function digest(data: string | Buffer) {
   return createHash("sha256").update(data).digest("hex");
 }

@@ -21,13 +21,21 @@ const firstRun = process.argv.includes("--first-run");
 const managerTest = process.argv.includes("--manager");
 const standIn = managerTest || process.argv.includes("--library");
 const onPlan = process.argv.includes("--plans");
+const pretend = process.argv.includes("--computer-use");
+const launch = process.argv.includes("--launch");
+const assisting = process.argv.includes("--assistant");
+const managed = launch || assisting || process.argv.includes("--managed-apps");
 // A computer without a model of its own, as nearly everyone's is.
 const noLocal = process.argv.includes("--no-local");
 const fixture = standIn
   ? await (await import("./manager.mjs")).fixture()
   : onPlan
     ? await (await import("./plans.mjs")).fixture()
-    : undefined;
+    : pretend
+      ? await (await import("./computer-use.mjs")).fixture()
+      : managed
+        ? await (await import("./managed-apps.mjs")).fixture()
+        : undefined;
 let server, workerPid;
 async function start(newInstall = firstRun || noLocal, extra = {}) {
   server = spawn(
@@ -35,7 +43,7 @@ async function start(newInstall = firstRun || noLocal, extra = {}) {
     [
       "--import",
       "tsx",
-      ...(standIn
+      ...(standIn || managed
         ? ["--import", new URL("./fixture-route.mjs", import.meta.url).href]
         : []),
       "controller/main.ts",
@@ -320,6 +328,36 @@ try {
     await (
       await import("./desktop-loop.mjs")
     ).loop({ page, click, request, path });
+  else if (launch)
+    await (
+      await import("./launch.mjs")
+    ).launch({ browser, request, path, fixture });
+  else if (pretend)
+    await (
+      await import("./computer-use.mjs")
+    )
+      .computerUse({ page, request, path, start, stop, fixture })
+      .catch(async (error) => {
+        await page.screenshot({ path: ".lab/computer-use-failed.png" });
+        throw error;
+      });
+  else if (assisting)
+    await (
+      await import("./assistant.mjs")
+    ).assistant({ page, click, request, path, fixture, start, stop });
+  else if (managed)
+    await (
+      await import("./managed-apps.mjs")
+    )
+      .managedApps({ page, click, request, path, fixture })
+      .catch(async (error) => {
+        await page.screenshot({ path: ".lab/managed-apps-failed.png" });
+        throw error;
+      });
+  else if (process.argv.includes("--reliability"))
+    await (
+      await import("./reliability.mjs")
+    ).reliability({ page, request, path, start, stop });
   else if (process.argv.includes("--edges"))
     await (
       await import("./desktop-edges.mjs")

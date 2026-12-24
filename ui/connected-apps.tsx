@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, Search } from "lucide-react";
 import { apps } from "../controller/app-catalog.ts";
 import {
@@ -67,6 +67,7 @@ export function ConnectedApps({
   const [label, rename] = useState("");
   const [busy, wait] = useState(false);
   const [issue, fail] = useState("");
+  // Where to sign in, for when the browser didn't open by itself.
   const [page, show] = useState<{ id: string; url: string; opened: boolean }>();
   const [confirm, ask] = useState("");
   const [bot, pick] = useState(initial);
@@ -86,18 +87,12 @@ export function ConnectedApps({
       if (result.link) {
         show(result.link);
         rename("");
-      } else if (
-        (op === "check" &&
-          result.accounts.some(
-            (a: AppState["accounts"][number]) => a.id === page?.id && a.active,
-          )) ||
-        op === "remove" ||
-        op === "forget"
-      )
-        show(undefined);
+      }
     } catch (e) {
-      if (op === "pollLogin") set((s) => s && { ...s, login: undefined });
       fail((e as Error).message);
+      // Whether the sign-in is still going is for the controller to say.
+      if (op === "pollLogin")
+        set(await appRequest(owner, "state").catch(() => undefined));
     } finally {
       wait(false);
       changeKey("");
@@ -115,35 +110,24 @@ export function ConnectedApps({
     );
     return () => clearTimeout(timer);
   }, [login, busy]);
-  // Poll only a sign-in just started here. Returning later still permits a manual check.
+  // The controller finishes a browser sign-in by itself. Follow along here.
+  const signing = !!state?.accounts.some((a) => a.signing);
   useEffect(() => {
-    if (!page || busy) return;
+    if (!signing || busy) return;
     let stop = false;
-    let timer: number;
-    let remaining = 40;
-    async function check() {
-      try {
-        const next: AppState = await appRequest(initial, "check", {
-          id: page!.id,
-        });
-        if (stop) return;
-        if (next.accounts.some((a) => a.id === page!.id && a.active)) {
-          set(next);
-          show(undefined);
-          fail("");
-          return;
-        }
-      } catch {
-        return;
-      }
-      if (!stop && --remaining) timer = window.setTimeout(check, 3000);
-    }
-    timer = window.setTimeout(check, 3000);
+    const timer = window.setInterval(() => {
+      appRequest(initial, "state").then(
+        (next) => {
+          if (!stop) set(next);
+        },
+        () => {},
+      );
+    }, 1500);
     return () => {
       stop = true;
-      clearTimeout(timer);
+      clearInterval(timer);
     };
-  }, [page, busy, initial]);
+  }, [signing, busy, initial]);
   const accounts = state?.accounts.filter((a) => a.app === selected) ?? [];
   const name = app?.name ?? "Connected apps";
   const entry = app && entryOf(app);
@@ -152,6 +136,20 @@ export function ConnectedApps({
   const writes = !!app?.actions.some((t) => t.write);
   const count = (id: string) =>
     state?.accounts.filter((a) => a.active && a.app === id).length ?? 0;
+  const ready = state?.accounts.filter((a) => a.active).length ?? 0;
+  const lapsed = (id: string) =>
+    !!state?.accounts.some((a) => a.lapsed && a.app === id);
+  // The bots an account is shared with, in words.
+  const holders = (account: string) => {
+    const names = (state?.grants ?? [])
+      .filter((g) => g.account === account && bots[g.conversation])
+      .map((g) => bots[g.conversation].name);
+    return names.length > 2
+      ? `each of ${names.length} bots`
+      : names.length > 1
+        ? "each bot, " + names.join(" and ") + ","
+        : names[0];
+  };
   const found = apps.filter((item) =>
     [item.name, item.words, entryOf(item)?.words, shelfOf(item)]
       .join(" ")
@@ -159,12 +157,19 @@ export function ConnectedApps({
       .includes(search.trim().toLowerCase()),
   );
   const rows = [
-    ["Connected", found.filter((item) => count(item.id))] as const,
+    ["Needs a new sign-in", found.filter((item) => lapsed(item.id))] as const,
+    [
+      "Connected",
+      found.filter((item) => count(item.id) && !lapsed(item.id)),
+    ] as const,
     ...shelves.map(
       (shelf) =>
         [
           shelf,
-          found.filter((item) => !count(item.id) && shelfOf(item) === shelf),
+          found.filter(
+            (item) =>
+              !count(item.id) && !lapsed(item.id) && shelfOf(item) === shelf,
+          ),
         ] as const,
     ),
   ].filter(([, list]) => list.length);
@@ -319,7 +324,7 @@ export function ConnectedApps({
         <small className="account-state">
           Composio ·{" "}
           {state.personal ? "For You · " + state.personal : "Project key"} ·{" "}
-          {state.accounts.filter((a) => a.active).length} active accounts
+          {ready === 1 ? "1 account" : ready + " accounts"}
         </small>
       )}
       {!app && state && (
@@ -345,11 +350,13 @@ export function ConnectedApps({
                   <Mark name={item.name} />
                   {item.name}
                   <small>
-                    {count(item.id) > 1
-                      ? count(item.id) + " accounts"
-                      : count(item.id)
-                        ? "1 account"
-                        : ""}
+                    {lapsed(item.id)
+                      ? "Sign in again"
+                      : count(item.id) > 1
+                        ? count(item.id) + " accounts"
+                        : count(item.id)
+                          ? "1 account"
+                          : ""}
                   </small>
                   <ChevronRight />
                 </button>
@@ -389,25 +396,46 @@ export function ConnectedApps({
               <fieldset key={id} className="grant-picker">
                 <legend>
                   {account.label} ·{" "}
-                  {account.active ? "Connected" : "Waiting for sign-in"}
+                  {account.active
+                    ? "Connected"
+                    : account.signing
+                      ? "Finish in your browser"
+                      : account.lapsed
+                        ? "Needs a new sign-in"
+                        : "Sign-in not finished"}
                 </legend>
-                {!account.active && (
-                  <small>
-                    Finish in your browser. Check the connection if it does not
-                    appear automatically. If the link expired, remove this entry
-                    and reconnect.
-                  </small>
-                )}
-                {page?.id === id && !page.opened && (
-                  <label>
-                    Open this private link in your browser
-                    <input
-                      readOnly
-                      value={page.url}
-                      onFocus={(e) => e.target.select()}
-                    />
-                  </label>
-                )}
+                {!account.active &&
+                  (account.signing ? (
+                    <>
+                      <small role="status">
+                        Posse connects as soon as you’re done there. You can
+                        close Marketplace meanwhile.
+                      </small>
+                      {page?.id === id && (
+                        <details open={!page.opened}>
+                          <summary>Browser didn’t open?</summary>
+                          <label>
+                            Copy this private address into your browser
+                            <input
+                              readOnly
+                              value={page.url}
+                              onFocus={(e) => e.target.select()}
+                            />
+                          </label>
+                        </details>
+                      )}
+                    </>
+                  ) : (
+                    <small>
+                      {account.lapsed
+                        ? `${name} ended this sign-in. Use the same account again${
+                            holders(id)
+                              ? " and " + holders(id) + " keeps its access."
+                              : "."
+                          }`
+                        : "Nothing is connected yet. Start again when you’re ready."}
+                    </small>
+                  ))}
                 {account.active && (
                   <>
                     <label>
@@ -472,7 +500,8 @@ export function ConnectedApps({
                         <small>
                           Allow {bots[bot].name} to perform all listed actions
                           on {account.label} without asking, including external
-                          changes?
+                          changes? If a change seems to come from something it
+                          read, and not from you, Posse still asks.
                         </small>
                         <button
                           disabled={busy}
@@ -504,6 +533,19 @@ export function ConnectedApps({
                   </>
                 )}
                 <div className="actions">
+                  {!account.active && (
+                    <button
+                      className={account.signing ? undefined : "white"}
+                      disabled={busy}
+                      onClick={() => void run("renew", { id })}
+                    >
+                      {account.signing
+                        ? "Open a new sign-in page"
+                        : account.lapsed
+                          ? "Sign in again"
+                          : "Continue sign-in"}
+                    </button>
+                  )}
                   <button
                     disabled={busy}
                     onClick={() => void run("check", { id })}
@@ -715,17 +757,42 @@ function Manual({ grant, actions }: { grant: Grant; actions: AppAction[] }) {
     </details>
   );
 }
+// Another bot is waiting. Its request is in its own chat.
+export function ApprovalElsewhere({
+  name,
+  title,
+  open,
+}: {
+  name: string;
+  title: string;
+  open: () => void;
+}) {
+  return (
+    <section role="status" className="app-review elsewhere">
+      <span>
+        <strong>{name} needs your OK</strong>
+        <small>{title}</small>
+      </span>
+      <button className="white" onClick={open}>
+        Open chat
+      </button>
+    </section>
+  );
+}
 export function AppApproval({ bot }: { bot: string }) {
   const [review, set] = useState<Review>();
   const [deciding, wait] = useState(false);
   const [issue, fail] = useState("");
+  // A check already under way when you answer must not bring the card back.
+  const answered = useRef<string>(undefined);
   useEffect(() => {
     let stopped = false;
     let timer: number;
     async function poll() {
       try {
         const data = await appRequest(bot, "review");
-        if (!stopped) set(data.review);
+        if (!stopped)
+          set(data.review?.id === answered.current ? undefined : data.review);
       } catch {}
       if (!stopped) timer = window.setTimeout(poll, 1250);
     }
@@ -740,23 +807,34 @@ export function AppApproval({ bot }: { bot: string }) {
     wait(true);
     try {
       await appRequest(bot, "decide", { id: review!.id, allow });
+      answered.current = review!.id;
       set(undefined);
       fail("");
     } catch {
-      fail("Could not confirm. Check the app before retrying.");
+      fail(
+        allow
+          ? "This request ended before your answer arrived. Nothing was approved here."
+          : "This request already ended.",
+      );
     } finally {
       wait(false);
     }
   }
   return (
-    <section role="region" aria-label="Approve change" className="app-review">
+    <section
+      role="region"
+      aria-label="Approve change"
+      className="app-review here"
+    >
       <strong>
         {review.title} · {review.service}
       </strong>
       <small>Via Composio · Review this one change</small>
+      {review.why && <small>{review.why}</small>}
       {review.fields.map(([label, value]) => (
         <div key={label}>
-          <small>{label}</small>
+          {/* Hints for the model, such as the format, mean nothing here. */}
+          <small>{label.replace(/ \([^)]*\)$/, "")}</small>
           <pre>{value}</pre>
         </div>
       ))}

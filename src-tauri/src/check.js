@@ -81,6 +81,9 @@ window.addEventListener("DOMContentLoaded", async () => {
     phase = "reply from " + bot;
     document.title = "Waiting for " + bot;
     if (bot === "Chief of Staff") {
+      // Mac notifications are switched on for this one reply. The window only
+      // reports what it would have shown.
+      if (navigator.platform.startsWith("Mac")) localStorage.alerts = "on";
       document.dispatchEvent(
         new KeyboardEvent("keydown", {
           key: "2",
@@ -98,6 +101,12 @@ window.addEventListener("DOMContentLoaded", async () => {
         throw Error("Unexpected notification");
       if (navigator.platform.startsWith("Mac"))
         await wait(() => document.body.dataset.badge);
+      if (navigator.platform.startsWith("Mac")) {
+        await wait(() => document.body.dataset.notified);
+        localStorage.removeItem("alerts");
+        if (document.body.dataset.notified !== "1")
+          throw Error("One reply was announced more than once");
+      }
       notice.click();
       await wait(() =>
         document

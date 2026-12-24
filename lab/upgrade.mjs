@@ -9,7 +9,7 @@ const root = resolve(".lab/test-" + randomUUID());
 mkdirSync(root, { mode: 0o700 });
 const settings = {
   host: "127.0.0.1",
-  port: 55443,
+  port: process.env.NATIVE_SMOKE === "1" ? 55448 : 55443,
   user: "postgres",
   database: "postgres",
   password: randomBytes(32).toString("hex"),

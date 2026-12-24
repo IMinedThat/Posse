@@ -1,7 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { computerIntent } from "../ui/intent.ts";
-import { destinations, allowed } from "../controller/desktop-agent.ts";
+import {
+  destinations,
+  allowed,
+  personal,
+} from "../controller/desktop-agent.ts";
 test("computer suggestions in ordinary chat", () => {
   for (const text of [
     "Open Chrome",
@@ -30,8 +34,20 @@ test("browser targets are user URLs without embedded credentials", () => {
   assert.throws(() => destinations("https://a:b@example.com"));
   assert.deepEqual(destinations("file:///etc/hosts javascript:alert(1)"), []);
   assert.ok(allowed("Pricing"));
-  for (const text of ["Buy now", "Sign in", "Delete account", "Send"])
-    assert.ok(!allowed(text));
+  for (const text of [
+    "Buy now",
+    "Sign in",
+    "Delete account",
+    "Send",
+    "Check out",
+    "Post",
+    "Donate",
+  ])
+    assert.ok(!allowed(text), text);
+  for (const text of ["Password", "Card number", "Security code", "PIN"])
+    assert.ok(personal(text), text);
+  for (const text of ["Subject", "Search", "Opinion", "Zip code"])
+    assert.ok(!personal(text), text);
 });
 test("owner workflow respects quoted text and bounds", async () => {
   const { workflow } = await import("../controller/desktop-agent.ts");

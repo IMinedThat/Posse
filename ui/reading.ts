@@ -180,9 +180,12 @@ export function useReading(
   }, [key, reading]);
   return {
     reading,
+    // The message being read, which has to be in the pane to return to it.
+    line: () => places.current.get(key)?.turn.replace(/^turn-/, ""),
     // The conversation to offer once a link has moved the reader into history,
     // or into another bot's chat, which may be too short to scroll.
     origin: reading || origin !== key ? origin : undefined,
+    // Says whether the reader moved into earlier messages.
     scrolled(box: HTMLElement) {
       const { scrollTop } = box;
       const up = scrollTop < last.current;
@@ -210,6 +213,7 @@ export function useReading(
         if (origin === key) leave(undefined);
       }
       stay(!!place);
+      return !!place;
     },
     latest() {
       places.current.delete(key);
