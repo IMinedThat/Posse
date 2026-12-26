@@ -1,7 +1,6 @@
 // Finds the words someone searched for inside a message, as the page shows
 // them. The search itself reads the Markdown, so both ways of looking are here.
 const gap = "\u0000";
-const spaces = /\s/;
 // Two small forms of one Greek letter depend on where it stands in a word.
 const small = (text: string) => text.toLowerCase().replaceAll("ς", "σ");
 export const needle = (query: string) =>
@@ -26,25 +25,51 @@ export type Spot = { from: [number, number]; to: [number, number] };
 export function spots(pieces: Piece[], query: string): Spot[] {
   const words = needle(query);
   if (!words) return [];
-  let text = "";
-  // Which piece each letter comes from, where it starts and where it ends.
-  const at: [number, number, number][] = [];
+  // Ordinary text shares one offset per piece. A sign that spans several
+  // UTF-16 units (or expands in lower case) has fixed bounds for all of them.
+  const spans: { at: number; piece: number; start: number; end?: number }[] =
+    [];
+  let text = "",
+    space = false;
+  function append(value: string, piece: number, start: number, end?: number) {
+    spans.push({ at: text.length, piece, start, end });
+    text += value;
+    space = value.endsWith(" ");
+  }
   for (const [p, piece] of pieces.entries()) {
-    if (p && piece.block !== pieces[p - 1].block) {
-      text += gap;
-      at.push([p, 0, 0]);
+    if (p && piece.block !== pieces[p - 1].block) append(gap, p, 0, 0);
+    const source = piece.text.replace(/[^\S ]/g, " ");
+    let run = space ? source.length - source.trimStart().length : 0;
+    if (run === source.length) continue;
+
+    // Split around collapsed spaces and surrogate pairs. If lowercasing
+    // expands a letter (e.g. İ), map each non-ASCII sign separately.
+    const lower = small(source);
+    const expands = lower.length !== source.length;
+    const split = expands
+      ? / {2,}|[^\x00-\x7f]/gu
+      : / {2,}|[\u{10000}-\u{10ffff}]/gu;
+    split.lastIndex = run;
+    const slice = (from: number, to?: number) =>
+      expands ? small(source.slice(from, to)) : lower.slice(from, to);
+    for (const match of source.matchAll(split)) {
+      const i = match.index;
+      if (i > run) append(slice(run, i), p, run);
+      const sign = match[0];
+      run = i + sign.length;
+      if (sign[0] === " ") append(" ", p, i, i + 1);
+      else append(small(sign), p, i, run);
     }
-    let i = 0;
-    for (const sign of piece.text) {
-      const end = i + sign.length;
-      // A few letters get longer in lower case. Each part points back here.
-      const plain = spaces.test(sign) ? " " : small(sign);
-      if (plain !== " " || !text.endsWith(" ")) {
-        text += plain;
-        for (let n = 0; n < plain.length; n++) at.push([p, i, end]);
-      }
-      i = end;
-    }
+    if (run < source.length) append(slice(run), p, run);
+  }
+
+  // Matches and their endpoints arrive in order, so walk the spans just once.
+  let index = 0;
+  function position(n: number, last: boolean): [number, number] {
+    while (index + 1 < spans.length && spans[index + 1].at <= n) index++;
+    const { piece, at, start, end } = spans[index];
+    if (end !== undefined) return [piece, last ? end : start];
+    return [piece, start + n - at + (last ? 1 : 0)];
   }
   const found: Spot[] = [];
   for (
@@ -52,9 +77,10 @@ export function spots(pieces: Piece[], query: string): Spot[] {
     n >= 0;
     n = text.indexOf(words, n + words.length)
   ) {
-    const [first, start] = at[n];
-    const [last, , end] = at[n + words.length - 1];
-    found.push({ from: [first, start], to: [last, end] });
+    found.push({
+      from: position(n, false),
+      to: position(n + words.length - 1, true),
+    });
   }
   return found;
 }

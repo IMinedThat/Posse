@@ -381,6 +381,7 @@ lab/escape.test.ts
 lab/experience.mjs
 lab/face-marks.mjs
 lab/files.mjs
+lab/find-cost.mjs
 lab/find.test.ts
 lab/first-run.mjs
 lab/fixture-route.mjs
