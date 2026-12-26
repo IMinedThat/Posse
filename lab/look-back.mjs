@@ -22,7 +22,7 @@ const mocks = registerHooks({
   },
 });
 const { pool } = await import("../controller/database.ts");
-const { history } = await import("../controller/context.ts");
+const { history, returned } = await import("../controller/context.ts");
 const { lookBack } = await import("../controller/toolbox.ts");
 mocks.deregister();
 
@@ -54,6 +54,13 @@ async function isolation(c) {
   `);
   const current = (await c.query("SELECT id FROM runs WHERE prompt='current'"))
     .rows[0].id;
+  // Even without the callers' outer chat filter a mismatched handoff or
+  // team plan must not authorize a run from a different chat.
+  assert.deepEqual(
+    (await c.query(`SELECT r.prompt FROM runs r WHERE ${returned}`, ["scout"]))
+      .rows,
+    [{ prompt: "otherteam" }],
+  );
   const prompts = async (auth) =>
     (await history("main", current, auth)).map((x) => x.prompt);
   assert.deepEqual(await prompts("chatgpt"), [
