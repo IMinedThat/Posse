@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hushes, saidOver, Sentences, speakable } from "../ui/voice.ts";
+import { hushes, pcm16, saidOver, Sentences, speakable } from "../ui/voice.ts";
 
 const rate = 16000;
 const sound = (seconds: number, level: number) =>
@@ -14,6 +14,18 @@ function hear(...parts: Float32Array[][]) {
     .map((part) => ear.push(part))
     .filter((x) => x !== undefined);
 }
+
+test("voice PCM clips symmetrically and rounds half samples toward positive infinity", () => {
+  const audio = new Float32Array([
+    -Infinity, -2, -1, -0.5, -0, 0, 0.5, 1, 2, Infinity, NaN,
+  ]);
+  assert.deepEqual(
+    pcm16(audio),
+    new Int16Array([
+      -32767, -32767, -32767, -16383, 0, 0, 16384, 32767, 32767, 32767, 0,
+    ]),
+  );
+});
 
 test("a sentence ends after a pause and keeps its first word", () => {
   const [heard, ...more] = hear(
