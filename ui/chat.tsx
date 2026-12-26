@@ -36,9 +36,7 @@ import {
   PinOff,
   X,
 } from "lucide-react";
-import { lazy, Suspense } from "react";
 import { Mentions } from "./mentions.tsx";
-const Formatted = lazy(() => import("./formatted.tsx"));
 
 const small = matchMedia("(max-width: 640px)");
 export const usePhone = () =>
@@ -482,19 +480,49 @@ export function MessageField({
   );
 }
 
-// Render only text and formatting. No HTML, embeds, automatic image loads or navigation.
-export const ReplyBody = memo(function ReplyBody({ text }: { text: string }) {
-  const words = (
+// Suspense can keep its fallback on screen for 300 ms after the chunk arrives.
+// Share one import and tell every waiting reply when it can draw its current text.
+let formatter: typeof import("./formatted.tsx").default | undefined;
+let loading = false;
+let waiting: Set<() => void> | undefined;
+function loadFormatter(update: () => void) {
+  if (formatter) return () => {};
+  const replies = (waiting ??= new Set());
+  replies.add(update);
+  if (!loading) {
+    loading = true;
+    import("./formatted.tsx").then(
+      (module) => {
+        formatter = module.default;
+        loading = false;
+        for (const notify of replies) notify();
+        replies.clear();
+      },
+      () => {
+        // Keep the words visible. A new Markdown reply can try again.
+        loading = false;
+      },
+    );
+  }
+  return () => replies.delete(update);
+}
+
+function words(text: string) {
+  return (
     <p className="reply">
       <Mentions text={text} />
     </p>
   );
-  if (!/[\n*_~#`>|\[]|https?:/.test(text)) return words;
-  return (
-    <Suspense fallback={words}>
-      <Formatted text={text} />
-    </Suspense>
-  );
+}
+function MarkdownReply({ text }: { text: string }) {
+  const Formatted = useSyncExternalStore(loadFormatter, () => formatter);
+  return Formatted ? <Formatted text={text} /> : words(text);
+}
+
+// Render only text and formatting. No HTML, embeds, automatic image loads or navigation.
+export const ReplyBody = memo(function ReplyBody({ text }: { text: string }) {
+  if (!/[\n*_~#`>|\[]|https?:/.test(text)) return words(text);
+  return <MarkdownReply text={text} />;
 });
 
 export function ReplyBubble({
