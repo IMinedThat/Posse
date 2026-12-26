@@ -441,6 +441,51 @@ test("a chat keeps what became of an answer, and its day", () => {
     ],
   );
 });
+test("chat days follow local midnight even across a clock change", () => {
+  const saved = process.env.TZ;
+  try {
+    // Both 1:30s in New York, then either side of local midnight.
+    const history = [
+      "2026-11-01T06:30Z",
+      "2026-11-01T05:30Z",
+      "2026-11-01T04:00Z",
+      "2026-11-01T03:59Z",
+    ].map((at) => ({ prompt: "Hi", reply: "", created: new Date(at) }));
+    const prompts = () =>
+      annotated(history, history[0].created).before.map((x) => x.prompt);
+    process.env.TZ = "UTC";
+    assert.deepEqual(prompts(), ["Hi", "Hi", "Hi", "Hi"]);
+    process.env.TZ = "America/New_York";
+    assert.deepEqual(prompts(), [
+      "Hi",
+      "Hi",
+      "[Posse: Sent on Sunday, November 1, 2026.]\nHi",
+      "[Posse: Sent on Saturday, October 31, 2026.]\nHi",
+    ]);
+  } finally {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  }
+});
+test("gaps in chat dates use today only when the newest turn is dated", () => {
+  const prompts = (dates: (Date | undefined)[], today = now) =>
+    annotated(
+      dates.map((created) => ({ prompt: "Hi", reply: "", created })),
+      today,
+    ).before.map((x) => x.prompt);
+  const sent = (date: Date) =>
+    `[Posse: Sent on ${date.toLocaleDateString("en-US", { dateStyle: "full" })}.]\nHi`;
+  const invalid = new Date(NaN);
+  const ancient = new Date("0000-01-01T12:00Z");
+  assert.deepEqual(prompts([now, undefined, now]), ["Hi", "Hi", "Hi"]);
+  assert.deepEqual(prompts([undefined, now]), ["Hi", sent(now)]);
+  assert.deepEqual(prompts([invalid, invalid, ancient]), [
+    "Hi",
+    sent(invalid),
+    sent(ancient),
+  ]);
+  assert.deepEqual(prompts([now], invalid), [sent(now)]);
+});
 test("a chat says which words came back from another bot", () => {
   const { before } = annotated([
     { prompt: "Handoff to Scout · Tents", reply: "Fern.", returned: true },
