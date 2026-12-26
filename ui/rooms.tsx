@@ -2,7 +2,10 @@ import { roomResponder } from "../controller/router.ts";
 import { included } from "../controller/providers.ts";
 import { MessageField, ReplyBody } from "./chat.tsx";
 import {
+  memo,
   useEffect,
+  useLayoutEffect,
+  type RefObject,
   useRef,
   useState,
   type ComponentType,
@@ -203,6 +206,96 @@ export function CreateRoom({
     </form>
   );
 }
+type RoundProps = {
+  bots: Bots;
+  Face: ComponentType<{ id: number; color?: string | null }>;
+  busy: boolean;
+  stop: RefObject<(id: string) => void>;
+  fail: (message: string) => void;
+  follow: RefObject<boolean>;
+};
+
+// Typing leaves the whole list alone. When a reply arrives, earlier rounds
+// keep their references and only the changed round needs to render.
+const Rounds = memo(function Rounds({
+  rows,
+  ...props
+}: RoundProps & { rows?: Round[] }) {
+  return rows?.map((q) => (
+    <DiscussionRound
+      key={q.id}
+      q={q}
+      {...props}
+      busy={props.busy && q.answers.some(running)}
+    />
+  ));
+});
+
+const DiscussionRound = memo(function DiscussionRound({
+  q,
+  bots,
+  Face,
+  busy,
+  stop,
+  fail,
+  follow,
+}: RoundProps & { q: Round }) {
+  return (
+    <div className="round">
+      <p className="mine">{q.summary ? "Summarize the replies" : q.question}</p>
+      {q.answers.map((a) => {
+        const bot = bots.find((b) => b.id === a.conversation);
+        return (
+          <div
+            className="answer"
+            data-status={a.status}
+            key={a.id}
+            tabIndex={-1}
+            id={"turn-" + a.id}
+            onFocus={() => {
+              follow.current = false;
+            }}
+          >
+            <div>
+              <Face color={bot?.color} id={bot?.avatar ?? 0} />
+              <strong>{a.speaker}</strong>
+              <small>{describe(a)}</small>
+              {running(a) ? (
+                <button
+                  aria-label={"Stop " + a.speaker}
+                  disabled={busy}
+                  onClick={() => stop.current(a.id)}
+                >
+                  Stop
+                </button>
+              ) : (
+                a.reply && (
+                  <button
+                    aria-label={"Copy " + a.speaker + " reply"}
+                    onClick={() =>
+                      void navigator.clipboard
+                        .writeText(a.reply!)
+                        .catch(() =>
+                          fail("Select the text to copy this reply."),
+                        )
+                    }
+                  >
+                    <Copy />
+                  </button>
+                )
+              )}
+            </div>
+            {a.reply && <ReplyBody text={a.reply} />}
+            {a.status === "error" && (
+              <small>{a.why ?? endings.unknown.text}</small>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+});
+
 export function Discussion({
   room,
   draft: message,
@@ -224,7 +317,7 @@ export function Discussion({
   open: (x: boolean) => void;
   menu: (x: boolean) => void;
   leave: () => void;
-  Face: ComponentType<{ id: number; color?: string | null }>;
+  Face: RoundProps["Face"];
   refresh: () => Promise<unknown>;
   children?: ReactNode;
 }) {
@@ -253,11 +346,13 @@ export function Discussion({
       const next: Round[] = await request({ op: "read", room: room.id, after });
       if (n === seq.current) {
         cursor.current = next.at(-1)?.id;
-        set((old) =>
-          after && old?.at(-1)?.id === after
-            ? [...old.slice(0, -1), ...next]
-            : next,
-        );
+        set((old) => {
+          const previous = old?.at(-1);
+          if (!after || !old || previous?.id !== after) return next;
+          if (next.length === 1 && unless(next[0])(previous) === previous)
+            return old;
+          return [...old.slice(0, -1), ...next];
+        });
         lost(false);
       }
     } catch {
@@ -326,6 +421,11 @@ export function Discussion({
       lock(false);
     }
   }
+  // Stop belongs to the answer, but must act on the latest committed room.
+  const stop = useRef((id: string) => void act("stop", id));
+  useLayoutEffect(() => {
+    stop.current = (id) => void act("stop", id);
+  });
   useEffect(() => ask(false), [last?.id]);
   useEffect(() => {
     if (!room.members.some((m) => m.id === lead))
@@ -386,62 +486,15 @@ export function Discussion({
               </small>
             </div>
           )}
-          {rows?.map((q) => (
-            <div key={q.id} className="round">
-              <p className="mine">
-                {q.summary ? "Summarize the replies" : q.question}
-              </p>
-              {q.answers.map((a) => (
-                <div
-                  className="answer"
-                  data-status={a.status}
-                  key={a.id}
-                  tabIndex={-1}
-                  id={"turn-" + a.id}
-                  onFocus={() => {
-                    follow.current = false;
-                  }}
-                >
-                  <div>
-                    <Face
-                      color={member(a.conversation)?.color}
-                      id={member(a.conversation)?.avatar ?? 0}
-                    />
-                    <strong>{a.speaker}</strong>
-                    <small>{describe(a)}</small>
-                    {running(a) ? (
-                      <button
-                        aria-label={"Stop " + a.speaker}
-                        disabled={busy}
-                        onClick={() => void act("stop", a.id)}
-                      >
-                        Stop
-                      </button>
-                    ) : (
-                      a.reply && (
-                        <button
-                          aria-label={"Copy " + a.speaker + " reply"}
-                          onClick={() =>
-                            void navigator.clipboard
-                              .writeText(a.reply!)
-                              .catch(() =>
-                                fail("Select the text to copy this reply."),
-                              )
-                          }
-                        >
-                          <Copy />
-                        </button>
-                      )
-                    )}
-                  </div>
-                  {a.reply && <ReplyBody text={a.reply} />}
-                  {a.status === "error" && (
-                    <small>{a.why ?? endings.unknown.text}</small>
-                  )}
-                </div>
-              ))}
-            </div>
-          ))}
+          <Rounds
+            rows={rows}
+            bots={bots}
+            Face={Face}
+            busy={busy}
+            stop={stop}
+            fail={fail}
+            follow={follow}
+          />
         </article>
         {(error || offline) && (
           <small role="alert">
