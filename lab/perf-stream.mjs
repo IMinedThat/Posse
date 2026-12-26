@@ -92,11 +92,10 @@ async function seed() {
 }
 
 const frame = (event) => "data: " + JSON.stringify(event) + "\n\n";
-const part = frame({
-  type: "response.output_text.delta",
-  item_id: "a",
-  delta: "word ",
-});
+async function mainBot() {
+  const { bots } = await (await request("/bots", { op: "list" })).json();
+  return bots.find((b) => b.id === "main");
+}
 let job;
 const provider = http.createServer(async (req, res) => {
   if (req.url === "/v1/models")
@@ -107,9 +106,18 @@ const provider = http.createServer(async (req, res) => {
   for await (const _ of req) {
   }
   const current = job;
-  const { count, pace, status } = current;
+  const { count, pace, status, word } = current;
+  const part = frame({
+    type: "response.output_text.delta",
+    item_id: "a",
+    delta: word,
+  });
   res.writeHead(200, { "content-type": "text/event-stream" });
   current.start = performance.now();
+  if (status === "cancelled") {
+    current.held = res;
+    if (!count) return res.flushHeaders();
+  }
   if (pace) {
     for (let i = 0; i < count; i++) {
       res.write(part);
@@ -130,18 +138,20 @@ const provider = http.createServer(async (req, res) => {
   current.finish = performance.now();
 });
 
-async function measure(bot, count, pace = 0, status = "done") {
-  job = { count, pace, status };
+async function measure(bot, count, pace = 0, status = "done", word = "word ") {
+  job = { count, pace, status, word };
   const id = randomUUID(),
+    prompt = "Write a sample " + count,
     start = performance.now();
   const sent = await request("/send?conversation=main", {
     id,
-    text: "Write a sample " + count,
+    text: prompt,
     generation: bot.generation,
     identityRevision: bot.identity_revision,
   });
   assert.equal(sent.status, 202);
-  let first;
+  let first,
+    stopped = false;
   for (;;) {
     const {
       rows: [run],
@@ -149,13 +159,20 @@ async function measure(bot, count, pace = 0, status = "done") {
       "SELECT status, EXISTS(SELECT 1 FROM events WHERE run=$1 AND kind='text') AS begun FROM runs WHERE id=$1",
       [id],
     );
-    if (run.begun && first === undefined) {
-      first = performance.now();
-      if (status === "cancelled")
-        assert.equal(
-          (await request("/cancelled?conversation=main", { id })).status,
-          200,
-        );
+    if (run.begun) first ??= performance.now();
+    if (
+      status === "cancelled" &&
+      !stopped &&
+      job.held &&
+      (!count || run.begun)
+    ) {
+      stopped = true;
+      assert.equal(
+        (await request("/cancelled?conversation=main", { id })).status,
+        200,
+      );
+      if (!job.held.destroyed)
+        await once(job.held, "close", { signal: AbortSignal.timeout(5000) });
     }
     if (
       !["queued", "running", "coordinating", "writing"].includes(run.status)
@@ -179,18 +196,25 @@ async function measure(bot, count, pace = 0, status = "done") {
        FROM events WHERE run=$1 AND kind IN ('text','done','error','cancelled')`,
     [id],
   );
-  assert(first !== undefined);
+  assert.equal(first !== undefined, count > 0);
   assert.equal(result.last, status);
-  const expected = "word ".repeat(count);
-  if (status === "cancelled") assert(expected.startsWith(result.answer));
+  const expected = word.repeat(count);
+  if (!count) assert.equal(result.answer, null);
+  else if (status === "cancelled") assert(expected.startsWith(result.answer));
   else assert.equal(result.answer, expected);
+  // The sidebar uses the first 120 Unicode characters, even when they
+  // fit in one write. Before any text, the prompt is still the preview.
+  const preview = Array.from(result.answer ?? prompt)
+    .slice(0, 120)
+    .join("");
+  assert.equal((await mainBot()).preview, preview);
   console.log({
     count,
     pace,
     status,
     rows: result.rows,
-    chars: result.answer.length,
-    firstMs: Math.round(first - job.start),
+    chars: Array.from(result.answer ?? "").length,
+    firstMs: first === undefined ? null : Math.round(first - job.start),
     tailMs: job.finish ? Math.round(end - job.finish) : null,
     totalMs: Math.round(end - start),
   });
@@ -201,14 +225,15 @@ await once(provider, "listening");
 try {
   await start();
   await seed();
-  const { bots } = await (await request("/bots", { op: "list" })).json();
-  const bot = bots.find((b) => b.id === "main");
+  const bot = await mainBot();
   assert.equal(bot.auth, "chatgpt");
   await measure(bot, 1);
   await measure(bot, 50, 10);
   for (const count of [200, 2000, 8000]) await measure(bot, count);
   await measure(bot, 2000, 0, "error");
   await measure(bot, 200, 0, "cancelled");
+  await measure(bot, 0, 0, "cancelled");
+  await measure(bot, 100, 0, "done", "a🌿");
   await measure(bot, 1);
 } finally {
   await stop();

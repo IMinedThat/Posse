@@ -327,6 +327,8 @@ export async function chatgptTurn(
     const items: Record<string, any>[] = [];
     let finished = false;
     for await (const event of events(response.body)) {
+      // Aborting fetch cannot discard events from a read we already have.
+      limit.throwIfAborted();
       const { type, item } = event;
       if (type === "response.output_item.added") {
         if (item?.phase === "commentary") remarks.add(item.id);

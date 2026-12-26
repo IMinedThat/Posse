@@ -237,109 +237,6 @@ const done = {
     },
   },
 };
-test("replies stream from the plan, and its limits are explained", async () => {
-  assert.deepEqual(await chatgptModels(), [
-    {
-      id: "gpt-6.2-sol",
-      name: "GPT-6.2 Sol",
-      about: "Everyday work",
-      efforts: ["low", "medium"],
-      usual: "medium",
-      cyber: ["standard", "daybreak_blue"],
-    },
-    { id: "gpt-5.5" },
-  ]);
-  answer = () =>
-    stream(
-      {
-        type: "response.output_item.added",
-        item: { id: "a", phase: "commentary" },
-      },
-      delta("a", "Let me think."),
-      delta("b", "Hél"),
-      delta("b", "lo"),
-      done,
-    );
-  assert.deepEqual(await turn(), {
-    parts: ["Héllo"],
-    usage: { input: 9, output: 2, cached: 4 },
-  });
-  assert.deepEqual(seen.at(-1)!.body, {
-    model: "gpt-6.2-sol",
-    instructions: "You are Chief.",
-    input: [
-      { role: "user", content: "One" },
-      { role: "assistant", content: "Two" },
-      { role: "user", content: "Three" },
-    ],
-    store: false,
-    stream: true,
-  });
-  answer = () => stream(delta("b", "Hel"));
-  await assert.rejects(turn(), /stopped before finishing/);
-  const fails = (code: string, status: number, param?: string) => () =>
-    json({ error: { code, param } }, status);
-  for (const [reply, said, reason] of [
-    [
-      fails("subscription_sharing_usage_limit_exceeded", 429),
-      /reached a limit/,
-      "limit",
-    ],
-    [
-      fails("subscription_sharing_user_not_eligible", 403),
-      /doesn’t let this/,
-      "signin",
-    ],
-    [
-      fails("subscription_sharing_unsupported_capability", 400, "model"),
-      /doesn’t offer this model/,
-      "model",
-    ],
-    [() => json({ detail: "x" }, 503), /isn’t answering right now/, "busy"],
-    [() => json({ detail: "x" }, 502), /isn’t answering right now/, "busy"],
-    [
-      () =>
-        stream({
-          type: "response.failed",
-          response: { error: { code: "server_error" } },
-        }),
-      /isn’t answering right now/,
-      "busy",
-    ],
-    // Nothing answered, or the line went dead halfway.
-    [
-      () => {
-        throw Object.assign(new TypeError("fetch failed"), { cause: "x" });
-      },
-      /AI service isn’t answering/,
-      "busy",
-    ],
-    [
-      () => json({ error: { code: "odd" } }, 400),
-      /couldn’t tell why/,
-      "unknown",
-    ],
-    [
-      () =>
-        stream({
-          type: "response.failed",
-          response: {
-            error: { code: "subscription_sharing_usage_limit_exceeded" },
-          },
-        }),
-      /reached a limit/,
-      "limit",
-    ],
-  ] as [() => Response, RegExp, string][]) {
-    answer = reply;
-    const why = await turn().then(
-      () => assert.fail("it answered"),
-      (e) => ended(e),
-    );
-    assert.match(why.message, said);
-    assert.equal(why.reason, reason);
-  }
-});
 
 test("only adjacent text from the same item and content part shares a write", async () => {
   const writes: string[] = [];
@@ -445,23 +342,202 @@ test("complete lines arrive before another read, even across a split UTF-8 chara
   assert.deepEqual(writes, ["A ", "🌿B"]);
 });
 
-test("a stopped stream keeps the text already delivered", async () => {
-  for (const type of ["response.incomplete", "response.failed"]) {
+test("a failed stream keeps text in order and never executes a pending call", async () => {
+  const call = {
+    type: "function_call",
+    name: "check",
+    call_id: "c",
+    arguments: "{}",
+  };
+  for (const [failure, reason] of [
+    [{ type: "response.incomplete" }, "unknown"],
+    [
+      {
+        type: "response.failed",
+        response: { error: { code: "rate_limit_exceeded" } },
+      },
+      "limit",
+    ],
+    [{ type: "error", error: { code: "server_error" } }, "busy"],
+  ] as const) {
     answer = () =>
       stream(
-        delta("a", "not"),
-        delta("a", " done"),
-        { type },
+        delta("a", "First"),
+        delta("a", "."),
+        { type: "response.output_item.added", item: call },
+        delta("a", " Then"),
+        delta("a", " this"),
+        { type: "response.output_item.done", item: call },
+        delta("a", " so"),
+        delta("a", " far."),
+        failure,
         delta("a", "late"),
         done,
       );
     const writes: string[] = [];
+    let calls = 0;
     await assert.rejects(
-      chatgptTurn("gpt-6.2-sol", [], new AbortController().signal, (part) =>
-        writes.push(part),
+      chatgptTurn(
+        "gpt-6.2-sol",
+        [],
+        new AbortController().signal,
+        (part) => writes.push(part),
+        {
+          doing: () => writes.push("checking"),
+          tools: [
+            {
+              name: "check",
+              service: "",
+              description: "",
+              parameters: {},
+              about: () => ({ title: "Check" }),
+              run: async () => String(++calls),
+            },
+          ],
+        },
       ),
+      (error) => ended(error).reason === reason,
     );
-    assert.deepEqual(writes, ["not done"]);
+    assert.deepEqual(writes, ["First.", "checking", " Then this", " so far."]);
+    assert.equal(calls, 0);
+  }
+});
+
+test("stopping before or at the first write discards the rest of the same read", async () => {
+  for (const before of [false, true]) {
+    const stop = new AbortController();
+    const writes: string[] = [];
+    answer = () => {
+      if (before) stop.abort();
+      return stream(
+        delta("a", "Start"),
+        delta("a", "."),
+        {
+          type: "response.output_item.added",
+          item: { type: "web_search_call", id: "w" },
+        },
+        delta("a", "late"),
+        done,
+      );
+    };
+    await assert.rejects(
+      chatgptTurn(
+        "gpt-6.2-sol",
+        [],
+        stop.signal,
+        (part) => {
+          writes.push(part);
+          stop.abort();
+        },
+        { look: () => writes.push("search") },
+      ),
+      { name: "AbortError" },
+    );
+    assert.deepEqual(writes, before ? [] : ["Start."]);
+  }
+});
+
+test("replies stream from the plan, and its limits are explained", async () => {
+  assert.deepEqual(await chatgptModels(), [
+    {
+      id: "gpt-6.2-sol",
+      name: "GPT-6.2 Sol",
+      about: "Everyday work",
+      efforts: ["low", "medium"],
+      usual: "medium",
+      cyber: ["standard", "daybreak_blue"],
+    },
+    { id: "gpt-5.5" },
+  ]);
+  answer = () =>
+    stream(
+      {
+        type: "response.output_item.added",
+        item: { id: "a", phase: "commentary" },
+      },
+      delta("a", "Let me think."),
+      delta("b", "Hél"),
+      delta("b", "lo"),
+      done,
+    );
+  assert.deepEqual(await turn(), {
+    parts: ["Héllo"],
+    usage: { input: 9, output: 2, cached: 4 },
+  });
+  assert.deepEqual(seen.at(-1)!.body, {
+    model: "gpt-6.2-sol",
+    instructions: "You are Chief.",
+    input: [
+      { role: "user", content: "One" },
+      { role: "assistant", content: "Two" },
+      { role: "user", content: "Three" },
+    ],
+    store: false,
+    stream: true,
+  });
+  answer = () => stream(delta("b", "Hel"));
+  await assert.rejects(turn(), /stopped before finishing/);
+  const fails = (code: string, status: number, param?: string) => () =>
+    json({ error: { code, param } }, status);
+  for (const [reply, said, reason] of [
+    [
+      fails("subscription_sharing_usage_limit_exceeded", 429),
+      /reached a limit/,
+      "limit",
+    ],
+    [
+      fails("subscription_sharing_user_not_eligible", 403),
+      /doesn’t let this/,
+      "signin",
+    ],
+    [
+      fails("subscription_sharing_unsupported_capability", 400, "model"),
+      /doesn’t offer this model/,
+      "model",
+    ],
+    [() => json({ detail: "x" }, 503), /isn’t answering right now/, "busy"],
+    [() => json({ detail: "x" }, 502), /isn’t answering right now/, "busy"],
+    [
+      () =>
+        stream({
+          type: "response.failed",
+          response: { error: { code: "server_error" } },
+        }),
+      /isn’t answering right now/,
+      "busy",
+    ],
+    // Nothing answered, or the line went dead halfway.
+    [
+      () => {
+        throw Object.assign(new TypeError("fetch failed"), { cause: "x" });
+      },
+      /AI service isn’t answering/,
+      "busy",
+    ],
+    [
+      () => json({ error: { code: "odd" } }, 400),
+      /couldn’t tell why/,
+      "unknown",
+    ],
+    [
+      () =>
+        stream({
+          type: "response.failed",
+          response: {
+            error: { code: "subscription_sharing_usage_limit_exceeded" },
+          },
+        }),
+      /reached a limit/,
+      "limit",
+    ],
+  ] as [() => Response, RegExp, string][]) {
+    answer = reply;
+    const why = await turn().then(
+      () => assert.fail("it answered"),
+      (e) => ended(e),
+    );
+    assert.match(why.message, said);
+    assert.equal(why.reason, reason);
   }
 });
 
