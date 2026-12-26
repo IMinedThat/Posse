@@ -66,15 +66,24 @@ export class CatalogFailure extends Error {
     super(message);
   }
 }
-export async function api(route: string, bot: string, input: object) {
-  const r = await fetch("/" + route + "?conversation=" + bot, {
+export function post(
+  route: string,
+  bot: string,
+  input: object,
+  signal?: AbortSignal,
+) {
+  return fetch("/" + route + "?conversation=" + bot, {
     method: "POST",
+    signal,
     headers: {
       "X-Posse-Protocol": "3",
       authorization: "Bearer " + sessionStorage.workspace,
     },
     body: JSON.stringify(input),
   });
+}
+export async function api(route: string, bot: string, input: object) {
+  const r = await post(route, bot, input);
   if (
     route === "preferences" &&
     "op" in input &&

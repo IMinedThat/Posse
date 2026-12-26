@@ -1,8 +1,9 @@
+import { refreshSide, sidePollDelay, type History } from "./side-chat.ts";
 import { plain } from "./plain.ts";
 import { ArrowUp, ChevronLeft, Pencil, Square } from "lucide-react";
 import { useEffect, useState, useLayoutEffect, useRef } from "react";
 import { endings } from "../controller/endings.ts";
-import { api } from "./bots.tsx";
+import { api, post } from "./bots.tsx";
 type Thread = { latest?: string; id: string; name: string; anchor?: string };
 export type Side = {
   name?: string;
@@ -99,19 +100,9 @@ export function Threads({
   );
 }
 const lost = "Couldn’t load the side chat. Reopen it from Library.";
-type Turn = {
-  id: string;
-  prompt: string;
-  reply?: string;
-  model?: string;
-  selection?: string;
-  anchor: boolean;
-  status: string;
-  // Why it failed. Absent on an older controller.
-  why?: string | null;
-};
 export function SideChat({
   scope,
+  disconnected,
   bot,
   side,
   select,
@@ -121,6 +112,7 @@ export function SideChat({
   plan,
 }: {
   scope: string;
+  disconnected: boolean;
   bot: string;
   plan: boolean;
   side: Side;
@@ -137,10 +129,14 @@ export function SideChat({
   const [title, rename] = useState(side.name ?? ""),
     [editing, edit] = useState(false);
   const id = side.id,
-    [items, set] = useState<Turn[]>([]),
+    [snapshot, set] = useState<{
+      items: History["items"];
+      generation?: number;
+    }>({ items: [] }),
     [text, write] = useState(() => readLocal(draftKey).slice(0, 4000)),
     [busy, lock] = useState(false),
     [error, fail] = useState("");
+  const items = snapshot.generation === generation ? snapshot.items : [];
   const last = items.at(-1),
     running = last && ["queued", "running"].includes(last.status);
   useLayoutEffect(() => {
@@ -158,32 +154,59 @@ export function SideChat({
     return () => document.removeEventListener("visibilitychange", visible);
   }, [scope, id, last]);
   useEffect(() => {
-    if (!id) return;
+    if (!id || busy || disconnected) return;
+    // Only reuse a cursor during uninterrupted polling. A reconnect, a new
+    // generation or a send needs an authoritative view of the earlier turns.
     let active = true,
-      going = false,
+      current: History = { items },
+      request: AbortController,
       timer: number;
     async function read() {
+      request = new AbortController();
+      let failed = false;
       try {
-        const result = await api("threads", bot, { op: "read", thread: id });
-        if (active) {
-          set(result.items);
-          fail((old) => (old === lost ? "" : old));
-          going = ["queued", "running"].includes(result.items.at(-1)?.status);
-          if (going) timer = window.setTimeout(read, 500);
-        }
-      } catch {
+        const next = await refreshSide(current, async (after) => {
+          const timeout = window.setTimeout(() => request.abort(), 20000);
+          try {
+            const response = await post(
+              "threads",
+              bot,
+              { op: "read", thread: id, after },
+              request.signal,
+            );
+            if (!response.ok) throw response;
+            return await response.json();
+          } finally {
+            clearTimeout(timeout);
+          }
+        });
+        if (!active) return;
+        current = next;
+        set({ items: next.items, generation });
+        fail((old) => (old === lost ? "" : old));
+      } catch (error) {
         if (!active) return;
         fail(lost);
-        // The answer is still on its way, so one lost look isn't the last.
-        if (going) timer = window.setTimeout(read, 2000);
+        if (
+          error instanceof Response &&
+          [401, 403, 404, 409, 410, 426].includes(error.status)
+        ) {
+          set({ items: [] });
+          return;
+        }
+        current = { items: current.items };
+        failed = true;
       }
+      const delay = sidePollDelay(current, failed);
+      if (delay) timer = window.setTimeout(read, delay);
     }
     void read();
     return () => {
       active = false;
+      request.abort();
       clearTimeout(timer);
     };
-  }, [id, bot, busy]);
+  }, [id, bot, busy, disconnected, generation]);
   return (
     <div
       className="profile side-chat"

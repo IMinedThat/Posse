@@ -544,6 +544,8 @@ lab/separately.test.ts
 lab/server-soak.mjs
 lab/services.mjs
 lab/settings-wave.mjs
+lab/side-chat-recovery.mjs
+lab/side-chat.mjs
 lab/sidebar.mjs
 lab/signin.test.ts
 lab/speech.test.ts
@@ -752,6 +754,7 @@ ui/screen.tsx
 ui/settings-memory.tsx
 ui/settings.css
 ui/settings.tsx
+ui/side-chat.ts
 ui/sidebar.css
 ui/sidebar.tsx
 ui/speech.ts
