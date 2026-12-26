@@ -393,6 +393,7 @@ lab/fixture-route.mjs
 lab/fixture.ts
 lab/fixtures-v1.ts
 lab/folders.test.ts
+lab/format-reply.mjs
 lab/formatted.test.ts
 lab/fresh-display.mjs
 lab/google-read.test.ts
