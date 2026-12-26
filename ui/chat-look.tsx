@@ -2,43 +2,74 @@ import { portrait } from "./chat-portrait.ts";
 import { Face } from "./avatar.tsx";
 import { Shuffle } from "lucide-react";
 import "./chat-wave.css";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 type Look = { photo?: string; wallpaper?: string; color?: string };
 const colors = ["#494949", "#265985", "#22665d", "#734b81", "#914a36"];
-function readWrite(bot: string, look?: Look) {
-  return new Promise<Look>((resolve, reject) => {
+function withLooks(
+  mode: "readonly" | "readwrite",
+  run: (store: IDBObjectStore) => void,
+) {
+  return new Promise<void>((resolve, reject) => {
     // Keeps its first name, as in chat.tsx, so saved looks survive.
     const db = indexedDB.open("anybot-appearance", 1);
     db.onupgradeneeded = () => db.result.createObjectStore("looks");
     db.onerror = () => reject(db.error);
     db.onsuccess = () => {
-      const tx = db.result.transaction(
-          "looks",
-          look ? "readwrite" : "readonly",
-        ),
-        store = tx.objectStore("looks");
-      const result = look ? store.put(look, bot) : store.get(bot);
-      tx.oncomplete = () => resolve(look ?? result.result ?? {});
-      tx.onabort = () => reject(tx.error);
-      db.result.close();
+      try {
+        const tx = db.result.transaction("looks", mode);
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+        run(tx.objectStore("looks"));
+      } catch (error) {
+        reject(error);
+      } finally {
+        db.result.close();
+      }
     };
   });
 }
 export function useChatLooks(ids: string[]) {
   const [all, set] = useState<Record<string, Look>>({});
   const keys = JSON.stringify(ids);
+  const sequence = useRef(0);
+  const applied = useRef(new Map<string, number>());
+  // A delayed batch must not undo a newer save or storage notification.
+  // Only successful operations supersede earlier results for the same bot.
+  function merge(version: number, values: Record<string, Look>) {
+    const changes: Record<string, Look> = {};
+    for (const bot of Object.keys(values)) {
+      if ((applied.current.get(bot) ?? 0) > version) continue;
+      applied.current.set(bot, version);
+      changes[bot] = values[bot];
+    }
+    if (Object.keys(changes).length) set((prev) => ({ ...prev, ...changes }));
+  }
   useEffect(() => {
+    if (!ids.length) return;
     let active = true;
-    const update = (bot: string) =>
-      readWrite(bot)
-        .then((value) => {
-          if (active) set((prev) => ({ ...prev, [bot]: value }));
-        })
-        .catch(() => {});
-    ids.forEach(update);
+    const roster = new Set(ids);
+    async function update(bots: Iterable<string>) {
+      const version = ++sequence.current;
+      const values: Record<string, Look> = {};
+      await withLooks("readonly", (store) => {
+        for (const bot of bots) {
+          // A failed request should leave the other bots' reads intact.
+          try {
+            const request = store.get(bot);
+            request.onsuccess = () => {
+              values[bot] = request.result ?? {};
+            };
+            request.onerror = (event) => event.preventDefault();
+          } catch {}
+        }
+      });
+      if (active) merge(version, values);
+    }
+    void update(roster).catch(() => {});
     function changed(e: StorageEvent) {
-      if (e.key === "anybot.look" && e.newValue)
-        void update(e.newValue.split(":")[0]);
+      if (e.key !== "anybot.look" || !e.newValue) return;
+      const bot = e.newValue.split(":")[0];
+      if (roster.has(bot)) void update([bot]).catch(() => {});
     }
     window.addEventListener("storage", changed);
     return () => {
@@ -49,8 +80,9 @@ export function useChatLooks(ids: string[]) {
   return {
     all,
     async save(bot: string, value: Look) {
-      await readWrite(bot, value);
-      set((prev) => ({ ...prev, [bot]: value }));
+      const version = ++sequence.current;
+      await withLooks("readwrite", (store) => store.put(value, bot));
+      merge(version, { [bot]: value });
       try {
         localStorage.setItem("anybot.look", bot + ":" + Date.now());
       } catch {}

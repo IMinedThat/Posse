@@ -456,6 +456,7 @@ lab/own-ports.mjs
 lab/owner-login.test.ts
 lab/package-audit.mjs
 lab/perf-base64.mjs
+lab/perf-chat-looks.mjs
 lab/perf-mac.mjs
 lab/perf-ports.mjs
 lab/perf-view.swift
