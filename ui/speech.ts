@@ -84,7 +84,7 @@ type On = {
   start?: (at: number) => void;
   // How many letters of the current part were heard so far.
   heard?: (letters: number) => void;
-  // The chosen voice failed and the Mac's own took over.
+  // The chosen voice failed or the reply is text only.
   problem?: (message: string) => void;
   end: () => void;
 };
@@ -154,19 +154,31 @@ export function say(all: string[], choice: string, speed: number, on: On) {
   }
   // The voice the browser brings along, when nothing else is there.
   const plain = async (i: number) => {
-    if ("speechSynthesis" in window && !built().length)
-      // Some browsers only list voices after a moment.
-      await new Promise((ok) => {
-        speechSynthesis.addEventListener("voiceschanged", ok, { once: true });
-        setTimeout(ok, 1000);
+    let voice = built()[0];
+    if (!voice && "speechSynthesis" in window) {
+      // Some browsers list voices in stages. Wait for a usable one.
+      await new Promise<void>((ok) => {
+        const changed = () => {
+          if (built().length) finish();
+        };
+        const finish = () => {
+          clearTimeout(timer);
+          speechSynthesis.removeEventListener("voiceschanged", changed);
+          abort.signal.removeEventListener("abort", finish);
+          ok();
+        };
+        const timer = setTimeout(finish, 1000);
+        speechSynthesis.addEventListener("voiceschanged", changed);
+        abort.signal.addEventListener("abort", finish);
       });
-    if (over()) return;
+      if (over()) return false;
+      voice = built()[0];
+    }
+    if (!voice) {
+      on.problem?.("No voice is installed, so replies are text only.");
+      return false;
+    }
     await new Promise<void>((ok) => {
-      const voice = built()[0];
-      if (!voice) {
-        on.problem?.("No voice is installed, so replies are text only.");
-        return ok();
-      }
       const { at, before, text } = parts[i];
       const words = new SpeechSynthesisUtterance(text);
       words.voice = voice;
@@ -184,6 +196,7 @@ export function say(all: string[], choice: string, speed: number, on: On) {
       speaking = true;
       speechSynthesis.speak(words);
     });
+    return true;
   };
   void (async () => {
     const { mac, services } = await catalogue(choice);
@@ -196,7 +209,7 @@ export function say(all: string[], choice: string, speed: number, on: On) {
     for (let i = 0; i < parts.length && !over();)
       try {
         if (picked) await play(picked, i);
-        else await plain(i);
+        else if (!(await plain(i))) break;
         i++;
       } catch (error) {
         if (over()) return;
