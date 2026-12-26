@@ -64,7 +64,7 @@ import { acknowledged } from "./outcomes.ts";
 import { recorder, type Recorder } from "./recorder.ts";
 import { action, short, stepped, stepForOwner, thinking, writing } from "./steps.ts";
 import type { Step } from "./steps.ts";
-import { follow } from "./news.ts";
+import { streamEvents } from "./news.ts";
 import { separately } from "./separately.ts";
 import {
   included,
@@ -1892,7 +1892,7 @@ const server = createServer(async (req, res) => {
     if (pathname === "/models" && req.method === "GET")
       return void finish(200, catalog());
     if (pathname === "/events" && req.method === "GET") {
-      let cursor = Number(searchParams.get("after") ?? -1);
+      const cursor = Number(searchParams.get("after") ?? -1);
       if (!Number.isSafeInteger(cursor) || cursor < -1) return void finish(400);
       if (version && cursor >= 0) {
         const max = (await pool.query("SELECT last_value FROM events_seq_seq"))
@@ -1900,27 +1900,7 @@ const server = createServer(async (req, res) => {
         if (cursor > Number(max))
           return void finish(409, { error: "Reset event cursor." });
       }
-      res.writeHead(200, {
-        "content-type": "text/event-stream",
-        "cache-control": "no-store",
-        "X-Accel-Buffering": "no",
-        "X-Posse-Heartbeat": "1",
-      });
-      let lastWrite = Date.now();
-      res.write(": connected\n\n");
-      let synced = false;
-      const chat = follow(conversation);
-      res.once("close", () => {
-        chat.wake();
-        chat.stop();
-      });
-      while (
-        !res.destroyed &&
-        (!browserOwner || browserAuthorized(root, bearer)) &&
-        profiles.get(conversation) === profile &&
-        !inactive.has(conversation)
-      ) {
-        chat.reading();
+      async function page(cursor: number) {
         const batch = await pool.query(
           `SELECT * FROM (
             SELECT events.*,CASE WHEN kind='user' THEN runs.created END AS created,CASE WHEN kind='user' AND model IS NOT NULL THEN json_build_object('auth',auth,'model',model)::text END AS source FROM events JOIN runs ON runs.id=run WHERE conversation=$2 AND round_id IS NULL AND side_id IS NULL AND seq>$1
@@ -1932,7 +1912,18 @@ const server = createServer(async (req, res) => {
           ) AS stream ORDER BY seq LIMIT 200`,
           [cursor, conversation],
         );
-        for (const row of batch.rows) {
+        return batch;
+      }
+      await streamEvents(
+        res,
+        conversation,
+        cursor,
+        () =>
+          (!browserOwner || browserAuthorized(root, bearer)) &&
+          profiles.get(conversation) === profile &&
+          !inactive.has(conversation),
+        page,
+        (row) => {
           if (row.kind === "engine") {
             row.options = catalog();
             row.provider = container ? "llama.cpp" : "mlx";
@@ -1944,23 +1935,8 @@ const server = createServer(async (req, res) => {
                 ? pending.review.vaultRows?.()
                 : undefined;
             });
-          cursor = row.seq;
-          res.write(
-            "id: " + cursor + "\ndata: " + JSON.stringify(row) + "\n\n",
-          );
-        }
-        if (!synced && batch.rowCount !== 200) {
-          res.write('data: {"kind":"synced"}\n\n');
-          synced = true;
-        }
-        if (batch.rowCount) lastWrite = Date.now();
-        else if (Date.now() - lastWrite >= 2000) {
-          res.write(": heartbeat\n\n");
-          lastWrite = Date.now();
-        }
-        if (batch.rowCount !== 200) await chat.news();
-      }
-      if (!res.destroyed) res.end();
+        },
+      );
       return;
     }
     if (

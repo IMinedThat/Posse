@@ -377,6 +377,7 @@ lab/endurance.mjs
 lab/engine.mjs
 lab/engines.mjs
 lab/escape.test.ts
+lab/events-backpressure.mjs
 lab/experience.mjs
 lab/face-marks.mjs
 lab/files.mjs
