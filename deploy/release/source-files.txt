@@ -454,6 +454,7 @@ lab/owner-login.test.ts
 lab/package-audit.mjs
 lab/perf-mac.mjs
 lab/perf-ports.mjs
+lab/perf-stream.mjs
 lab/perf-view.swift
 lab/performance.mjs
 lab/permission-card.mjs

@@ -162,11 +162,38 @@ async function* events(body: ReadableStream<Uint8Array>) {
     rest += decoder.decode(chunk, { stream: true });
     const lines = rest.split("\n");
     rest = lines.pop()!;
-    for (const line of lines)
-      if (line.startsWith("data:"))
-        try {
-          yield JSON.parse(line.slice(5));
-        } catch {}
+    // Each write becomes a transaction. Join only adjacent words already
+    // here, never waiting for another read or moving text past a step.
+    let pending;
+    for (const line of lines) {
+      if (!line.startsWith("data:")) continue;
+      let event;
+      try {
+        event = JSON.parse(line.slice(5));
+      } catch {}
+      const text =
+        event?.type === "response.output_text.delta" &&
+        typeof event.item_id === "string" &&
+        event.item_id &&
+        typeof event.delta === "string" &&
+        event.delta &&
+        !/[\0\uD800-\uDFFF]/u.test(event.delta);
+      if (
+        text &&
+        pending &&
+        pending.item_id === event.item_id &&
+        pending.output_index === event.output_index &&
+        pending.content_index === event.content_index &&
+        pending.delta.length + event.delta.length <= 2048
+      ) {
+        pending.delta += event.delta;
+        continue;
+      }
+      if (pending) yield pending;
+      pending = text ? event : undefined;
+      if (!text && event !== undefined) yield event;
+    }
+    if (pending) yield pending;
   }
 }
 // What a search of the plan's own was about. The kinds are described at
