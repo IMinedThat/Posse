@@ -205,10 +205,15 @@ export async function canListen() {
     return false;
   }
 }
+export function pcm16(audio: Float32Array) {
+  const data = new Int16Array(audio.length);
+  for (let i = 0; i < audio.length; i++)
+    data[i] = Math.round(Math.max(-1, Math.min(1, audio[i])) * 32767);
+  return data;
+}
+
 async function write(bot: string, audio: Float32Array, rate: number) {
-  const data = Int16Array.from(audio, (x) =>
-    Math.round(Math.max(-1, Math.min(1, x)) * 32767),
-  );
+  const data = pcm16(audio);
   const result = await fetch(
     `/voice?conversation=${encodeURIComponent(bot)}&rate=${rate}&language=${language()}`,
     { method: "POST", headers: headers(), body: data },
