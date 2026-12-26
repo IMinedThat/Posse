@@ -3,7 +3,7 @@ import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Tool } from "../controller/inference.ts";
 import { ConnectionError, NotApproved } from "../controller/native.ts";
-import { recorder } from "../controller/recorder.ts";
+import { recorder, replyWrites } from "../controller/recorder.ts";
 import { use } from "../controller/relay.ts";
 import {
   alreadyMade,
@@ -14,6 +14,57 @@ import {
   withPerson,
   type Step,
 } from "../controller/steps.ts";
+
+test("a refused text write skips the backlog but keeps other work in order", async () => {
+  const attempts: string[] = [];
+  const append = async (part: string) => {
+    attempts.push(part);
+    return part !== "stopped";
+  };
+  const writes = replyWrites(append);
+  writes.text("A");
+  writes.enqueue(async () => {
+    attempts.push("tool");
+    return false;
+  });
+  writes.text("🌍");
+  writes.text("stopped");
+  for (let i = 0; i < 48; i++) writes.text("queued");
+  writes.enqueue(async () => attempts.push("usage"));
+  await writes.pending;
+  writes.text("more");
+  writes.enqueue(async () => attempts.push("done"));
+  await writes.pending;
+
+  const next = replyWrites(append);
+  next.text("next");
+  await next.pending;
+  assert.deepEqual(attempts, [
+    "A",
+    "tool",
+    "🌍",
+    "stopped",
+    "usage",
+    "done",
+    "next",
+  ]);
+});
+
+test("a failed append rejects the queue without retrying or completing the reply", async () => {
+  const attempts: string[] = [];
+  const failure = Error("commit unconfirmed");
+  const writes = replyWrites(async (part) => {
+    attempts.push(part);
+    if (part === "B") throw failure;
+    return true;
+  });
+  writes.text("A");
+  writes.text("B");
+  writes.text("C");
+  writes.enqueue(async () => attempts.push("done"));
+  await assert.rejects(writes.pending, failure);
+  assert.deepEqual(attempts, ["A", "B"]);
+});
 
 const signal = new AbortController().signal;
 const tool = (more: Partial<Tool> = {}): Tool => ({

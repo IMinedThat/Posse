@@ -155,10 +155,37 @@ function problem(error?: Problem | null, status?: number) {
     );
   return new ReplyError(reason);
 }
-async function* events(body: ReadableStream<Uint8Array>) {
+// An idle read can outlive fetch's abort handler. Cancelling the reader
+// wakes it immediately, even if the provider never finishes closing.
+async function* chunks(body: ReadableStream<Uint8Array>, signal: AbortSignal) {
+  const reader = body.getReader();
+  let closed = false;
+  const cancel = () => {
+    closed = true;
+    void reader.cancel().catch(() => {});
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    for (;;) {
+      signal.throwIfAborted();
+      const { done, value } = await reader.read();
+      signal.throwIfAborted();
+      if (done) {
+        closed = true;
+        return;
+      }
+      yield value;
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    if (!closed) cancel();
+    reader.releaseLock();
+  }
+}
+async function* events(body: ReadableStream<Uint8Array>, signal: AbortSignal) {
   const decoder = new TextDecoder();
   let rest = "";
-  for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
+  for await (const chunk of chunks(body, signal)) {
     rest += decoder.decode(chunk, { stream: true });
     const lines = rest.split("\n");
     rest = lines.pop()!;
@@ -326,7 +353,7 @@ export async function chatgptTurn(
     const remarks = new Set<string>();
     const items: Record<string, any>[] = [];
     let finished = false;
-    for await (const event of events(response.body)) {
+    for await (const event of events(response.body, limit)) {
       // Aborting fetch cannot discard events from a read we already have.
       limit.throwIfAborted();
       const { type, item } = event;

@@ -161,10 +161,15 @@ export async function tasks(
       !/^\d{16,18}$/.test(before.stamp))
   )
     return bad;
+  // The chat loads every pin before displaying them. Keep search pages at 30.
+  const pageSize =
+    data.pinBatch === true && filter === "Pinned" && bot && !source && !query
+      ? 200
+      : 30;
   // Avoid reading full replies for the whole workspace when browsing without a query.
   const result = await pool.query(
     `WITH candidates AS (
- SELECT r.id,r.status,r.pinned,r.conversation,r.engine,r.model,r.changed,
+ SELECT r.id,r.status,r.pinned,r.conversation,r.engine,r.model,r.changed,r.round_id,
  (extract(epoch from r.changed)*1000000)::bigint AS stamp,
  ${unread} AS unread,coalesce(r.speaker,b.name) AS name,b.avatar,b.color,q.room,g.name AS group_name,
  CASE WHEN q.id IS NOT NULL THEN 'Group' WHEN d.run IS NOT NULL OR r.status='schedule' THEN 'Routine'
@@ -181,11 +186,15 @@ export async function tasks(
  WHERE r.side_id IS NULL AND (r.pinned OR NOT ${isHello}) AND (c.lifecycle='active' OR q.id IS NOT NULL) AND ${filters[filter]} AND ($1='' OR r.conversation=$1)
  AND ($2::bigint IS NULL OR (r.changed,r.id)<(timestamptz 'epoch' + $2::bigint * interval '1 microsecond',$3::uuid))
  ), matches AS MATERIALIZED (
- SELECT c.* FROM candidates c WHERE ($4='' OR source=$4)
+ -- The round foreign key lets Group use the partial round_answers index.
+ SELECT c.* FROM candidates c WHERE CASE $4
+ WHEN '' THEN true
+ WHEN 'Group' THEN round_id IS NOT NULL
+ ELSE source=$4 END
  AND ($5='' OR strpos(lower(concat_ws(' ',name,group_name,prompt)),lower($5))>0
  OR EXISTS(SELECT FROM uploads u WHERE u.turn=c.id AND u.conversation=c.conversation AND strpos(lower(u.name||' '||u.searchable),lower($5))>0)
  OR strpos(lower((SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=c.id AND kind='text')),lower($5))>0)
- ORDER BY changed DESC,id DESC LIMIT 31
+ ORDER BY changed DESC,id DESC LIMIT ${pageSize + 1}
  )
  SELECT id,status,pinned,conversation,engine,model,changed,stamp,unread,name,avatar,color,room,group_name,source,
  substr(prompt,greatest(1,strpos(lower(prompt),lower($5))-32),240) AS prompt,
@@ -197,6 +206,9 @@ export async function tasks(
   );
   return {
     status: 200,
-    body: { items: result.rows.slice(0, 30), more: result.rows.length > 30 },
+    body: {
+      items: result.rows.slice(0, pageSize),
+      more: result.rows.length > pageSize,
+    },
   };
 }

@@ -3,6 +3,27 @@ import type { Tool } from "./inference.ts";
 import { ConnectionError, NotApproved, NotSent } from "./native.ts";
 import { standing, stepped, type Step } from "./steps.ts";
 
+// Once the locked status check refuses text, this claimed run can't resume.
+// Check inside the queue to skip even the text already waiting behind it.
+export function replyWrites(appendText: (part: string) => Promise<boolean>) {
+  let pending: Promise<unknown> = Promise.resolve();
+  let accepting = true;
+  function enqueue(write: () => Promise<unknown>) {
+    pending = pending.then(write);
+  }
+  return {
+    enqueue,
+    text(part: string) {
+      enqueue(async () => {
+        if (accepting) accepting = await appendText(part);
+      });
+    },
+    get pending() {
+      return pending;
+    },
+  };
+}
+
 type News = Partial<Step> & { n: number };
 // Writes down what is new about a step, and says whether it did. Starting
 // something or sending a change needs a reply that is still going. How it ended

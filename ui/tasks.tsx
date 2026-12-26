@@ -445,6 +445,7 @@ export function usePins(bot: string, searching: boolean, last?: string) {
             op: "list",
             bot,
             filter: "Pinned",
+            pinBatch: true,
             before,
           });
           if (!current) return;

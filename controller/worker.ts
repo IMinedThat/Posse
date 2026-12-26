@@ -57,7 +57,7 @@ import { email } from "./drafts.ts";
 import { library, lookBack } from "./toolbox.ts";
 import { naming } from "./email-outcome.ts";
 import { acknowledged } from "./outcomes.ts";
-import { recorder, type Recorder } from "./recorder.ts";
+import { recorder, replyWrites, type Recorder } from "./recorder.ts";
 import { action, short, stepped, stepForOwner, thinking, writing } from "./steps.ts";
 import type { Step } from "./steps.ts";
 import { follow } from "./news.ts";
@@ -636,12 +636,16 @@ async function listen(conversation: string) {
       let release = () => {};
       working.set(conversation, new Promise((resolve) => (release = resolve)));
       let cleanup = async () => {};
-      let pending: Promise<unknown> = Promise.resolve();
+      const writes = replyWrites((part) => append(id, "text", part));
       // What went wrong between an engine and its model.
       let behind: () => unknown = () => undefined;
       let steps: Recorder | undefined;
       const at = (what: string, computer = false) =>
         void doing.set(conversation, short(action(what, computer)));
+      const text = (part: string) => {
+        at(writing);
+        writes.text(part);
+      };
       const step = (what: string, computer = false) => {
         at(what, computer);
         return append(id, "tool", what);
@@ -759,7 +763,7 @@ async function listen(conversation: string) {
         const tools: Tool[] = [];
         const kept = (steps = recorder(async (news, needsReply) => {
           // Its place in the chat is after the words that came first.
-          await pending.catch(() => {});
+          await writes.pending.catch(() => {});
           return needsReply && closing
             ? false
             : append(id, "step", JSON.stringify(news), {
@@ -1077,7 +1081,7 @@ async function listen(conversation: string) {
                 }),
                 doing: (what) => {
                   at(what);
-                  pending = pending.then(() => append(id, "tool", what));
+                  writes.enqueue(() => append(id, "tool", what));
                 },
                 ...extras,
               },
@@ -1088,9 +1092,8 @@ async function listen(conversation: string) {
             usage = await ask(
               messages,
               (part) => {
-                at(writing);
                 said += part;
-                pending = pending.then(() => append(id, "text", part));
+                text(part);
               },
               {
                 web,
@@ -1132,7 +1135,7 @@ async function listen(conversation: string) {
             abort.abort();
             await kept.settled();
           }
-          await pending;
+          await writes.pending;
           await kept.finished();
           if (usage) await record(asking ? added(usage, asking) : usage);
           await append(id, "done", "completed");
@@ -1153,15 +1156,8 @@ async function listen(conversation: string) {
           key || loopback(run.auth)
             ? { apiKey: key ?? "", model: run.model, provider: run.auth }
             : undefined,
-          (u) => {
-            pending = pending.then(() => record(u));
-          },
-          native
-            ? undefined
-            : (part) => {
-                at(writing);
-                pending = pending.then(() => append(id, "text", part));
-              },
+          (u) => writes.enqueue(() => record(u)),
+          native ? undefined : text,
         );
         cleanup = async () => provider.close();
         behind = () => provider.problem;
@@ -1183,8 +1179,8 @@ async function listen(conversation: string) {
                   "Local generation failed. Check the engine and the installed local model.",
                 )
               : undefined;
-          if (s.kind === "text") at(writing);
-          pending = pending.then(() =>
+          if (s.kind === "text") return text(s.value);
+          writes.enqueue(() =>
             why ? fail(id, why) : append(id, s.kind, s.value),
           );
         };
@@ -1228,9 +1224,9 @@ async function listen(conversation: string) {
             );
           emit({ kind: "done", value: "completed" });
         }
-        await pending;
+        await writes.pending;
       } catch (e) {
-        await pending.catch(() => {});
+        await writes.pending.catch(() => {});
         if (closing) return;
         if (first) {
           const { rowCount } = await pool.query(
@@ -1904,12 +1900,12 @@ const server = createServer(async (req, res) => {
         chat.wake();
         chat.stop();
       });
-      while (
+      const canStream = () =>
         !res.destroyed &&
         (!browserOwner || browserAuthorized(root, bearer)) &&
         profiles.get(conversation) === profile &&
-        !inactive.has(conversation)
-      ) {
+        !inactive.has(conversation);
+      while (canStream()) {
         chat.reading();
         const batch = await pool.query(
           // Try the next 2048 sequence numbers first. A full page there makes
@@ -1939,6 +1935,8 @@ const server = createServer(async (req, res) => {
           ) AS stream ORDER BY seq LIMIT 200`,
           [cursor, conversation],
         );
+        // Access or the connection can change while the page is loading.
+        if (!canStream()) break;
         for (const row of batch.rows) {
           if (row.kind === "engine") {
             row.options = catalog();
