@@ -555,6 +555,7 @@ lab/side-chat-recovery.mjs
 lab/side-chat.mjs
 lab/sidebar.mjs
 lab/signin.test.ts
+lab/speech-playback.test.ts
 lab/speech.test.ts
 lab/stack.mjs
 lab/standing.test.ts
