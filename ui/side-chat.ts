@@ -11,7 +11,7 @@ type Turn = {
 };
 
 export type History = { items: Turn[]; after?: string };
-type Result = { items: Turn[]; after?: string | null };
+type Result = { items: Turn[]; after?: string | null; card?: Turn };
 
 function active(turn?: Turn) {
   return turn?.status === "queued" || turn?.status === "running";
@@ -35,6 +35,10 @@ export async function refreshSide(
     result.after != null &&
     (result.after !== after ||
       result.items[0]?.id !== after ||
+      (result.card &&
+        (!result.card.anchor ||
+          !previous.items[0]?.anchor ||
+          result.card.id !== previous.items[0].id)) ||
       (previous.items.length > 1 &&
         (result.items.length !== 1 || !active(result.items[0]))))
   ) {
@@ -45,6 +49,7 @@ export async function refreshSide(
     result.after == null
       ? result.items
       : [...previous.items.slice(0, -1), ...result.items];
+  if (result.after != null && result.card) items[0] = result.card;
   const last = items.at(-1);
   // Older controllers send unmarked full reads without a stable tie break.
   return {

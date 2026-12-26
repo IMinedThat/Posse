@@ -71,15 +71,18 @@ export async function threads(
            (SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text') AS reply
            FROM runs r JOIN side_threads t ON t.conversation=r.conversation AND (r.side_id=t.id OR r.id=ANY(t.context_ids))
            WHERE t.id=$1 AND r.conversation=$2 AND ($3::uuid IS NULL OR (r.created,r.id)>=
-             (SELECT created,id FROM runs WHERE id=$3 AND conversation=$2 AND side_id=$1))
+             (SELECT created,id FROM runs WHERE id=$3 AND conversation=$2 AND side_id=$1)
+             OR (r.id=t.anchor AND (SELECT TRUE FROM events WHERE run=t.anchor AND kind='call' LIMIT 1)))
            ORDER BY r.created,r.id`,
           [thread, bot, cursor],
         )
       ).rows;
     if (after) {
       const items = await read(after);
+      // A call card is marked done before its title and recap are final.
+      const card = items[0]?.anchor ? items.shift() : undefined;
       if (items[0]?.id === after)
-        return { status: 200, body: { items, after } };
+        return { status: 200, body: { items, after, card } };
     }
     // A missing cursor (including a reset) replaces the whole view.
     return { status: 200, body: { items: await read(null), after: null } };

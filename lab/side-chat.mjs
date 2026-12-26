@@ -48,7 +48,7 @@ try {
       [anchor],
     );
     await pool.query(
-      "UPDATE side_threads SET context_ids=ARRAY[$1::uuid] WHERE id=$2",
+      "UPDATE side_threads SET anchor=$1,context_ids=ARRAY[$1::uuid] WHERE id=$2",
       [anchor, thread],
     );
     const foreign = randomUUID();
@@ -139,10 +139,55 @@ try {
     assert.equal((await request("bad")).status, 400);
     for (const stale of [randomUUID(), foreign, anchor])
       assert.deepEqual(await read(stale), await read());
-    await pool.query("INSERT INTO calls(id,conversation) VALUES($1,'main')", [
-      other,
+    // The controller can only queue a new reply after the active one settles.
+    await assert.rejects(
+      pool.query(
+        "INSERT INTO runs(id,conversation,prompt,status,side_id) VALUES(gen_random_uuid(),'main','Second','queued',$1)",
+        [thread],
+      ),
+      { code: "23505", constraint: "one_turn" },
+    );
+
+    // A call card is already 'done' while its recap can still change.
+    const { advanceCalls } = await import("../controller/calls.ts");
+    const recap = randomUUID();
+    await pool.query("UPDATE runs SET selection='Voice chat' WHERE id=$1", [
+      anchor,
     ]);
+    await pool.query(
+      "INSERT INTO calls(id,conversation,card,ended,note) VALUES($1,'main',$2,now(),'Late recap')",
+      [other, anchor],
+    );
+    await pool.query(
+      "INSERT INTO events(run,kind,value) VALUES($1,'call','{}')",
+      [anchor],
+    );
+    await pool.query(
+      "INSERT INTO runs(id,conversation,prompt,status) VALUES($1,'main','Recap','error')",
+      [recap],
+    );
+    await pool.query(
+      "INSERT INTO call_jobs(id,call,prompt,label,state,generation,revision,handoff) VALUES($1,$2,'Recap','Recap','working',1,1,'recap')",
+      [recap, other],
+    );
     assert.equal((await request(foreign, "main", other)).status, 409);
+    const before = await refreshSide(empty, read);
+    await advanceCalls({});
+    const patch = await read(after);
+    assert.deepEqual(
+      patch.items.map((row) => row.id),
+      [after],
+    );
+    assert.equal(patch.card.id, anchor);
+    const updated = await refreshSide(before, read);
+    assert.equal(updated.items[0].reply, "Late recap");
+    assert.equal(updated.items[1], before.items[1]);
+    assert.equal(updated.items.at(-1).status, "running");
+    assert.deepEqual(updated.items, (await read()).items);
+    const wrongCard = await refreshSide(before, (cursor) =>
+      cursor ? { ...patch, card: { ...patch.card, id: foreign } } : read(),
+    );
+    assert.deepEqual(wrongCard, updated);
 
     // One window misses the final update while another submits two more turns.
     await append(after, " final");
