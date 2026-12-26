@@ -15,11 +15,13 @@ const reaches = (node: Node): boolean =>
 const item = /^(?:[-+*]|\d+[.)])(?:\s|$)/;
 // Whether everything before this block is finished, however the text goes on.
 function apart(text: string, at: number, before: Node, block: Node) {
+  // Without an empty line in between, a table can still take the line above.
+  if (!/\n[ \t]*\r?\n[ \t]*$/.test(text.slice(0, at))) return false;
+  // A blank line ends a GFM table regardless of how the next line grows.
+  if (before.type === "table") return true;
   // Its first line has to be whole. “2” can still become “2. ”, which goes on
   // with the list above.
   if (text.indexOf("\n", at) < 0) return false;
-  // Without an empty line in between, a table can still take the line above.
-  if (!/\n[ \t]*\r?\n[ \t]*$/.test(text.slice(0, at))) return false;
   // A line of a list that looks like the head of a table until that one breaks.
   if (block.type !== "list" && item.test(text.slice(at, at + 12))) return false;
   // What follows an indented block is read a little differently there.
@@ -53,6 +55,7 @@ export function growing(options: Omit<Options, "children">) {
       remarkPlugins,
       children: text,
     }).props as { children?: ReactNode };
+    if (children === undefined) return [];
     return Array.isArray(children) ? children : [children];
   }
   // Counts through the whole text, so a block is the same one on the page
@@ -73,6 +76,8 @@ export function growing(options: Omit<Options, "children">) {
     last = text;
     if (whole) return numbered(read(text), 0);
     const rest = text.slice(source.length);
+    // Markdown strips a leading byte order mark only at the document start.
+    if (rest.startsWith("\ufeff")) return numbered(read(text), 0);
     const drawn = read(rest);
     if (blocks.some(reaches)) {
       whole = true;

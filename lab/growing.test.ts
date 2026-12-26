@@ -114,6 +114,46 @@ test("finished blocks are kept and never drawn again", () => {
     blocks(first).map((e) => e.key),
   );
 });
+const table = "| Name | Note |\n| --- | --- |\n| [item] | [^a] |";
+test("a blank line finishes a table before the next line is complete", () => {
+  const read = growing(options);
+  const start = table + "\n\n";
+  const first = read(start + "C");
+  assert.match(html(first), /^<table>/);
+  for (const tail of ["Conclusion", "2", "2. next", "    code", "| a |"]) {
+    const next = read(start + tail);
+    assert.equal(html(next), whole(start + tail));
+    assert.equal(next[0], first[0]);
+  }
+});
+test("edits and later definitions can still change a table", () => {
+  const read = growing(options);
+  for (const text of [
+    table + "\n\nSee",
+    table + "\n\n",
+    table + "\n\n  ",
+    table + "\n\n\ufeffSee",
+    table + "\n| more | rows |",
+    table + "\n\nSee",
+    table.replace("Name", "Title") + "\n\nSee",
+    table + "\n\nSee",
+    table + "\n\n[item]: https://example.org",
+    table + "\n\nSee",
+    table + "\n\n[^a]: a note",
+    table + "\n\nSee",
+  ])
+    assert.equal(html(read(text)), whole(text), JSON.stringify(text));
+});
+test("table boundaries agree with a full read at every split", () => {
+  for (const text of [
+    table + "\nmore\n| one | two |\n\nConclusion",
+    table + "\r\n \t\r\n  " + table + "\n\n    code\n    more",
+    table + "\n\n2. first\n\n3. next\n\n- nested\n  - item",
+    table + "\n\n```md\n" + table + "\n\nmore\n```",
+    table + "\n\n[item]: https://example.org\n\n[^a]: a note",
+  ])
+    grows(text, () => 0, 1);
+});
 test("another text starts over", () => {
   const read = growing(options);
   for (const text of [
