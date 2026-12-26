@@ -366,6 +366,7 @@ lab/desktop-loop.mjs
 lab/desktop-screen.mjs
 lab/desktop-settings.mjs
 lab/desktop-tour.mjs
+lab/discussion.mjs
 lab/displays.py
 lab/drafts.test.ts
 lab/email-editing.mjs
