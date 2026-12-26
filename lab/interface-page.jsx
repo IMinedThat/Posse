@@ -92,8 +92,8 @@ Object.defineProperty(navigator, "mediaDevices", {
 });
 window.AudioContext = class {
   sampleRate = 16000;
-  resume() {}
-  close() {}
+  async resume() {}
+  async close() {}
   createMediaStreamSource() {
     return this;
   }
