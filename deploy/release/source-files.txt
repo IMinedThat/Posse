@@ -474,6 +474,7 @@ lab/perf-base64.mjs
 lab/perf-chat-looks.mjs
 lab/perf-mac.mjs
 lab/perf-ports.mjs
+lab/perf-roster.mjs
 lab/perf-stream.mjs
 lab/perf-view.swift
 lab/performance.mjs

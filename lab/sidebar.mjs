@@ -100,6 +100,115 @@ const asleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const nowhere = [640, 400];
 
 const parts = {
+  async groups() {
+    const mock = workspace([
+      bot("main", "Chief", { category: "Lead" }),
+      bot("a", "Alpha", { category: "First" }),
+      bot("b", "Beta", { category: "First" }),
+      bot("c", "Gamma", { category: "Second" }),
+      bot("d", "Delta", { category: "Solo" }),
+      bot("e", "Echo", { category: "First" }),
+    ]);
+    mock.roster.folders = [
+      "Second",
+      "Lead",
+      "Later",
+      "Solo",
+      "First",
+      "My bots",
+    ];
+    mock.counts.updated = ["c"];
+    const page = await open(mock, {
+      still: true,
+      preferences: {
+        pinnedBots: ["d", "main", "missing", "b", "b"],
+        unreadBots: ["b"],
+      },
+    });
+    const sections = () =>
+      page
+        .locator(".roster-section")
+        .evaluateAll((groups) =>
+          groups.map((group) => [
+            group.querySelector(".section-title").textContent,
+            ...Array.from(
+              group.querySelectorAll(".row"),
+              (r) => r.dataset.placement,
+            ),
+          ]),
+        );
+    const expected = [
+      ["Pinned", "b", "d"],
+      ["Second", "c"],
+      ["Later"],
+      ["First", "a", "e"],
+    ];
+    await page.locator(".folder-drop").waitFor();
+    assert.deepEqual(await sections(), expected);
+    assert.equal(
+      await page.locator(".chief").getAttribute("data-placement"),
+      "main",
+    );
+    assert.deepEqual(
+      await page
+        .locator(".row[data-update]")
+        .evaluateAll((rows) => rows.map((r) => r.dataset.placement)),
+      ["b", "c"],
+    );
+    await row(page, "Delta").press("ArrowDown");
+    assert.equal(await focused(page), "Gamma");
+
+    // Searching opens folded sections without changing their saved state.
+    const pins = page.locator(".section-title").first();
+    await pins.click();
+    assert.equal(await pins.locator("span").textContent(), "2");
+    await page.getByRole("button", { name: "Find a bot" }).click();
+    const search = page.getByLabel("Search bots");
+    await search.fill("TA");
+    assert.deepEqual(await sections(), [["Pinned", "b", "d"]]);
+    await search.fill("ech");
+    assert.deepEqual(await sections(), [["First", "e"]]);
+    await search.press("Escape");
+    assert.equal(await pins.getAttribute("aria-expanded"), "false");
+    await pins.click();
+    assert.deepEqual(await sections(), expected);
+
+    // The controller still needs the hidden folders in their original slots.
+    await page.getByRole("button", { name: "Manage Later" }).click();
+    await page.getByRole("button", { name: "Move group up" }).click();
+    const request = (op) =>
+      page.evaluate(
+        (op) =>
+          window.mock.calls.find((c) => c.path === "/bots" && c.body.op === op),
+        op,
+      );
+    assert.deepEqual((await request("orderGroups")).body.ids, [
+      "Later",
+      "Lead",
+      "Second",
+      "Solo",
+      "First",
+      "My bots",
+    ]);
+    await row(page, "Echo").dragTo(page.locator(".folder-drop"));
+    const move = await request("move");
+    assert.equal(move.bot, "e");
+    assert.equal(move.body.folder, "Later");
+
+    // Unpinning the only member restores its folder at its saved position.
+    await row(page, "Delta").click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Organize" }).click();
+    await page.getByRole("menuitem", { name: "Unpin bot" }).click();
+    assert.deepEqual(await sections(), [
+      ["Pinned", "b"],
+      ["Second", "c"],
+      ["Later"],
+      ["Solo", "d"],
+      ["First", "a", "e"],
+    ]);
+    return page;
+  },
+
   // The main bot's last words, and what must not be among them.
   async preview() {
     const mock = state();
