@@ -198,9 +198,10 @@ export async function conversationFor(
   ];
 }
 // What another bot was asked to do and gave back belongs to the chat it came
-// back to.
+// back to. Both queries filter r.conversation=$1. Use that same source here
+// so Postgres can look up one run or hash just this chat's results once.
 export const returned =
-  "(r.id IN (SELECT result FROM handoffs WHERE source=r.conversation) OR r.id IN (SELECT id FROM team_plans WHERE source=r.conversation))";
+  "(EXISTS(SELECT FROM handoffs h WHERE h.result=r.id AND h.source=$1) OR EXISTS(SELECT FROM team_plans t WHERE t.id=r.id AND t.source=$1))";
 // Everything said in a chat, newest first. A plan's models also hear about
 // answers that were stopped or failed, so "continue" and "try again" work.
 export async function history(conversation: string, run: string, auth: string) {
