@@ -3,7 +3,7 @@ import { plain } from "./plain.ts";
 import { ArrowUp, ChevronLeft, Pencil, Square } from "lucide-react";
 import { useEffect, useState, useLayoutEffect, useRef } from "react";
 import { endings } from "../controller/endings.ts";
-import { api } from "./bots.tsx";
+import { api, post } from "./bots.tsx";
 type Thread = { latest?: string; id: string; name: string; anchor?: string };
 export type Side = {
   name?: string;
@@ -103,6 +103,7 @@ export function Threads({
 const lost = "Couldn’t load the side chat. Reopen it from Library.";
 export function SideChat({
   scope,
+  disconnected,
   bot,
   side,
   select,
@@ -112,6 +113,7 @@ export function SideChat({
   plan,
 }: {
   scope: string;
+  disconnected: boolean;
   bot: string;
   plan: boolean;
   side: Side;
@@ -128,11 +130,14 @@ export function SideChat({
   const [title, rename] = useState(side.name ?? ""),
     [editing, edit] = useState(false);
   const id = side.id,
-    [history, set] = useState<History>({ items: [] }),
+    [snapshot, set] = useState<{
+      items: History["items"];
+      generation?: number;
+    }>({ items: [] }),
     [text, write] = useState(() => readLocal(draftKey).slice(0, 4000)),
     [busy, lock] = useState(false),
     [error, fail] = useState("");
-  const { items } = history;
+  const items = snapshot.generation === generation ? snapshot.items : [];
   const last = items.at(-1),
     running = last && ["queued", "running"].includes(last.status);
   useLayoutEffect(() => {
@@ -151,25 +156,40 @@ export function SideChat({
     return () => document.removeEventListener("visibilitychange", visible);
   }, [scope, id, last]);
   useEffect(() => {
-    if (!id || busy) return;
-    // SideChat is keyed by workspace, bot and thread. Keep one read in flight
-    // and advance this window's cursor only after a successful response.
-    let active = true,
-      current = history,
+    if (!id || busy || disconnected) return;
+    // Only reuse a cursor during uninterrupted polling. A reconnect, a new
+    // generation or a send needs an authoritative view of the earlier turns.
+    const stop = new AbortController();
+    let current: History = { items },
       timer: number;
     async function read() {
       let failed = false;
       try {
-        const next = await refreshSide(current, (after) =>
-          api("threads", bot, { op: "read", thread: id, after }),
-        );
-        if (!active) return;
+        const next = await refreshSide(current, async (after) => {
+          const response = await post(
+            "threads",
+            bot,
+            { op: "read", thread: id, after },
+            AbortSignal.any([stop.signal, AbortSignal.timeout(20000)]),
+          );
+          if (!response.ok) throw response;
+          return response.json();
+        });
+        if (stop.signal.aborted) return;
         current = next;
-        set(next);
+        set({ items: next.items, generation });
         fail((old) => (old === lost ? "" : old));
-      } catch {
-        if (!active) return;
+      } catch (error) {
+        if (stop.signal.aborted) return;
         fail(lost);
+        if (
+          error instanceof Response &&
+          [401, 403, 404, 409, 410, 426].includes(error.status)
+        ) {
+          set({ items: [] });
+          return;
+        }
+        current = { items: current.items };
         failed = true;
       }
       const delay = sidePollDelay(current, failed);
@@ -177,10 +197,10 @@ export function SideChat({
     }
     void read();
     return () => {
-      active = false;
+      stop.abort();
       clearTimeout(timer);
     };
-  }, [id, bot, busy]);
+  }, [id, bot, busy, disconnected, generation]);
   return (
     <div
       className="profile side-chat"

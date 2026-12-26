@@ -13,10 +13,13 @@ type Turn = {
 export type History = { items: Turn[]; after?: string };
 type Result = { items: Turn[]; after?: string | null };
 
+function active(turn?: Turn) {
+  return turn?.status === "queued" || turn?.status === "running";
+}
+
 // On failure only retry a reply we already know is in progress.
 export function sidePollDelay(history: History, failed: boolean) {
-  const status = history.items.at(-1)?.status;
-  if (status !== "queued" && status !== "running") return;
+  if (!active(history.items.at(-1))) return;
   return failed ? 2000 : 500;
 }
 
@@ -26,10 +29,14 @@ export async function refreshSide(
 ): Promise<History> {
   const { after } = previous;
   let result = await read(after);
-  // Never splice a partial answer onto a different history.
+  // Only keep the prefix while the same reply is in progress. Reconcile
+  // earlier turns once before polling ends or a different window advances.
   if (
     result.after != null &&
-    (result.after !== after || result.items[0]?.id !== after)
+    (result.after !== after ||
+      result.items[0]?.id !== after ||
+      (previous.items.length > 1 &&
+        (result.items.length !== 1 || !active(result.items[0]))))
   ) {
     result = await read();
     if (result.after != null) throw Error("Unexpected side chat cursor");

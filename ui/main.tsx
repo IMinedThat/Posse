@@ -3662,6 +3662,7 @@ function Workspace({ prefs, directory, refresh }: {
                 <SideChat
                   key={threadScope + (side.id ?? side.anchor ?? "new")}
                   scope={threadScope}
+                  disconnected={chat.lost}
                   bot={botKey}
                   side={side}
                   plan={onPlan(directory.bots[id]?.auth)}

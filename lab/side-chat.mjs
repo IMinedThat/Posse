@@ -1,4 +1,5 @@
 // node --import tsx lab/side-chat.mjs
+// Add --browser for hidden Chromium recovery checks.
 // Exercise the real read handler and UI refresh against disposable Postgres.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -127,6 +128,8 @@ try {
     );
     assert.equal(sidePollDelay(empty, true), undefined);
     const first = await refreshSide(empty, read);
+    const warm = await refreshSide(first, read);
+    assert.equal(warm.items[0], first.items[0]);
     assert.equal(sidePollDelay(first, false), 500);
     const { after } = first;
     assert.deepEqual((await request(after, "scout")).body, {
@@ -159,7 +162,6 @@ try {
       [ids[1], ids[0], thread],
     );
     const next = await refreshSide(first, read);
-    assert.equal(next.items[0], first.items[0]);
     assert.equal(next.items.at(-3).status, "done");
     assert.ok(next.items.at(-3).reply.endsWith(" final"));
     assert.deepEqual(
@@ -194,6 +196,10 @@ try {
     assert.deepEqual(failed.items, (await read()).items);
     await pool.query("DELETE FROM side_threads WHERE id=$1", [thread]);
     assert.deepEqual((await refreshSide(next, read)).items, []);
+    if (process.argv.includes("--browser")) {
+      const { recovery } = await import("./side-chat-recovery.mjs");
+      await recovery(pool, thread, request);
+    }
     console.log("Side chat refresh passed");
   } finally {
     await stop();

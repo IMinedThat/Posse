@@ -510,6 +510,7 @@ lab/separately.test.ts
 lab/server-soak.mjs
 lab/services.mjs
 lab/settings-wave.mjs
+lab/side-chat-recovery.mjs
 lab/side-chat.mjs
 lab/sidebar.mjs
 lab/signin.test.ts
