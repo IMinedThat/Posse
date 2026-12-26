@@ -42,24 +42,22 @@ export async function callWork({ request, path }) {
     );
   // The line in the chat, once the bot has reviewed the call.
   const card = async (id, who) => {
-    let events, found;
     for (let i = 0; i < 60; i++) {
-      events = await chat(who);
-      found = events.findLast(
+      const events = await chat(who);
+      const found = events.findLast(
         (e) => e.kind === "call" && JSON.parse(e.value).id === id,
       );
-      if (events.some((e) => e.run === found?.run && e.kind === "done")) break;
+      if (found && events.some((e) => e.run === found.run && e.kind === "done"))
+        return {
+          ...JSON.parse(found.value),
+          note: events
+            .filter((e) => e.run === found.run && e.kind === "text")
+            .map((e) => e.value)
+            .join(""),
+        };
       await new Promise((ok) => setTimeout(ok, 250));
     }
-    return (
-      found && {
-        ...JSON.parse(found.value),
-        note: events
-          .filter((e) => e.run === found.run && e.kind === "text")
-          .map((e) => e.value)
-          .join(""),
-      }
-    );
+    assert.fail("Call review timed out: " + id);
   };
   const inbox = async () =>
     (
@@ -140,8 +138,10 @@ export async function callWork({ request, path }) {
   assert.match((await next.say("Any update?")).text, /still working on/);
   const working = async () =>
     (await next.state()).jobs.some((j) => j.state === "working");
-  for (let i = 0; i < 20 && !(await working()); i++)
+  for (let i = 0; !(await working()); i++) {
+    assert(i < 20, "No working call job");
     await new Promise((ok) => setTimeout(ok, 100));
+  }
   const { generation, identity_revision } = await bot(request, "main");
   const typed = randomUUID();
   assert.equal(
@@ -154,6 +154,11 @@ export async function callWork({ request, path }) {
       })
     ).status,
     202,
+  );
+  assert.equal(
+    (await query(path, "SELECT FROM followups WHERE id=$1", [typed])).rowCount,
+    1,
+    "The typed message should be queued behind the call",
   );
   const first = await next.news();
   // News that got talked over before it began is told again.
@@ -170,11 +175,15 @@ export async function callWork({ request, path }) {
   assert.match(done.note, /didn’t say yes to this reminder.*water the plants/s);
   assert.match(done.title, /haiku/i);
   assert.equal((await routines()).length, 1);
-  for (let i = 0; i < 40; i++) {
-    if ((await chat()).some((e) => e.run === typed && e.kind === "done")) break;
+  for (let i = 0; ; i++) {
+    const events = (await chat()).filter((e) => e.run === typed);
+    if (events.some((e) => e.kind === "done")) {
+      assert(events.some((e) => e.kind === "text"));
+      break;
+    }
+    assert(i < 40, "Typed reply did not complete: " + typed);
     await new Promise((ok) => setTimeout(ok, 500));
   }
-  assert((await chat()).some((e) => e.run === typed && e.kind === "text"));
 
   // What was asked for in the chat afterwards is there, and so is an answer
   // to a question someone hung up on.

@@ -115,7 +115,7 @@ test("user rates apply per million, unknown pricing stays unknown", () => {
     null,
   );
 });
-import { discover } from "../controller/providers.ts";
+import { CatalogError, discover, headers } from "../controller/providers.ts";
 test("catalogs stay on the selected provider and discard malformed model IDs", async (t) => {
   const mock = t.mock.method(
     globalThis,
@@ -196,7 +196,6 @@ test("Anthropic Messages separates instructions and counts cached input", async 
 });
 test("Gemini sends only its scoped key, skips thought parts and meters usage", async (t) => {
   const apiKey = "AIza" + "a".repeat(35);
-  const { discover, headers } = await import("../controller/providers.ts");
   assert.throws(() => headers("api-key", apiKey));
   assert.throws(() => headers("gemini", "sk-wrong-provider"));
   t.mock.method(
@@ -256,7 +255,6 @@ test("Gemini sends only its scoped key, skips thought parts and meters usage", a
 });
 
 test("model discovery follows only provider cursors and shares a deadline across pages", async (t) => {
-  const { discover } = await import("../controller/providers.ts");
   const token = "opaque/+?&x=3";
   const signals = new Map<string, AbortSignal | null | undefined>();
   const mock = t.mock.method(
@@ -279,7 +277,10 @@ test("model discovery follows only provider cursors and shares a deadline across
           [[gemini ? "pageToken" : "after_id", token]],
         );
         assert.equal(options.signal, signals.get(url.origin));
-      } else signals.set(url.origin, options.signal);
+      } else {
+        assert(options.signal instanceof AbortSignal);
+        signals.set(url.origin, options.signal);
+      }
       if (gemini)
         return Response.json(
           page
@@ -323,7 +324,6 @@ test("model discovery follows only provider cursors and shares a deadline across
   assert.equal(mock.mock.callCount(), 4);
 });
 test("catalog errors expose only a reason and stop on repeated cursors", async (t) => {
-  const { discover, CatalogError } = await import("../controller/providers.ts");
   let status = 200;
   const mock = t.mock.method(globalThis, "fetch", async () =>
     Response.json(

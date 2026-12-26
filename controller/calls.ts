@@ -11,6 +11,7 @@ import {
   needsOk,
   recap,
   recapPrompt,
+  wroteIn as resultOf,
   type Next,
 } from "./call-handoffs.ts";
 import type { Wish } from "./call-mail.ts";
@@ -298,8 +299,7 @@ export async function calls(
       body: { text: said, line: await write(call, "bot", said), job: job.id },
     };
   }
-  if (op !== "say" || !plain(text) || text.length > 4000)
-    return { status: 400 };
+  if (op !== "say" || !plain(text)) return { status: 400 };
   const said = text.trim();
   const heard = await write(call, "person", said, false);
   const reply: Reply =
@@ -577,7 +577,7 @@ async function answer(
     // “Write a shorter email” is about the last one. One for somebody, or about
     // something, is a new one.
     if (next && !(wanted?.wish.to || wanted?.wish.about)) {
-      const reply = await follow(bot, call, said, next, handed, {
+      const reply = await follow(bot, said, next, handed, {
         ...deps,
         full: waiting.length >= 5,
         progress: () => progress(jobs, asking),
@@ -701,7 +701,6 @@ const lastWords = async (call: string) =>
 // back comes from how that work stands right now.
 async function follow(
   bot: string,
-  call: string,
   said: string,
   next: Next,
   job: Job,
@@ -1057,16 +1056,6 @@ async function schedule(bot: string, proposal: Proposal, source: string) {
     enabled: true,
   });
   return result.status === 200;
-}
-async function resultOf(job: string) {
-  return (
-    (
-      await pool.query(
-        "SELECT string_agg(value,'' ORDER BY seq) AS text FROM events WHERE run=$1 AND kind='text'",
-        [job],
-      )
-    ).rows[0].text ?? ""
-  ).trim() as string;
 }
 // The answer goes to the chat, newest of all. The request was spoken, so it
 // doesn't show up as something the person typed.

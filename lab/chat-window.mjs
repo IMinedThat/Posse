@@ -68,9 +68,8 @@ export async function windowTest({ page, click, request, stop, start }) {
   await chief.hover();
   await page.mouse.down({ button: "right" });
   await page.mouse.up({ button: "right" });
-  await page.waitForTimeout(300);
   const menu = page.getByRole("menu", { name: "Bot actions" });
-  assert(await menu.isVisible());
+  await menu.waitFor();
   await page.locator(".direct article").click();
   await menu.waitFor({ state: "hidden" });
   await click("Bot settings");
@@ -353,11 +352,13 @@ export async function windowTest({ page, click, request, stop, start }) {
   await click("New bot");
   // Every shape in the picker wears the chosen color.
   await click("Mint");
-  await page.waitForFunction(() =>
-    [...document.querySelectorAll(".looks .portraits svg")].every((face) =>
-      face.outerHTML.toLowerCase().includes("#39da99"),
-    ),
-  );
+  await page.waitForFunction(() => {
+    const faces = [...document.querySelectorAll(".looks .portraits svg")];
+    return (
+      faces.length > 0 &&
+      faces.every((face) => face.outerHTML.toLowerCase().includes("#39da99"))
+    );
+  });
   await click("Octopus avatar");
   await page.getByPlaceholder("Bot name").fill("Reel Edit");
   await page.getByText("More options", { exact: true }).click();

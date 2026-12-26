@@ -64,7 +64,7 @@ const cells = {
   range: "Sheet and A1 range, e.g. Sales!B2:C3",
 };
 const title = { title: "Title" };
-const first: App[] = [
+export const apps: App[] = [
   {
     id: "gmail",
     name: "Gmail",
@@ -311,8 +311,6 @@ const first: App[] = [
       ),
     ],
   },
-];
-const more: App[] = [
   {
     id: "google_classroom",
     name: "Google Classroom",
@@ -1810,4 +1808,3 @@ const more: App[] = [
     ],
   },
 ];
-export const apps: App[] = [...first, ...more];

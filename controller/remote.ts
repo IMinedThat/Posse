@@ -278,9 +278,12 @@ export async function inspect(
         const events = text.split(/\r?\n\r?\n/);
         text = events.pop()!;
         for (const event of events) {
-          const line = event.split(/\r?\n/).find((s) => s.startsWith("data:"));
-          if (!line) continue;
-          const data = JSON.parse(line.slice(5));
+          const lines = event
+            .split(/\r?\n/)
+            .filter((line) => line.startsWith("data:"))
+            .map((line) => line.slice(5));
+          if (!lines.length) continue;
+          const data = JSON.parse(lines.join("\n"));
           if (data.id === id && data.error)
             throw refusal(clean(data.error).message);
           if (data.id === id && data.result) return clean(data.result);

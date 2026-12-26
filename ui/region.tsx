@@ -1,4 +1,5 @@
 import { useRef, useState, type PointerEvent } from "react";
+import { between, cut } from "./point.ts";
 type Point = { x: number; y: number };
 function point(e: PointerEvent<HTMLImageElement>) {
   const r = e.currentTarget.getBoundingClientRect();
@@ -21,28 +22,15 @@ export function Region({
     [start, begin] = useState<Point>(),
     [end, move] = useState<Point>(),
     [ready, finish] = useState(false);
-  const rect =
-    start && end
-      ? {
-          x: Math.min(start.x, end.x),
-          y: Math.min(start.y, end.y),
-          w: Math.abs(start.x - end.x),
-          h: Math.abs(start.y - end.y),
-        }
-      : null;
+  const rect = start && end ? between(start, end) : null;
   function add() {
     const source = image.current;
     if (!rect || !source) return;
     const canvas = document.createElement("canvas");
-    canvas.width = Math.floor(rect.w * source.naturalWidth);
-    canvas.height = Math.floor(rect.h * source.naturalHeight);
-    canvas
-      .getContext("2d")!
-      .drawImage(
-        source,
-        -Math.ceil(rect.x * source.naturalWidth),
-        -Math.ceil(rect.y * source.naturalHeight),
-      );
+    const pixels = cut(rect, source.naturalWidth, source.naturalHeight);
+    canvas.width = pixels.w;
+    canvas.height = pixels.h;
+    canvas.getContext("2d")!.drawImage(source, -pixels.x, -pixels.y);
     canvas.toBlob((data) => {
       if (data && source.isConnected)
         attach(new File([data], "selection.png", { type: "image/png" }));

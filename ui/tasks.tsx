@@ -236,9 +236,6 @@ export function TaskInbox({
     fail("");
     if (list.current) list.current.scrollTop = 0;
   }, [query, filter, bot, source, before]);
-  function reset() {
-    move([]);
-  }
   async function act(body: object, item?: Task) {
     lock(true);
     fail("");
@@ -270,7 +267,7 @@ export function TaskInbox({
           value={query}
           onChange={(e) => {
             type(e.target.value);
-            reset();
+            move([]);
           }}
         />
       </label>
@@ -282,7 +279,7 @@ export function TaskInbox({
               aria-pressed={x === filter}
               onClick={() => {
                 pick(x);
-                reset();
+                move([]);
               }}
             >
               {x}
@@ -296,7 +293,7 @@ export function TaskInbox({
           value={bot}
           onChange={(e) => {
             select(e.target.value);
-            reset();
+            move([]);
           }}
         >
           <option value="">All bots</option>
@@ -311,7 +308,7 @@ export function TaskInbox({
           value={source}
           onChange={(e) => {
             scope(e.target.value);
-            reset();
+            move([]);
           }}
         >
           <option value="">All sources</option>
@@ -543,16 +540,7 @@ export function Recent({
             }}
           >
             <option value="">All activity</option>
-            {[
-              "Routine",
-              "Chat",
-              "Group",
-              "Tool",
-              "Computer",
-              "Delegation",
-              "Library",
-              "Inbox",
-            ].map((s) => (
+            {Object.keys(filterLabels).map((s) => (
               <option key={s} value={s}>
                 {filterLabels[s]}
               </option>

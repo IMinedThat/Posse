@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
-import type { Message } from "../controller/inference.ts";
+import type { Picture } from "../controller/inference.ts";
 import { ended } from "../controller/endings.ts";
 test(
   "a Claude plan is only reached through the person's own Claude Code",
@@ -175,7 +175,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","us
     ]);
     assert.equal(await exactClaude("opus"), "claude-opus-5-6");
 
-    const turn = async (extras = {}, images?: object[]) => {
+    const turn = async (extras = {}, images?: Picture[]) => {
       const parts: string[] = [];
       const usage = await claudeTurn(
         "opus",
@@ -184,7 +184,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","us
           { role: "user", content: "One" },
           { role: "assistant", content: "Two" },
           { role: "user", content: "/cost", ...(images && { images }) },
-        ] as Message[],
+        ],
         new AbortController().signal,
         (part) => parts.push(part),
         extras,
@@ -217,22 +217,22 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","us
     // What it may use is listed, and nothing else is allowed.
     const doing: string[] = [];
     const looks: [string, object][] = [];
+    const tools = [
+      {
+        name: "notes_find",
+        service: "Notes",
+        about: () => ({ title: "Find notes" }),
+        description: "Finds notes",
+        parameters: { type: "object", properties: {} },
+        run: async () => "",
+      },
+    ];
+    const web = { web: true, sites: ["example.com"], tools };
     const { parts } = await turn(
       {
-        web: true,
-        sites: ["example.com"],
+        ...web,
         doing: (what: string) => doing.push(what),
         look: (id: string, news: object) => looks.push([id, news]),
-        tools: [
-          {
-            name: "notes_find",
-            service: "Notes",
-            about: () => ({ title: "Find notes" }),
-            description: "Finds notes",
-            parameters: { type: "object", properties: {} },
-            run: async () => "",
-          },
-        ],
       },
       [{ type: "image/png", data: "AAAA" }],
     );
@@ -252,6 +252,10 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","us
       ["t2", { state: "failed" }],
     ]);
     const allowed = readFileSync(dir + "/args", "utf8");
+    const { url, headers, timeout } = JSON.parse(
+      readFileSync(dir + "/connection", "utf8"),
+    ).mcpServers.posse;
+    assert.ok(!allowed.includes(headers.Authorization.slice(7)));
     assert.match(allowed, /\[--tools\]\n\[WebSearch,WebFetch\]\n/);
     assert.match(
       allowed,
@@ -265,17 +269,6 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","us
     // outside, before what it wants to look for has been written.
     const went: string[] = [];
     let open = 0;
-    const tools = [
-      {
-        name: "notes_find",
-        service: "Notes",
-        about: () => ({ title: "Find notes" }),
-        description: "Finds notes",
-        parameters: { type: "object", properties: {} },
-        run: async () => "",
-      },
-    ];
-    const web = { web: true, sites: ["example.com"], tools };
     await assert.rejects(
       turn({
         ...web,
@@ -299,10 +292,6 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","us
     ]);
 
     // The way back into Posse is in a private file and closes with the reply.
-    const { url, headers, timeout } = JSON.parse(
-      readFileSync(dir + "/connection", "utf8"),
-    ).mcpServers.posse;
-    assert.ok(!allowed.includes(headers.Authorization.slice(7)));
     // A tool may wait longer for a yes than Claude Code's usual minute.
     assert.ok(timeout > 180000);
     await assert.rejects(fetch(url, { method: "POST", headers }));

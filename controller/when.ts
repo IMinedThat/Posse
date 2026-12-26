@@ -234,15 +234,9 @@ export function when(
     } else {
       const ahead = size * (/^h/i.test(unit) ? 3600000 : 60000);
       if (ahead > 366 * day) return false;
-      // The next whole minute, so it's never early.
-      const rest = now.getTime() % 60000;
-      // On the real clock, since an hour can be skipped or repeated.
-      const then = new Date(
-        wallNow(
-          new Date(now.getTime() + ahead + (rest ? 60000 - rest : 0)),
-          zone,
-        ),
-      ).toISOString();
+      // Round up on the real clock before converting across any clock change.
+      const target = Math.ceil((now.getTime() + ahead) / 60000) * 60000;
+      const then = new Date(wallNow(new Date(target), zone)).toISOString();
       out.start = then.slice(0, 10);
       out.time = then.slice(11, 16);
     }
@@ -312,10 +306,10 @@ export function when(
     out.start = today;
   });
   take(
-    /\b(?:(tomorrow)|this|today)(?: (morning|afternoon|evening|night))\b/i,
+    /\b(?:starting (?:on )?)?(?:(tomorrow)|this|today) (morning|afternoon|evening|night)\b/i,
     (_, next, p) => {
       part(p);
-      out.days = [];
+      out.days ??= [];
       if (next) out.tomorrow = true;
       else out.start = today;
     },
@@ -360,10 +354,10 @@ export function when(
           : [0, 1, 2, 3, 4, 5, 6];
     },
   );
-  take(/\b(tomorrow|today|once)\b/i, (_, word) => {
+  take(/\b(?:starting (?:on )?)?(tomorrow|today|once)\b/i, (_, word) => {
     if (/tomorrow/i.test(word)) out.tomorrow = true;
     if (/today/i.test(word)) out.start = today;
-    out.days = [];
+    if (/once/i.test(word) || !out.days) out.days = [];
   });
   if (without !== undefined)
     out.days = (out.days ?? prior?.days ?? []).filter((n) => n !== without);

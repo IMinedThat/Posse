@@ -176,8 +176,9 @@ export function PointPicture({
   const [result, prepare] = useState<{ file: File; look: string }>();
   const [closer, enlarge] = useState(false);
   const [sending, send] = useState(false);
-  // Everything that was asked here, with what it was about.
-  const [exchanges, exchange] = useState<(Asked & { shown: Shown })[]>([]);
+  // Only the latest question needs a picture for follow-up comparisons.
+  const [exchanges, exchange] = useState<Asked[]>([]);
+  const [previous, remember] = useState<Shown>();
   const asked = exchanges.at(-1);
   // One try is one message, also when it is pressed again after a failure.
   // Other words are another message, and another picture another upload.
@@ -223,6 +224,7 @@ export function PointPicture({
     draw(false);
     pick("mark");
     stamp(clock());
+    remember(undefined);
     show(next);
   }
   async function take(
@@ -460,7 +462,7 @@ export function PointPicture({
   // The bot already has this picture, so a follow-up is only words. After a
   // failure nobody knows whether it ever saw it.
   const known =
-    !!shown && !!asked && same(asked.shown, shown) && !unanswered(turn);
+    !!shown && !!asked && same(previous, shown) && !unanswered(turn);
   const canAsk =
     !!mark &&
     !!ready &&
@@ -512,9 +514,10 @@ export function PointPicture({
         enlarge(false);
         voice.seen();
         const { id } = now;
+        remember(shown);
         exchange((old) => [
           ...old,
-          { id, question: question.trim() || "What is this?", shown },
+          { id, question: question.trim() || "What is this?" },
         ]);
       } else {
         now.posted = false;
@@ -855,10 +858,7 @@ export function PointPicture({
               alt={"What " + name + " gets"}
             />
           )}
-          <div
-            className="point-question"
-            data-listening={voice.state === "listening" || undefined}
-          >
+          <div className="point-question">
             {mark && !known && (
               <button
                 type="button"

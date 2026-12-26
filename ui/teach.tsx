@@ -626,7 +626,16 @@ export function Teach({
       )}
       <div className="teach-steps-head">
         <span>Steps</span>
-        <button type="button" onClick={() => type(!plain)}>
+        <button
+          type="button"
+          onClick={() => {
+            if (!plain) {
+              if (next.trim()) add(next.trim());
+              write("");
+            }
+            type(!plain);
+          }}
+        >
           {plain ? "Edit as a list" : "Edit as text"}
         </button>
       </div>
@@ -721,6 +730,7 @@ export function Teach({
                 );
                 const { name, steps, origin } = readSkill(content, f.name);
                 source(origin);
+                write("");
                 change({
                   ...skill,
                   name: name || skill.name,
@@ -728,7 +738,6 @@ export function Teach({
                   origin: "Imported",
                   source_version: origin ?? null,
                 });
-                fail("");
               } catch {
                 fail(
                   "Use plain instructions up to 3,000 characters. Choose a single SKILL.md with reviewed connections and no scripts or secrets.",
@@ -757,7 +766,6 @@ export function Teach({
               type="button"
               onClick={() => {
                 change({ ...skill, id: emptySkill().id, version: 0 });
-                fail("");
                 meet(false);
               }}
             >

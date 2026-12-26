@@ -1,5 +1,4 @@
-import pg from "pg";
-import { readFileSync } from "node:fs";
+import { query } from "./engine.mjs";
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 export async function beta({ page, click, request, start, stop, path }) {
@@ -205,22 +204,11 @@ export async function beta({ page, click, request, start, stop, path }) {
   assert.equal(expiring.expires, old.expires);
   assert.equal(expiring.note, correction.note);
   assert.ok(path.startsWith(".lab/test-"));
-  const client = new pg.Client({
-    host: "127.0.0.1",
-    port: process.env.NATIVE_SMOKE === "1" ? 55448 : 55443,
-    user: "postgres",
-    database: "postgres",
-    password: readFileSync(path + "password", "utf8"),
-  });
-  await client.connect();
-  try {
-    await client.query(
-      "UPDATE knowledge SET expires=now()-interval '1 second' WHERE id=$1",
-      [expiring.id],
-    );
-  } finally {
-    await client.end();
-  }
+  await query(
+    path,
+    "UPDATE knowledge SET expires=now()-interval '1 second' WHERE id=$1",
+    [expiring.id],
+  );
   assert.deepEqual((await prefs("scout")).facts, []);
   assert.deepEqual((await prefs("scout")).archived, []);
   assert.equal((await prefs()).archived[0].id, expiring.id);

@@ -144,9 +144,10 @@ type Pending = {
   expires: number;
 };
 let pending: Pending | undefined,
-  finishing = false,
+  finishing: Pending | undefined,
   trouble = "";
-const waiting = () => finishing || (!!pending && pending.expires > Date.now());
+const waiting = () =>
+  !!finishing || (!!pending && pending.expires > Date.now());
 export async function loginState() {
   const account = await open().catch(() => undefined);
   return {
@@ -159,6 +160,7 @@ export async function beginLogin(origin: string) {
   const account = await open();
   const secret = () => randomBytes(32).toString("base64url");
   // An earlier page stops working once a new one is opened.
+  finishing = undefined;
   pending = {
     state: secret(),
     nonce: secret(),
@@ -194,6 +196,7 @@ export async function beginLogin(origin: string) {
 }
 export function cancelLogin(reason = "") {
   pending = undefined;
+  finishing = undefined;
   trouble = reason;
 }
 export async function finishLogin(query: URLSearchParams) {
@@ -205,7 +208,8 @@ export async function finishLogin(query: URLSearchParams) {
   )
     return false;
   pending = undefined;
-  finishing = true;
+  // Consume the callback once, but keep the attempt cancellable until put.
+  finishing = attempt;
   try {
     if (query.has("error")) {
       trouble = "That sign-in was cancelled. You can try again.";
@@ -228,27 +232,32 @@ export async function finishLogin(query: URLSearchParams) {
       redirect_uri: attempt.redirect,
       resource,
     });
+    if (finishing !== attempt) return false;
     if (status !== 200) throw Error("Refused");
     const subject = await identify(data.id_token, client, attempt.nonce);
     const account = await open();
+    if (finishing !== attempt) return false;
     if (account.subject && account.subject !== subject) {
       // Each account has its own registration, so this one starts afresh.
       await put({ host: account.host });
+      if (finishing !== attempt) return false;
       trouble =
         "That’s a different ChatGPT account than before. Press Continue with ChatGPT once more to use it.";
       return false;
     }
     const pass = parse(data);
     await put({ host: account.host, client, subject, pass });
+    if (finishing !== attempt) return false;
     if (pass.scopes.includes(plan)) return true;
     trouble =
       "You signed in, but didn’t let Posse use your plan. Continue with ChatGPT again and allow it.";
     return false;
   } catch {
-    trouble = "ChatGPT didn’t finish that sign-in. Try again.";
+    if (finishing === attempt)
+      trouble = "ChatGPT didn’t finish that sign-in. Try again.";
     return false;
   } finally {
-    finishing = false;
+    if (finishing === attempt) finishing = undefined;
   }
 }
 

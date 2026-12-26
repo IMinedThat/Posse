@@ -1,6 +1,6 @@
 import { useVaultLock } from "./vault-lock.ts";
 import { useEffect, useRef, useState } from "react";
-import { kinds, type VaultError } from "../controller/personal-vault-rules.ts";
+import { kinds } from "../controller/personal-vault-rules.ts";
 import type { PersonalVault } from "../controller/personal-vault.ts";
 import { request } from "./personal-vault.tsx";
 
@@ -35,9 +35,7 @@ function AccessList({ bot }: { bot: string }) {
           bot,
         });
         if (status !== 200)
-          problem =
-            (data as Partial<VaultError> & { error?: string }).error ??
-            "Couldn’t change this. Try again.";
+          problem = data.error ?? "Couldn’t change this. Try again.";
       }
       const { data, status } = await request({ op: "access", bot });
       if (mine !== seq.current) return;

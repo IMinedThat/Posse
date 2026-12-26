@@ -8,10 +8,11 @@ import {
   type Source,
 } from "./routine-review.tsx";
 import type { Trigger, Kind } from "../controller/routine-triggers.ts";
+import { wallNow } from "../controller/when.ts";
 import { states, Recent, type Task } from "./tasks.tsx";
 import { repeat } from "./repeat.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Bell, Clock3, Plus, X } from "lucide-react";
+import { Bell, Clock3, X } from "lucide-react";
 export type Schedule = Trigger & {
   event_binding?: string;
   reminder?: boolean;
@@ -113,6 +114,10 @@ export function Activity({
   const [all, expand] = useState(false),
     [pending, lock] = useState(""),
     [problem, report] = useState("");
+  function openRun(id: string) {
+    reveal();
+    jump({ id, conversation: bot } as Task);
+  }
   async function toggle(r: Schedule) {
     lock(r.id);
     report("");
@@ -162,14 +167,7 @@ export function Activity({
                     onClick={() => void toggle(r)}
                   />
                 </div>
-                <RunHistory
-                  bot={bot}
-                  id={r.id}
-                  jump={(id) => {
-                    reveal();
-                    jump({ id, conversation: bot } as Task);
-                  }}
-                />
+                <RunHistory bot={bot} id={r.id} jump={openRun} />
               </div>
             ))}
             {data.routines.length > 3 && (
@@ -186,17 +184,7 @@ export function Activity({
           <div className="block">
             {data.notices.map((n) => (
               <div key={n.run} className="line">
-                <button
-                  className="entry"
-                  onClick={() => {
-                    const turn = document.getElementById("turn-" + n.run);
-                    if (turn) {
-                      reveal();
-                      turn.focus();
-                      turn.scrollIntoView({ block: "center" });
-                    }
-                  }}
-                >
+                <button className="entry" onClick={() => openRun(n.run)}>
                   <Bell />
                   <span>
                     {n.name}
@@ -278,7 +266,11 @@ export function Editor({
         id: r.id,
         revision: r.revision,
       });
-      set({ ...r, revision: data.revision, published: enable });
+      set((current) => ({
+        ...current,
+        revision: data.revision,
+        published: enable,
+      }));
       setLink(
         data.token ? location.origin + "/calendar/" + data.token + ".ics" : "",
       );
@@ -409,19 +401,29 @@ export function Editor({
                   type="button"
                   key={String(label)}
                   onClick={() => {
-                    const date = new Date();
-                    if (!i) date.setTime(date.getTime() + 3600000);
-                    else {
-                      if (i === 1 || date.getHours() >= 8)
-                        date.setDate(date.getDate() + 1);
-                      date.setHours(i === 1 ? 9 : 8, 0, 0, 0);
+                    const instant = new Date(Date.now() + (i ? 0 : 3600000));
+                    let date: Date;
+                    try {
+                      date = new Date(wallNow(instant, r.zone));
+                    } catch {
+                      fail("Check the time zone in Run options.");
+                      return;
                     }
-                    const wall = new Date(
-                      date.getTime() - date.getTimezoneOffset() * 60000,
-                    )
-                      .toISOString()
-                      .slice(0, 16);
-                    set({ ...r, wall, daily: !!daily });
+                    if (i) {
+                      if (i === 1 || date.getUTCHours() >= 8)
+                        date.setUTCDate(date.getUTCDate() + 1);
+                      date.setUTCHours(i === 1 ? 9 : 8, 0, 0, 0);
+                    }
+                    fail("");
+                    set({
+                      ...r,
+                      wall: date.toISOString().slice(0, 16),
+                      daily: !!daily,
+                      days: null,
+                      minutes: null,
+                      until_day: daily ? r.until_day : null,
+                      changes_only: daily ? r.changes_only : false,
+                    });
                   }}
                 >
                   {label}
@@ -441,6 +443,7 @@ export function Editor({
                   days: null,
                   minutes: e.target.value === "interval" ? 60 : null,
                   daily: e.target.value !== "once",
+                  until_day: e.target.value === "once" ? null : r.until_day,
                 })
               }
             >
@@ -537,7 +540,10 @@ export function Editor({
             </small>
             {r.quiet && <small>Last check · {plain(r.quiet)}</small>}
           </details>
-          {r.daily && (
+          {r.daily && !r.revision && (
+            <small>Save this routine to add skip dates.</small>
+          )}
+          {r.daily && r.revision && (
             <details>
               <summary>Skip dates ({r.exceptions?.length ?? 0})</summary>
               {(r.exceptions ?? []).map((day) => (

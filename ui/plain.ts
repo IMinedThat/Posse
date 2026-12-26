@@ -8,7 +8,11 @@ const shortest = 160;
 function inline(text: string) {
   // What is between backticks is meant literally, so it sits out the rest.
   const kept: string[] = [];
-  const keep = (value: string) => marker + (kept.push(value) - 1) + marker;
+  // A URL can itself contain a protected escape or inline code.
+  const placeholder = /\u0000(\d+)\u0000/g;
+  const restore = (_: string, n: string) => kept[Number(n)];
+  const keep = (value: string) =>
+    marker + (kept.push(value.replace(placeholder, restore)) - 1) + marker;
   return (
     text
       .replaceAll(marker, "")
@@ -36,10 +40,7 @@ function inline(text: string) {
       .replaceAll("`", "")
       .replace(/(?:^|\s)!?\[[^\]]*$/, (rest) => rest.replace(/!?\[/, ""))
       .replace(/(?:\s*(?:\*+|~~))+\s*$/, "")
-      .replace(
-        new RegExp(marker + "(\\d+)" + marker, "g"),
-        (_, n: string) => kept[Number(n)],
-      )
+      .replace(placeholder, restore)
       .replace(/\s+/g, " ")
       .trim()
   );

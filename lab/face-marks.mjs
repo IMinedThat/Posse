@@ -196,7 +196,12 @@ for (const [place, faces] of Object.entries(results)) {
           .join(", "),
     );
   for (const [id, r] of shown)
-    if (r.share > 0.06 || r.near < 2) {
+    if (!(
+      r.share >= 0 &&
+      r.share <= 0.06 &&
+      Number.isFinite(r.near) &&
+      r.near >= 2
+    )) {
       bad++;
       if (!measure) console.log("  shape", id, r.share.toFixed(3), r.near);
     }

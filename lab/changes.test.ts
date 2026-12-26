@@ -222,7 +222,7 @@ test("a card shows a change like the app does, and leaves nothing out", () => {
     { name: "Due", value: "tomorrow at 3pm" },
   ]);
 
-  const seen = new Map<string, Set<string>>();
+  const seen = new Set<string>();
   for (const action of changes) {
     const keys = Object.keys(action.fields);
     const card = laidOut(
@@ -242,12 +242,11 @@ test("a card shows a change like the app does, and leaves nothing out", () => {
     // Its words have no name on the card, so there can only be one of them.
     assert.ok(text.length < 2, action.slug);
     for (const { name } of rows) assert.doesNotMatch(name, /\bIDs?\b/, name);
-    for (const { name } of rows)
-      seen.set(name, (seen.get(name) ?? new Set()).add(action.slug));
+    for (const { name } of rows) seen.add(name);
   }
   // A person's own words that nobody thought of would end up in a small row.
   assert.deepEqual(
-    [...seen.keys()].filter((name) =>
+    [...seen].filter((name) =>
       /\b(?:text|message|comment|note|description|body|content)\b/i.test(name),
     ),
     [],

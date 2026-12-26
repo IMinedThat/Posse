@@ -1,7 +1,7 @@
 //! Notifications from macOS itself. The page decides what is worth one, and
 //! sends a bot's id and one short line. Checks never reach macOS: they print
 //! what would have been shown.
-use tauri::{AppHandle, WebviewWindow};
+use tauri::WebviewWindow;
 
 fn checking() -> bool {
     std::env::var("DESKTOP_CHECK").as_deref() == Ok("1")
@@ -51,9 +51,7 @@ pub fn quiet(id: String) {
 }
 
 /// Clicking a notification brings Posse forward and opens that bot.
-pub fn listen(app: AppHandle) {
-    mac::listen(app);
-}
+pub use mac::listen;
 
 #[cfg(not(target_os = "macos"))]
 mod mac {

@@ -101,13 +101,16 @@ export async function firstRun({ page, click, request, start, stop }) {
   await click("Settings");
   await page.getByLabel("Your name").fill("Alex");
   await click("Close");
-  await click("Create");
-  await click("New bot");
-  await page.getByPlaceholder("Bot name").fill("Luna");
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: /^Create/ })
-    .click();
+  const createBot = async (name) => {
+    await click("Create");
+    await click("New bot");
+    await page.getByPlaceholder("Bot name").fill(name);
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: /^Create/ })
+      .click();
+  };
+  await createBot("Luna");
   await said("Hey Alex! What are we working on?").waitFor();
   assert.equal(await page.locator(".turn").count(), 1);
   await page.reload();
@@ -135,13 +138,7 @@ export async function firstRun({ page, click, request, start, stop }) {
   assert.equal(await act(luna, "trash"), 200);
   await row(luna).waitFor({ state: "detached" });
   // Writing before the hello is there loses nothing.
-  await click("Create");
-  await click("New bot");
-  await page.getByPlaceholder("Bot name").fill("Hasty");
-  await page
-    .getByRole("dialog")
-    .getByRole("button", { name: /^Create/ })
-    .click();
+  await createBot("Hasty");
   await page.getByLabel("Message Hasty").fill("What is the capital of Italy?");
   await page.keyboard.press("Enter");
   await said("Rome").waitFor();

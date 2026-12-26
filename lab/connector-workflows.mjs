@@ -182,7 +182,6 @@ try {
       change: async (name, args, allow = true) => {
         const before = ran.length;
         const all = start(name, args);
-        all.catch(() => {});
         const step = await question();
         assert.equal(ran.length, before, "it went out before the answer");
         await apps("decide", { id: step.ask, allow });
@@ -239,7 +238,6 @@ try {
   for (const label of Object.values(names)) await level(label, "ask");
   const { events, files, sheets, issues, sent } = world;
   const day = (h) => `2027-03-01T${h}:00:00Z`;
-  const show = (reply, name, args) => reply.raw(name, args);
   // Presses Send on the card of an email.
   const press = async (r, status = 200) => {
     const step = (await r.steps()).findLast((s) => s.ask);
@@ -270,7 +268,7 @@ try {
   });
   assert.match(read.body, /4200/);
   assert.match(
-    await show(r, "GMAIL_SHOW_REPLY_DRAFT", {
+    await r.raw("GMAIL_SHOW_REPLY_DRAFT", {
       thread_id: threadId,
       recipient_email: read.from,
       message_body: "Yes, 4200 is fine.",
@@ -299,7 +297,7 @@ try {
     ...letter,
   });
   assert.equal(world.kept.length, 1);
-  await show(r, "SHOW_EMAIL_DRAFT", { to: results[0].email, ...letter });
+  await r.raw("SHOW_EMAIL_DRAFT", { to: results[0].email, ...letter });
   await press(r);
   await card(r, "done");
   assert.equal(sent.length, 2);
@@ -569,7 +567,6 @@ try {
   assert.equal(deployed(), 1);
   r = await reply("Comment that it is deployed");
   let again = r.raw(comment, note);
-  again.catch(() => {});
   let question = await r.question();
   assert.match(question.why, /may already have been made.*Check GitHub first/);
   await apps("decide", { id: question.ask, allow: false });
@@ -633,7 +630,7 @@ try {
   next.push(says.googleScope);
   r = await reply("Email ana@example.test that the room is booked");
   const mail = { to: "ana@example.test", subject: "Room", body: "Booked." };
-  await show(r, "SHOW_EMAIL_DRAFT", mail);
+  await r.raw("SHOW_EMAIL_DRAFT", mail);
   const total = sent.length;
   await press(r);
   let shown = await until(async () => {
@@ -660,7 +657,7 @@ try {
   // One that may have gone out is never sent again from its card.
   next.push("late");
   r = await reply("Email ana@example.test that lunch is on me");
-  await show(r, "SHOW_EMAIL_DRAFT", { ...mail, subject: "Lunch" });
+  await r.raw("SHOW_EMAIL_DRAFT", { ...mail, subject: "Lunch" });
   await press(r);
   await card(r, "unsure");
   assert.match((await press(r, 409)).error, /may already have been sent/);

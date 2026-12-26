@@ -389,14 +389,16 @@ export async function testRoutines({
       "UPDATE routines SET due=now()-interval '1 minute' WHERE id=$1",
       [quiet.id],
     );
-    for (let i = 0; i < 60; i++) {
-      if (
-        (await list()).routines.find((r) => r.id === quiet.id)?.quiet ===
-        "unchanged"
-      )
-        break;
-      await delay(250);
-    }
+    const expectStatus = async (field, expected, attempts, ms) => {
+      let status;
+      for (let i = 0; i < attempts; i++) {
+        status = (await list()).routines.find((r) => r.id === quiet.id)?.[field];
+        if (status === expected) return;
+        await delay(ms);
+      }
+      assert.equal(status, expected, "Routine list: " + field);
+    };
+    await expectStatus("quiet", "unchanged", 60, 250);
     const checks = await db.query(
       "SELECT outcome FROM routine_checks WHERE routine=$1",
       [quiet.id],
@@ -427,14 +429,7 @@ export async function testRoutines({
       "UPDATE routines SET due=now()-interval '1 minute' WHERE id=$1",
       [quiet.id],
     );
-    for (let i = 0; i < 120; i++) {
-      if (
-        (await list()).routines.find((r) => r.id === quiet.id)?.last_status ===
-        "done"
-      )
-        break;
-      await delay(500);
-    }
+    await expectStatus("last_status", "done", 120, 500);
     const delivered = await db.query(
       "SELECT model,fixed_model,status FROM runs JOIN deliveries ON run=id WHERE routine=$1",
       [quiet.id],

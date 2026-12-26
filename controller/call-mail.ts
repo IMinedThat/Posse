@@ -59,7 +59,7 @@ const person = (before: string, after = next) =>
 const asks = [
   // “Write an email”, “send Sarah a quick mail”, “make a thank-you email”.
   starts(
-    `(?:write|draft|compose|prepare|create|start|type(?: up| out)?|put together|whip up|fire off|shoot|drop|send|make|do|get|give|i(?:['’]ll| will)? (?:(?:still|also|just) )*(?:need|want|['’]d like|would like)(?: to (?:write|send|draft|get))?) (?:(?!(?:about|for|that|this|the|to|from|of|on|in|with|and|all|any|no|every|if|when|it|out of)\\b)[\\p{L}'’-]+ ){0,6}?${mail}`,
+    `(?:write|draft|compose|prepare|create|start|type(?: up| out)?|put together|whip up|fire off|shoot|drop|send|make|do|get|give|i(?:['’]d like|(?:['’]ll| will)? (?:(?:still|also|just) )*(?:need|want|would like))(?: to (?:write|send|draft|get))?) (?:(?!(?:about|for|that|this|the|to|from|of|on|in|with|and|all|any|no|every|if|when|it|out of)\\b)[\\p{L}'’-]+ ){0,6}?${mail}`,
   ),
   // “Email me the list.”
   starts("e-?mail (?:me|myself)\\b(?=\\s+\\S)"),

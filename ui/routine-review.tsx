@@ -149,6 +149,8 @@ export function Review({
     [busy, lock] = useState(false),
     [sender, from] = useState("");
   const merge = request.action === "merge";
+  const differentSources =
+    merge && selected.some((s) => s.event_binding !== draft?.event_binding);
   function select(parts: Schedule[]) {
     pick(parts);
     const first = parts[0];
@@ -392,22 +394,18 @@ export function Review({
             )}
           </div>
         )}
-        {merge &&
-          selected.some((s) => s.event_binding !== draft?.event_binding) && (
-            <small role="alert">
-              Choose tasks on a schedule or from one Inbox connection.
-            </small>
-          )}
+        {differentSources && (
+          <small role="alert">
+            Choose tasks on a schedule or from one Inbox connection.
+          </small>
+        )}
         {draft && (!merge || selected.length >= 2) && (
           <button
             className="white"
             disabled={
               busy ||
               selected.length > 10 ||
-              (merge &&
-                selected.some(
-                  (s) => s.event_binding !== draft.event_binding,
-                )) ||
+              differentSources ||
               !draft.name.trim() ||
               !draft.prompt.trim() ||
               draft.prompt.length > 4000 ||

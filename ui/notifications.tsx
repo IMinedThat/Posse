@@ -96,10 +96,32 @@ export function withdraw(bot: string) {
     ?.invoke("quiet", { id: bot })
     .catch(() => {});
 }
+function Pause({ browser }: { browser?: boolean }) {
+  const [until, quiet] = useState(paused);
+  return (
+    <button
+      onClick={() => {
+        const deadline = until > Date.now() ? 0 : Date.now() + 3600000;
+        shelf().quietUntil = String(deadline);
+        quiet(deadline);
+      }}
+    >
+      {until > Date.now()
+        ? (browser ? "Resume alerts" : "Resume") +
+          " · paused until " +
+          new Date(until).toLocaleTimeString([], {
+            hour: "numeric",
+            minute: "2-digit",
+          })
+        : browser
+          ? "Pause background alerts for an hour"
+          : "Pause for an hour"}
+    </button>
+  );
+}
 function MacNotifications() {
   const [on, set] = useState(shelf().alerts === "on"),
-    [refused, refuse] = useState(false),
-    [until, quiet] = useState(paused);
+    [refused, refuse] = useState(false);
   async function toggle() {
     if (!on) {
       // macOS asks the person once. After that only System Settings can.
@@ -134,23 +156,7 @@ function MacNotifications() {
           Settings, under Notifications.
         </small>
       )}
-      {on && (
-        <button
-          onClick={() => {
-            const deadline = until > Date.now() ? 0 : Date.now() + 3600000;
-            shelf().quietUntil = String(deadline);
-            quiet(deadline);
-          }}
-        >
-          {until > Date.now()
-            ? "Resume · paused until " +
-              new Date(until).toLocaleTimeString([], {
-                hour: "numeric",
-                minute: "2-digit",
-              })
-            : "Pause for an hour"}
-        </button>
-      )}
+      {on && <Pause />}
     </>
   );
 }
@@ -158,7 +164,6 @@ export function Notifications() {
   return native() ? <MacNotifications /> : <BrowserNotifications />;
 }
 function BrowserNotifications() {
-  const [until, quiet] = useState(Number(sessionStorage.quietUntil) || 0);
   const [on, set] = useState(sessionStorage.alerts === "on"),
     [error, fail] = useState(false);
   if (!supported) return null;
@@ -182,23 +187,7 @@ function BrowserNotifications() {
       <button onClick={() => void toggle()}>
         {on ? "Turn off background alerts" : "Enable background alerts"}
       </button>
-      {on && (
-        <button
-          onClick={() => {
-            const deadline = until > Date.now() ? 0 : Date.now() + 3600000;
-            sessionStorage.quietUntil = String(deadline);
-            quiet(deadline);
-          }}
-        >
-          {until > Date.now()
-            ? "Resume alerts · paused until " +
-              new Date(until).toLocaleTimeString([], {
-                hour: "numeric",
-                minute: "2-digit",
-              })
-            : "Pause background alerts for an hour"}
-        </button>
-      )}
+      {on && <Pause browser />}
       {error && <small>Check notification permissions in this browser.</small>}
     </>
   );

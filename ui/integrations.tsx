@@ -40,7 +40,6 @@ import {
   Search,
   ArrowLeft,
   Plug,
-  Server,
 } from "lucide-react";
 
 const managedHost = "https://mcp.composio.dev/";
@@ -1021,12 +1020,13 @@ function Manager({
         }
       }
       const adding = action === "install" || action === "add";
+      const selectedTools = tools
+        .filter((t) => picked.includes(t.name))
+        .map((t) => ({ tool: t.name, pin: t.fingerprint }));
       const data = await api(bot, {
         action: action === "install" && entry?.account ? "installSet" : action,
-        tools: tools
-          .filter((t) => picked.includes(t.name))
-          .map((t) => ({ tool: t.name, pin: t.fingerprint })),
-        account_alias: record?.account_alias ?? account.trim(),
+        tools: selectedTools,
+        account_alias: label,
         allBots: adding && allBots,
         generation: profile.generation,
         id: record?.id,
@@ -1100,9 +1100,7 @@ function Manager({
             try {
               const response = await api(id, {
                 action: entry?.account ? "installSet" : "install",
-                tools: tools
-                  .filter((t) => picked.includes(t.name))
-                  .map((t) => ({ tool: t.name, pin: t.fingerprint })),
+                tools: selectedTools,
                 generation: bots[id].generation,
                 provider: item.provider,
                 url: item.url,
@@ -1470,10 +1468,7 @@ function Manager({
                         type="button"
                         disabled={!!busy}
                         onClick={() => {
-                          const open = tools
-                            .map((t) => t.name)
-                            .filter((n) => !added.includes(n))
-                            .slice(0, 20);
+                          const open = remaining.slice(0, 20).map((t) => t.name);
                           tick(picked.length < open.length ? open : []);
                         }}
                       >

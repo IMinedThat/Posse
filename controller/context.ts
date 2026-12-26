@@ -13,6 +13,7 @@ import { partFor } from "./permission-store.ts";
 import { pool } from "./database.ts";
 import {
   annotated,
+  clip,
   describe,
   pastWithFiles,
   type Exchange,
@@ -164,16 +165,35 @@ export async function conversationFor(
       const image = await picture(f.id);
       if (image) shown.set(f.id, image);
     }
+  // History was fitted before we knew which pictures would open and fit.
+  // Rebuild only affected prompts, within the space already allotted to them.
+  const omitted = (f: Upload) => sees && f.picture && !shown.has(f.id);
+  const pastPrompt = (x: Exchange, i: number) => {
+    const files = of(x.id);
+    const missing = files.filter(omitted);
+    if (!missing.length) return x.prompt;
+    const included = files.filter((f) => !omitted(f));
+    return clip(
+      [
+        earlier[past.length - 1 - i].prompt,
+        ...missing.map((f) => `Picture “${f.name}” isn’t included here.`),
+        describe(included, sees, space.chat / 3, space.chat / 3),
+      ]
+        .filter(Boolean)
+        .join("\n\n"),
+      x.prompt.length,
+    );
+  };
   const message = (id: string | undefined, content: string): Message => {
     const images = of(id).flatMap((f) => shown.get(f.id) ?? []);
     return { role: "user", content, ...(images.length && { images }) };
   };
   const cut = shortened || before.length >= space.exchanges;
   const attached = of(now.id);
-  const missing = attached.filter((f) => f.picture && sees && !shown.has(f.id));
+  const missing = attached.filter(omitted);
   return [
-    ...past.flatMap((x) => [
-      message(x.id, x.prompt),
+    ...past.flatMap((x, i) => [
+      message(x.id, pastPrompt(x, i)),
       ...(x.reply.trim() ? [{ role: "assistant", content: x.reply }] : []),
     ]),
     message(

@@ -106,18 +106,12 @@ export async function testMobile({
   await paired.getByText("Waiting to send · Offline greeting").waitFor();
   await start();
   await paired.getByText("Reconnecting…").waitFor({ state: "hidden" });
-  await paired
-    .locator("article")
-    .filter({ hasText: "Offline greeting" })
-    .waitFor();
+  const greeting = paired
+    .locator("article .turn .mine")
+    .filter({ hasText: "Offline greeting" });
+  await greeting.waitFor();
   await delay(2400);
-  assert.equal(
-    await paired
-      .locator("article")
-      .filter({ hasText: "Offline greeting" })
-      .count(),
-    1,
-  );
+  assert.equal(await greeting.count(), 1);
   console.log(
     "Touch takeover, text input, handback and companion recovery on 390px viewport passed",
   );

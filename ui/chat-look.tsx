@@ -180,7 +180,6 @@ export function Customize({
               try {
                 edit({ photo: portrait() });
                 position(undefined);
-                fail("");
               } catch {
                 fail("Couldn’t draw a portrait on this device.");
               }
@@ -206,7 +205,6 @@ export function Customize({
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp"
-              disabled={busy}
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = "";
@@ -242,7 +240,7 @@ export function Customize({
       </fieldset>
       <fieldset disabled={busy} className="chat-tools">
         <legend>Message color</legend>
-        <div style={{ display: "flex", gap: 8 }}>
+        <div>
           {colors.map((color, i) => (
             <button
               type="button"

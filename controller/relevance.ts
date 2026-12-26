@@ -87,12 +87,14 @@ export function relevant(
 export function alike(a: string, b: string) {
   const one = words(a),
     two = words(b);
-  const numbers = (all: Set<string>) =>
-    [...all]
-      .filter((w) => /\d/.test(w))
-      .sort()
-      .join(" ");
+  // A digit alone distinguishes counts, but adds no weight to word overlap.
+  const numbers = (all: Set<string>, text: string) => {
+    const found = new Set([...all].filter((w) => /\d/.test(w)));
+    for (const digit of text.match(/(?<![\p{L}\d])\d(?![\p{L}\d])/gu) ?? [])
+      found.add(digit);
+    return [...found].sort().join(" ");
+  };
   const fewer = Math.min(one.size, two.size);
-  if (fewer < 2 || numbers(one) !== numbers(two)) return false;
+  if (fewer < 2 || numbers(one, a) !== numbers(two, b)) return false;
   return [...one].filter((w) => two.has(w)).length / fewer >= 0.7;
 }

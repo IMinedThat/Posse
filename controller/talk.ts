@@ -94,7 +94,7 @@ function warm() {
   });
   return (voice = mine);
 }
-async function chat(messages: Message[], limit = 90) {
+async function chat(messages: Message[], limit: number) {
   if (testing()) {
     const answer = standInReply(messages);
     // Nobody says a single word on the phone.

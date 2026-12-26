@@ -8,8 +8,9 @@
 //   --no-blinks              faces that rest never blink
 //   --css "…"                a rule before it goes into a stylesheet
 //   --slower 700=5000        a controller timer of 700 ms runs every 5000 ms
-//   npx vite build --minify false && node lab/perf-mac.mjs --profile --only stream-long
+//   npx vite build --minify false && node lab/perf-mac.mjs --profile --only stream-long-chat
 // --profile uses Chromium instead, because only that says which code ran.
+import { seedHistory } from "./testsB-history.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
@@ -39,9 +40,6 @@ const count = Number(option("bots", 14)),
   save = option("save"),
   profiling = process.argv.includes("--profile");
 const out = ".lab/perf/";
-if (!existsSync("dist/index.html")) throw Error("Run npm run build first");
-mkdirSync(out, { recursive: true });
-
 const middle = (list) => list.toSorted((a, b) => a - b)[list.length >> 1];
 const round = (n, by = 10) => Math.round(n * by) / by;
 async function free() {
@@ -56,7 +54,6 @@ async function free() {
 // --- The workspace -----------------------------------------------------------
 const run = randomUUID(),
   path = `.lab/test-${run}/`;
-const [web, data] = [await free(), await free()];
 let server, worker, db;
 async function start() {
   server = spawn(
@@ -128,17 +125,7 @@ async function seed() {
   await db.connect();
   // The second chat is long.
   for (const [i, id] of ids.entries())
-    await db.query(
-      `WITH made AS (
-         INSERT INTO runs(id,conversation,prompt,status,seen_status,auth,model,created,changed)
-         SELECT gen_random_uuid(),$1,'Question '||n,'done','done','none','qwen-0.5b',at,at
-         FROM (SELECT n,now()-interval '9 days'+n*interval '20 minutes' AS at FROM generate_series(1,$2::int) n) s
-         RETURNING id,prompt,created)
-       INSERT INTO events(run,kind,value)
-       SELECT id,kind,CASE kind WHEN 'user' THEN prompt WHEN 'text' THEN replace($3,'%n',split_part(prompt,' ',2)) ELSE 'completed' END
-       FROM made CROSS JOIN (VALUES(1,'user'),(2,'text'),(3,'done')) k(o,kind) ORDER BY created,o`,
-      [id, i === 1 ? turns : 6, answer],
-    );
+    await seedHistory(db, id, i === 1 ? turns : 6, answer);
 }
 const name = (i) => "Helper " + String(i).padStart(2, "0");
 // Replies that never end by themselves. No model is behind them.
@@ -249,6 +236,7 @@ async function mac() {
     visible: (visible) => send({ visible }),
     usage: (pids) => send({ usage: pids }),
     close: async () => {
+      if (child.exitCode !== null || child.signalCode) return;
       const exit = once(child, "exit");
       child.stdin.end();
       await exit;
@@ -689,6 +677,19 @@ async function profile(scene) {
   };
 }
 
+const available = Object.entries(scenes).filter(
+  ([, scene]) => !profiling || !(scene.closed || scene.hidden),
+);
+if (process.argv.includes("--only") && !only) throw Error("Missing scene");
+for (const name of only ?? []) {
+  if (name === "frames" && !profiling) continue;
+  if (!available.some(([what]) => name === what))
+    throw Error("Unknown scene for this run: " + name);
+}
+if (!existsSync("dist/index.html")) throw Error("Run npm run build first");
+mkdirSync(out, { recursive: true });
+
+const [web, data] = [await free(), await free()];
 const results = {
   settings: { bots: count, turns, seconds, times, args: process.argv.slice(2) },
   load: loadavg().map((n) => round(n)),
@@ -697,9 +698,8 @@ const results = {
 try {
   await start();
   await seed();
-  for (const [what, scene] of Object.entries(scenes)) {
+  for (const [what, scene] of available) {
     if (only && !only.includes(what)) continue;
-    if (profiling && (scene.closed || scene.hidden)) continue;
     process.stderr.write(what + "\n");
     results.scenes[what] = await (profiling ? profile : measure)(scene);
   }

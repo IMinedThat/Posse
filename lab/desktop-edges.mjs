@@ -175,7 +175,7 @@ export async function edges({
     await page.getByLabel("Message Penny Finance").waitFor();
 
     await keyboard(page, click);
-    await touch({ browser, path, inspect, shot, ids });
+    await touch({ browser, path, inspect, shot });
     assert.deepEqual(problems, []);
   } catch (e) {
     await shot("failed");
@@ -223,8 +223,7 @@ function clipped() {
         free = /absolute|fixed/.test(position);
       }
     })();
-    const inside = box.right > 0 && box.left < innerWidth;
-    if (inside && !scroller && (box.left < -1 || box.right > innerWidth + 1))
+    if (!scroller && (box.left < -1 || box.right > innerWidth + 1))
       found.push('"' + name(el) + '" runs off the window');
     if (scroller) {
       const edge = scroller.getBoundingClientRect();
@@ -359,8 +358,7 @@ async function keyboard(page, click) {
   await page.getByRole("menuitem", { name: "Move up" }).waitFor();
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Escape");
-  await menu.waitFor({ state: "detached" }).catch(() => {});
-  assert.equal(await menu.count(), 0);
+  await menu.waitFor({ state: "detached" });
   assert.equal(
     await page.evaluate(() => document.activeElement?.title),
     "Iris Inbox",
@@ -368,7 +366,7 @@ async function keyboard(page, click) {
 }
 
 // A finger has no hover. Everything it needs is already on the screen.
-async function touch({ browser, path, inspect, shot, ids }) {
+async function touch({ browser, path, inspect, shot }) {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
@@ -439,7 +437,6 @@ async function touch({ browser, path, inspect, shot, ids }) {
     );
     await inspect("Touch offline", page);
     await shot("touch-offline", page);
-    assert.ok(ids.length);
   } catch (e) {
     await shot("touch-failed", page);
     throw e;

@@ -367,7 +367,7 @@ export function askBack(
         throw new ConnectionError(
           `Ask one short question of up to ${most.question} characters, and never for a password or key.`,
         );
-      const next = turn.catch(() => {}).then(() => ask(question, signal));
+      const next = turn.then(() => ask(question, signal));
       turn = next.catch(() => {});
       return next;
     },

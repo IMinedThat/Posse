@@ -428,7 +428,6 @@ export async function plans({ page, click, request, path, fixture }) {
   await page.locator(".turn").getByText("It’s 4417.").waitFor();
   assert.match(found, /locker code is 4417/);
   await idle();
-  plan.answer = () => [{ text: "Fine." }];
   console.log("A long chat went along, and older messages could be found");
 
   // A new bot writes its own hello, with nothing to act with, and knows later

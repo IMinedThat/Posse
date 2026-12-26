@@ -393,7 +393,6 @@ const parts = {
     await page.locator(".discussion").waitFor();
     await page.evaluate(() => {
       sessionStorage.removeItem("anybot.open");
-      window.mock.calls.length = 0;
     });
     await page.reload();
     // Until the group is known, no other chat flashes by or counts as read.
@@ -454,7 +453,7 @@ const parts = {
       await more(12);
       same(before, await line(page), what);
     }
-    // The window changes its width, and the reply ends.
+    // The reply ends without moving the line being read.
     const before = await line(page);
     await push(page, "aria", [
       { seq: ++seq, kind: "done", run: "live", value: "" },

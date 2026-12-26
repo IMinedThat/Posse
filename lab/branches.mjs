@@ -38,16 +38,18 @@ export async function branches({ page, click, request, stop, start }) {
   assert.equal(await page.locator(".quote").count(), 2);
   await click("Remove quote");
   await click("Remove quote");
-  await more("Ask a side question");
-  await page.getByLabel("Rewind to this reply").check();
-  await page
-    .getByLabel("Side question", { exact: true })
-    .fill("Who lives there?");
-  await click("Ask");
-  await page.locator(".side-chat .mine").nth(1).waitFor();
-  await page
-    .getByLabel("Stop side reply")
-    .waitFor({ state: "detached", timeout: 60000 });
+  const question = page.getByLabel("Side question", { exact: true });
+  const askSide = async (option, text) => {
+    await more("Ask a side question");
+    await page.getByLabel(option).check();
+    await question.fill(text);
+    await click("Ask");
+    await page.locator(".side-chat .mine").nth(1).waitFor();
+    await page
+      .getByLabel("Stop side reply")
+      .waitFor({ state: "detached", timeout: 60000 });
+  };
+  await askSide("Rewind to this reply", "Who lives there?");
   const api = async (body, bot = "main") =>
     (await (await request("/threads?conversation=" + bot, body)).json()).items;
   const [{ id }] = await api({ op: "list" });
@@ -82,22 +84,12 @@ export async function branches({ page, click, request, stop, start }) {
     .locator(".side-chat")
     .getByRole("button", { name: /Back/ })
     .click();
-  await more("Ask a side question");
-  await page.getByLabel("Get an independent review").check();
-  await page
-    .getByLabel("Side question", { exact: true })
-    .fill("Check the province.");
-  await click("Ask");
-  await page.locator(".side-chat .mine").nth(1).waitFor();
-  await page
-    .getByLabel("Stop side reply")
-    .waitFor({ state: "detached", timeout: 60000 });
+  await askSide("Get an independent review", "Check the province.");
   const [review] = await api({ op: "list" });
   const reviewed = await api({ op: "read", thread: review.id });
   assert.equal(reviewed[1].selection, "Independent review");
   assert.notEqual(reviewed[1].model, reviewed[0].model);
   assert.equal(reviewed[1].status, "done");
-  const question = page.getByLabel("Side question", { exact: true });
   await question.fill("Draft for review only");
   await page.addStyleTag({
     content:

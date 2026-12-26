@@ -119,8 +119,9 @@ export async function requestFile(
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const home = mkdtempSync(root + "/tool-");
+  let home: string | undefined;
   try {
+    home = mkdtempSync(root + "/tool-");
     const addr = server.address();
     if (!addr || typeof addr === "string") throw Error();
     const base = "http://127.0.0.1:" + addr.port + route;
@@ -149,6 +150,6 @@ export async function requestFile(
   } finally {
     server.close();
     server.closeAllConnections();
-    rmSync(home, { force: true, recursive: true });
+    if (home) rmSync(home, { force: true, recursive: true });
   }
 }

@@ -119,6 +119,7 @@ test("recent chats come back as they were, and old ones make room", () => {
   assert.equal(recall("first"), blank);
   // Nothing has arrived yet, so there is nothing worth keeping.
   keep("empty", blank);
+  assert.equal(recall("other 0"), chat);
   assert.equal(recall("empty").cursor, -1);
 });
 
@@ -157,16 +158,15 @@ test("a hello is the bot's own message, and only a real name is passed on", () =
 });
 
 test("steps stay with their message and never change how it ended", () => {
-  const step = (news: object) => JSON.stringify(news);
   const chat = absorb(blank, [
     row("a", "user", "Send it"),
     row("a", "tool", "Using Gmail…"),
     row(
       "a",
       "step",
-      step({ n: 1, title: "Send email", write: true, state: "going" }),
+      JSON.stringify({ n: 1, title: "Send email", write: true, state: "going" }),
     ),
-    row("a", "step", step({ n: 1, state: "sent" })),
+    row("a", "step", JSON.stringify({ n: 1, state: "sent" })),
   ]);
   assert.equal(chat.messages[0].status, "tool", "the line above it stays");
   assert.equal(chat.settled, 0);
@@ -177,7 +177,7 @@ test("steps stay with their message and never change how it ended", () => {
   // The answer to a change that was on its way arrives after the stop. The
   // chat can still be marked as read, which takes its newest event.
   const late = absorb(stopped, [
-    row("a", "step", step({ n: 1, state: "done" })),
+    row("a", "step", JSON.stringify({ n: 1, state: "done" })),
   ]);
   const [m] = late.messages;
   assert.deepEqual(
@@ -192,16 +192,15 @@ test("steps stay with their message and never change how it ended", () => {
 });
 
 test("a step remembers how much had been said when it began", () => {
-  const step = (news: object) => JSON.stringify(news);
   const [m] = absorb(blank, [
     row("a", "user", "Send it"),
     row("a", "text", "I’ll write "),
     row("a", "text", "it."),
-    row("a", "step", step({ n: 1, title: "Send email", state: "going" })),
-    row("a", "step", step({ n: 1, state: "asks", ask: "q" })),
+    row("a", "step", JSON.stringify({ n: 1, title: "Send email", state: "going" })),
+    row("a", "step", JSON.stringify({ n: 1, state: "asks", ask: "q" })),
     row("a", "text", "\n\nIt’s sent."),
-    row("a", "step", step({ n: 1, state: "done" })),
-    row("a", "step", step({ n: 2, title: "Add task", state: "going" })),
+    row("a", "step", JSON.stringify({ n: 1, state: "done" })),
+    row("a", "step", JSON.stringify({ n: 2, title: "Add task", state: "going" })),
   ]).messages;
   assert.deepEqual(
     m.steps!.map((s) => [s.n, s.at, s.state]),

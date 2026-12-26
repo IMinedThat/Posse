@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { database } from "./design-fixture.mjs";
+import { database, roster } from "./design-fixture.mjs";
 import { bot, query } from "./engine.mjs";
 
 // Bots, apps and answers are invented, and everything runs on this computer.
@@ -807,14 +807,11 @@ export async function steps(live) {
 // Exercise the real polling endpoint without competing with the page. The
 // second pass keeps the first 20 unread runs and adds 11 busy histories.
 export async function countsTiming({ page, request, path }) {
-  const { database, roster } = await import("./design-fixture.mjs");
   const db = await database(path);
   await page.close();
   try {
-    for (const [bots, size] of [
-      [["scout"], 20],
-      [await roster(request), 200],
-    ]) {
+    for (const size of [20, 200]) {
+      const bots = size === 20 ? ["scout"] : await roster(request);
       await db.query(
         `WITH added AS (
         INSERT INTO runs(id,conversation,prompt,status)

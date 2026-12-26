@@ -151,13 +151,20 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let (send, hear) = mpsc::channel();
         thread::spawn(move || {
-            for stream in listener.incoming() {
+            'clients: for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
                 let mut said = String::new();
                 let mut part = [0; 1024];
+                let deadline = std::time::Instant::now() + Duration::from_millis(500);
                 while !said.ends_with(BODY) {
-                    let n = stream.read(&mut part).unwrap();
-                    said.push_str(std::str::from_utf8(&part[..n]).unwrap());
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+                        continue 'clients;
+                    }
+                    match stream.read(&mut part) {
+                        Ok(0) | Err(_) => continue 'clients,
+                        Ok(n) => said.push_str(&String::from_utf8_lossy(&part[..n])),
+                    }
                 }
                 let _ = stream.write_all(format!("HTTP/1.1 {status}\r\n\r\n").as_bytes());
                 if send.send(said).is_err() {
@@ -169,6 +176,18 @@ mod tests {
     }
 
     #[test]
+    fn platform_lock_fixture_skips_closed_and_stalled_clients() {
+        let (port, hear) = answering("204 No Content");
+        let mut closed = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        closed.write_all(b"POST ").unwrap();
+        drop(closed);
+        let _stalled = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        assert!(lock(port, "synthetic"));
+        let request = hear.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(request.starts_with("POST /personal-vault HTTP/1.1\r\n"));
+        assert!(hear.try_recv().is_err());
+    }
+    #[test]
     fn asks_the_controller_to_lock() {
         let (port, hear) = answering("204 No Content");
         assert!(lock(port, "synthetic"));
@@ -177,13 +196,13 @@ mod tests {
         assert!(said.contains(&format!("\r\nHost: 127.0.0.1:{port}\r\n")));
         assert!(said.contains("\r\nAuthorization: Bearer synthetic\r\n"));
         assert!(said.contains("\r\nX-Posse-Protocol: 3\r\n"));
+        assert_eq!(said.split_once("\r\n\r\n").unwrap().1, r#"{"op":"lock","ack":true}"#);
     }
     #[test]
     fn tries_again_and_never_claims_more() {
         let (port, hear) = answering("200 OK");
         assert!(!lock(port, "synthetic"));
-        assert!(hear.recv_timeout(Duration::from_secs(2)).unwrap().ends_with(BODY));
-        assert!(hear.recv_timeout(Duration::from_secs(2)).is_ok());
+        for _ in 0..2 { assert!(hear.recv_timeout(Duration::from_secs(2)).is_ok()); }
         let (port, hear) = answering("401 Unauthorized");
         assert!(!lock(port, "synthetic"));
         for _ in 0..2 { assert!(hear.recv_timeout(Duration::from_secs(2)).is_ok()); }

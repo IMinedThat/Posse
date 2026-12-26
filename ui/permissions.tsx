@@ -32,7 +32,7 @@ const appOf = (a: AppAccount) => apps.find((app) => app.id === a.app);
 const isMailbox = (a: AppAccount) =>
   (a.active || !!a.lapsed) && !!appOf(a)?.actions.some((t) => t.draft);
 const service = (a: AppAccount) => appOf(a)?.name + " · " + a.label;
-const title = (a: AppAccount & { address?: string }) => a.address ?? service(a);
+const title = (a: AppAccount) => a.address ?? service(a);
 const listed = (names: string[]) =>
   names.length > 3
     ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`
@@ -450,9 +450,7 @@ export function Permissions({
                 )}
                 <span>
                   {service(account)}
-                  {(account as { address?: string }).address && (
-                    <small>{title(account)}</small>
-                  )}
+                  {account.address && <small>{title(account)}</small>}
                 </span>
               </div>
               {account.active ? (

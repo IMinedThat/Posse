@@ -1,6 +1,7 @@
 // The card of an email in Chromium and in the webview of the Mac app, neither of
 // them on screen. mail-editor.mjs and mail-composer.mjs use this. Nothing in it
 // can reach a mailbox.
+import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +11,6 @@ import { chromium } from "playwright";
 import { build } from "vite";
 
 const mac = process.platform === "darwin";
-const dir = mkdtempSync(tmpdir() + "/mail-editor-");
 
 // Both get the same small set of commands, so they have to pass the same checks.
 async function inChromium(file) {
@@ -44,7 +44,7 @@ const signs = {
   Enter: "\r", Tab: "\t", Backspace: "\u007f", Escape: "\u001b",
   ArrowLeft: "\uf702", ArrowRight: "\uf703",
 }; // prettier-ignore
-async function inWebKit(file) {
+async function inWebKit(file, dir) {
   const program = dir + "/webview";
   execFileSync("swiftc", ["lab/mail-editor.swift", "-o", program], {
     stdio: ["ignore", "ignore", "inherit"],
@@ -96,42 +96,70 @@ async function inWebKit(file) {
   };
 }
 
-// Runs a check in each of them, or only in the one that is wanted.
-export async function onCard(check, wanted = process.argv[2]) {
-  try {
-    await build({
-      configFile: false,
-      publicDir: false,
-      logLevel: "error",
-      define: { "process.env.NODE_ENV": '"production"' },
-      build: {
-        outDir: dir,
-        emptyOutDir: false,
-        cssCodeSplit: false,
-        rollupOptions: {
-          input: "lab/mail-editor-page.tsx",
-          output: {
-            format: "iife",
-            entryFileNames: "page.js",
-            assetFileNames: "page[extname]",
-          },
+export async function buildMail(dir, input) {
+  await build({
+    configFile: false,
+    publicDir: false,
+    logLevel: "error",
+    define: { "process.env.NODE_ENV": '"production"' },
+    build: {
+      outDir: dir,
+      emptyOutDir: false,
+      cssCodeSplit: false,
+      rollupOptions: {
+        input,
+        output: {
+          format: "iife",
+          entryFileNames: "page.js",
+          assetFileNames: "page[extname]",
         },
       },
-    });
-    const file = dir + "/index.html";
-    writeFileSync(
-      file,
-      `<!doctype html><html lang="en" data-appearance="dark"><meta charset="utf-8"><link rel="stylesheet" href="page.css"><body><div id="root"></div><script src="page.js"></script></body></html>`,
-    );
-    // One after the other, so a slow computer doesn't fail them.
-    for (const [name, open] of [
+    },
+  });
+  const file = dir + "/index.html";
+  writeFileSync(
+    file,
+    `<!doctype html><html lang="en" data-appearance="dark"><meta charset="utf-8"><link rel="stylesheet" href="page.css"><body><div id="root"></div><script src="page.js"></script></body></html>`,
+  );
+  return file;
+}
+
+function controls(app) {
+  const { js } = app;
+  const wait = (ms) => js(`await new Promise((ok) => setTimeout(ok, ${ms}))`);
+  const until = async (code, what) => {
+    for (let i = 0; i < 60; i++) {
+      if (await js(`return !!(${code})`)) return;
+      await wait(50);
+    }
+    assert.fail(`${what}: ${await js("return document.body.innerText")}`);
+  };
+  const button = (name) =>
+    `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(name)})`;
+  const picture = async (what) => {
+    const out = process.env.MAIL_SHOTS;
+    if (out) await app.shot(`${out}/${app.name.toLowerCase()}-${what}.png`);
+  };
+  return { wait, until, button, picture };
+}
+
+// Runs a check in each of them, or only in the one that is wanted.
+export async function onCard(check, wanted = process.argv[2]) {
+  const dir = mkdtempSync(tmpdir() + "/mail-editor-");
+  try {
+    const runners = [
       ["chromium", inChromium],
       ...(mac ? [["webkit", inWebKit]] : []),
-    ]) {
+    ];
+    if (wanted && !runners.some(([name]) => name === wanted))
+      throw Error("Unknown browser: " + wanted);
+    const file = await buildMail(dir, "lab/mail-editor-page.tsx");
+    // One after the other, so a slow computer doesn't fail them.
+    for (const [name, open] of runners) {
       if (wanted && wanted !== name) continue;
-      const app = await open(file);
+      const app = await open(file, dir);
       try {
-        await check(app);
+        await check({ ...app, ...controls(app) });
       } finally {
         await app.close();
       }

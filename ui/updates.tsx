@@ -43,7 +43,10 @@ export function useUpdates() {
     restarting,
     ask: (input: object) => {
       say("");
-      void ask(input).catch(() => say("Posse didn’t answer. Try again."));
+      const failed = () => say("Posse didn’t answer. Try again.");
+      void ask(input).then((status) => {
+        if (status < 200 || status >= 300) failed();
+      }, failed);
     },
     restart() {
       say("");
@@ -94,8 +97,12 @@ function words({ state, auto, manual, version, percent, checked }: Updates) {
     ? "New versions download in the background and install when you quit. Your chats stay."
     : "Posse only looks for a new version when you ask.";
 }
-export function UpdateSettings() {
-  const { info, note, restarting, ask, restart } = useUpdates();
+export function UpdateSettings({
+  updates,
+}: {
+  updates: ReturnType<typeof useUpdates>;
+}) {
+  const { info, note, restarting, ask, restart } = updates;
   if (!info?.available) return null;
   const ready = info.state === "ready";
   return (

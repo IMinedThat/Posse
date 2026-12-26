@@ -66,7 +66,6 @@
 [data-live] .connections .suggestions li > button:hover {
   background: var(--selected);
 }
-.connections :is(.suggestions li, .shelf-open) > button > svg:first-child,
 .connections .suggestions li > button > svg:first-child,
 .connections .shelf-open > svg:first-child {
   flex: none;

@@ -35,43 +35,43 @@ export async function testIntegrations({
       status,
     );
   const bots = ["main", "scout"];
+  const modal = page.getByRole("dialog");
+  const click = (name) =>
+    modal.getByRole("button", { name, exact: true }).click();
   if (publicOnly) {
     const url = "https://developers.openai.com/mcp";
     const tools = (await send("main", "inspect", { url })).tools;
     const t = tools.find((i) => i.name === "search_openai_docs");
     assert.ok(t);
-    const dialog = page.getByRole("dialog");
-    const press = (label) =>
-      dialog.getByRole("button", { name: label, exact: true }).click();
     await page
       .getByRole("button", { name: "Marketplace", exact: true })
       .click();
-    await dialog
+    await modal
       .locator(".connection")
       .filter({ hasText: "Custom HTTPS" })
       .click();
-    await dialog.getByLabel("Server URL").fill(url);
-    await press("Inspect tools");
-    await dialog
+    await modal.getByLabel("Server URL").fill(url);
+    await click("Inspect tools");
+    await modal
       .getByLabel("Tool", { exact: true })
       .selectOption(t.name, { timeout: 30000 })
       .catch(async (e) => {
-        console.log((await dialog.innerText()).slice(-400));
+        console.log((await modal.innerText()).slice(-400));
         throw e;
       });
     await page.getByLabel("All current and future bots").uncheck();
-    await press("Install for Chief of Staff");
-    await dialog
+    await click("Install for Chief of Staff");
+    await modal
       .getByLabel("Tool input (JSON)")
       .fill(JSON.stringify({ query: "Responses API", limit: 1 }));
-    await press("Run once");
-    await dialog
+    await click("Run once");
+    await modal
       .locator(".receipt pre")
       .filter({ hasText: "developers.openai.com" })
       .waitFor({ timeout: 60000 });
-    await press("Remove");
-    await dialog.getByText("Removed from Chief of Staff.").waitFor();
-    await press("Close");
+    await click("Remove");
+    await modal.getByText("Removed from Chief of Staff.").waitFor();
+    await click("Close");
     console.log(
       "Custom HTTPS discovery, tool selection and read passed in Chromium",
     );
@@ -105,9 +105,6 @@ export async function testIntegrations({
     return;
   }
   const button = (name) => page.getByRole("button", { name, exact: true });
-  const modal = page.getByRole("dialog");
-  const click = (name) =>
-    modal.getByRole("button", { name, exact: true }).click();
   await button("Marketplace").click();
   await modal.getByPlaceholder("Find integrations").fill("clock");
   await modal.locator(".connection").first().click();

@@ -43,7 +43,7 @@ const byStatus = (status: number): Trouble =>
       422: "invalid",
       429: "limit",
     }) as Record<number, Trouble>
-  )[status] ?? (status === 408 || status >= 500 ? "busy" : "unknown");
+  )[status] ?? "unknown";
 // A status only counts where a program wrote it, never as a number in a title.
 const written =
   /(?:\bstatus(?:[_ ]?code)?["']?\s*[:=]?\s*|\bHTTP(?:\/\d(?:\.\d)?)?(?: Error)?:?\s+|["']code["']\s*:\s*|^\W*)([1-5]\d\d)\b(?!-)/i;

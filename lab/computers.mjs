@@ -93,14 +93,13 @@ async function loginTest(api, bot, grant, domain, signIn, expected) {
   }
 }
 
-export async function testComputers({ page, request, origin }) {
-  assert.equal(
-    (await fetch(origin + "/computer", { method: "POST" })).status,
-    401,
-  );
-  const api = async (bot, op, body = {}, expected = 200) => {
+const computerApi =
+  (request) =>
+  async (bot, op, body = {}, expected = 200) => {
     const res = await request("/computer?conversation=" + bot, { op, ...body });
-    const result = await res.json();
+    const result = await res.json().catch((error) => {
+      throw Error(bot + " " + op + " " + res.status + ": " + error.message);
+    });
     assert.equal(
       res.status,
       expected,
@@ -108,6 +107,28 @@ export async function testComputers({ page, request, origin }) {
     );
     return result;
   };
+
+const pixel = async (page, api, bot) => {
+  const data = (await api(bot, "frame")).value;
+  return page.evaluate(async (jpg) => {
+    const img = new Image();
+    img.src = "data:image/jpeg;base64," + jpg;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = 1024;
+    canvas.height = 680;
+    const c = canvas.getContext("2d");
+    c.drawImage(img, 0, 0);
+    return c.getImageData(40, 400, 1, 1).data[2];
+  }, data);
+};
+
+export async function testComputers({ page, request, origin }) {
+  assert.equal(
+    (await fetch(origin + "/computer", { method: "POST" })).status,
+    401,
+  );
+  const api = computerApi(request);
   const botIds = ["main", "scout"];
   const state = (bot) => api(bot, "state");
   async function ready(bot, shared = false) {
@@ -293,22 +314,8 @@ export async function testComputers({ page, request, origin }) {
   const s = await state("main");
   await api("main", "open", { generation: s.generation, app: "chromium" });
   const t = await api("main", "take", { generation: s.generation });
-  const pixel = async (bot) => {
-    const data = (await api(bot, "frame")).value;
-    return page.evaluate(async (jpg) => {
-      const img = new Image();
-      img.src = "data:image/jpeg;base64," + jpg;
-      await img.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = 1024;
-      canvas.height = 680;
-      const c = canvas.getContext("2d");
-      c.drawImage(img, 0, 0);
-      return c.getImageData(40, 400, 1, 1).data[2];
-    }, data);
-  };
   await delay(400);
-  if ((await pixel("main")) < 60)
+  if ((await pixel(page, api, "main")) < 60)
     await api("main", "input", {
       generation: t.generation,
       token: t.value,
@@ -317,7 +324,7 @@ export async function testComputers({ page, request, origin }) {
       y: 499,
     });
   await delay(500);
-  assert.ok((await pixel("main")) > 65);
+  assert.ok((await pixel(page, api, "main")) > 65);
   const domain = "test-" + randomUUID();
   await loginTest(
     api,
@@ -335,30 +342,12 @@ export async function testComputers({ page, request, origin }) {
 }
 
 export async function verifyReboot({ page, request }) {
-  const api = async (bot, op, body = {}) => {
-    const response = await request("/computer?conversation=" + bot, {
-      op,
-      ...body,
-    });
-    assert.equal(response.status, 200);
-    return response.json();
-  };
+  const api = computerApi(request);
   for (const bot of ["main", "scout"]) {
     const s = await api(bot, "state");
     assert.equal(s.mode, bot === "main" ? "paused" : "view");
     await delay(900);
-    const frame = await api(bot, "frame");
-    const blue = await page.evaluate(async (jpg) => {
-      const img = new Image();
-      img.src = "data:image/jpeg;base64," + jpg;
-      await img.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = 1024;
-      canvas.height = 680;
-      const c = canvas.getContext("2d");
-      c.drawImage(img, 0, 0);
-      return c.getImageData(40, 400, 1, 1).data[2];
-    }, frame.value);
+    const blue = await pixel(page, api, bot);
     assert.equal(
       blue > 65,
       bot === "main",

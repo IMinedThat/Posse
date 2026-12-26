@@ -416,8 +416,9 @@ pub mod mac {
         let bitmap = Retained::from_raw(made)?;
         let to: Option<Retained<AnyObject>> =
             msg_send![class!(NSGraphicsContext), graphicsContextWithBitmapImageRep: &*bitmap];
+        let to = to?;
         let _: () = msg_send![class!(NSGraphicsContext), saveGraphicsState];
-        let _: () = msg_send![class!(NSGraphicsContext), setCurrentContext: &*to?];
+        let _: () = msg_send![class!(NSGraphicsContext), setCurrentContext: &*to];
         let _: () = msg_send![image, drawInRect: NSRect::new(NSPoint::new(0., 0.), NSSize::new(SIDE, SIDE))];
         let _: () = msg_send![class!(NSGraphicsContext), restoreGraphicsState];
         let how: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionary];

@@ -481,7 +481,7 @@ export function Preferences({
     }
   }
   if (!data) return <small>{error || "Loading…"}</small>;
-  const spent = (data.usage ?? []).reduce(
+  const spent = data.usage.reduce(
     (sum, u) => sum + Number(u.estimate ?? 0),
     0,
   );
@@ -596,6 +596,7 @@ export function Preferences({
           ))}
           <input
             aria-label="New fact"
+            disabled={busy}
             placeholder="I prefer short weekly updates"
             value={note}
             maxLength={500}
@@ -606,6 +607,7 @@ export function Preferences({
               <label>
                 Archive after
                 <select
+                  disabled={busy}
                   value={days}
                   onChange={(e) => expire(Number(e.target.value))}
                 >
@@ -622,6 +624,7 @@ export function Preferences({
                 <label key={b.id}>
                   <input
                     type="checkbox"
+                    disabled={busy}
                     checked={recipients.includes(b.id)}
                     onChange={(e) =>
                       share(

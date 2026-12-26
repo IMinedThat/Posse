@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID, randomInt } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { apps } from "../controller/app-catalog.ts";
 import { keychain } from "./personal-vault-fixture.mjs";
@@ -58,8 +58,6 @@ try {
   Object.assign(connection, { host: socket, port: number });
   db = await import("../controller/database.ts");
   const { pool } = db;
-  if (!(await pool.query("SELECT FROM migrations WHERE version=64")).rowCount)
-    await pool.query(readFileSync("controller/migrations/064.sql", "utf8"));
   const { integrations } = await import("../controller/integrations.ts");
   const { load, change, ask, approvals, requirePart, view } =
     await import("../controller/permission-store.ts");
@@ -194,6 +192,9 @@ try {
   });
   const { id, revision: at } = entries.find((e) => e.id === added);
   await open("grant", { id, revision: at, bot: "main" });
+  assert.ok(await offered());
+  await route({ do: "part", part: "web", choice: "block" });
+  await assert.rejects(requirePart("main", "web"), /off/);
   assert.ok(await offered());
   await route({ do: "part", part: "vault", choice: "block" });
   assert.equal(await offered(), 0);

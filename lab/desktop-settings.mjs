@@ -252,7 +252,9 @@ export async function settings({ page, click, request, path }) {
       0,
     );
     await page.locator(".profile .entry", { hasText: "Friday" }).click();
-    await page.locator(".turn", { hasText: "Launch is on Friday" }).waitFor();
+    await page
+      .locator(".turn.task-focus", { hasText: "Launch is on Friday" })
+      .waitFor();
 
     // Phone width and large text.
     await page.setViewportSize({ width: 390, height: 844 });

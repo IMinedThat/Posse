@@ -6,66 +6,15 @@
 // It uses free ports, a throwaway workspace and a stand-in for ChatGPT. No
 // account is touched and no window shows.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
+import { controllerFixture } from "./testsA-controller.mjs";
 import { chromium } from "playwright";
 import { firstRequest } from "../ui/welcome-steps.ts";
 import { fixture } from "./plans.mjs";
 
 if (!existsSync("dist/index.html")) throw Error("Run npm run build first");
-async function free() {
-  const server = createServer().listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const { port } = server.address();
-  server.close();
-  await once(server, "close");
-  return port;
-}
-const run = randomUUID(),
-  path = `.lab/test-${run}/`;
-const web = await free(),
-  data = await free(),
-  origin = "http://127.0.0.1:" + web;
-let server;
-async function start(more = {}) {
-  server = spawn(
-    process.execPath,
-    [
-      "--import",
-      "tsx",
-      "--import",
-      "./lab/perf-ports.mjs",
-      "controller/main.ts",
-    ],
-    {
-      env: {
-        ...process.env,
-        TEST_WORKSPACE: "1",
-        TEST_FIRST_RUN: "1",
-        TEST_NO_LOCAL: "1",
-        TEST_RUN: run,
-        NATIVE_SMOKE: "0",
-        PERF_WEB: String(web),
-        PERF_DATA: String(data),
-        ...more,
-      },
-      stdio: ["ignore", "pipe", "inherit", "ipc"],
-    },
-  );
-  await new Promise((ok, fail) => {
-    server.stdout.on("data", (d) => String(d).includes("Ready.") && ok());
-    server.once("exit", () => fail(Error("The controller stopped")));
-  });
-}
-async function stop() {
-  if (!server || server.exitCode !== null || server.signalCode) return;
-  const exit = once(server, "exit");
-  server.kill();
-  await exit;
-}
+const { path, origin, start, stop } = await controllerFixture();
 const request = (route, body) =>
   fetch(origin + route, {
     method: "POST",

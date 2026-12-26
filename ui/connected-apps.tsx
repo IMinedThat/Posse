@@ -320,6 +320,7 @@ export function ConnectedApps({
     items: { remote: string; label: string }[];
   }>();
   const [key, changeKey] = useState("");
+  const [savingKey, setSavingKey] = useState(false);
   const [label, rename] = useState("");
   const [busy, wait] = useState(false);
   const [issue, fail] = useState("");
@@ -333,6 +334,7 @@ export function ConnectedApps({
   const [search, look] = useState("");
   async function run(op: string, data: object = {}, owner = initial) {
     wait(true);
+    setSavingKey(op === "key");
     fail("");
     ask("");
     checkedOne("");
@@ -356,7 +358,10 @@ export function ConnectedApps({
         set(await appRequest(owner, "state").catch(() => undefined));
     } finally {
       wait(false);
-      changeKey("");
+      if (op === "key") {
+        setSavingKey(false);
+        changeKey("");
+      }
     }
   }
   useEffect(() => {
@@ -657,6 +662,7 @@ export function ConnectedApps({
                         type="password"
                         autoComplete="off"
                         placeholder="ak_…"
+                        disabled={savingKey}
                         value={key}
                         onChange={(e) => changeKey(e.target.value)}
                       />

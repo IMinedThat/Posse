@@ -106,7 +106,6 @@ test("a quote can ask for all of it", () => {
   const long = "**Bold** words and `code`. ".repeat(60).trim();
   assert(plain(long).length <= 161);
   const all = plain(long, Infinity);
-  assert(!/[*`…]/.test(all));
   assert.equal(all, "Bold words and code. ".repeat(60).trim());
   assert(plain(long, 400).length > 160);
 });

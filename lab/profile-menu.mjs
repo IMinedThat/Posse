@@ -5,17 +5,15 @@
 //   npm run build && node --import tsx lab/profile-menu.mjs
 // ONLY=place,keys runs some parts. PROFILE_SHOTS=<folder> also takes pictures.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { openWebView, commands } from "./testsB-webview.mjs";
 import {
   cpSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { createInterface } from "node:readline";
 import { chromium } from "playwright";
 import { bot, controllerSource, openPage, workspace } from "./mac-page.mjs";
 
@@ -431,9 +429,12 @@ const parts = {
     await nav.filter({ hasText: "General" }).click();
     const title = page.locator(".preference-page > h3");
     const top = (await title.boundingBox()).y;
-    await page
-      .locator(".preference-page")
-      .evaluate((el) => (el.scrollTop = 200));
+    const moved = await page.locator(".preference-page").evaluate((el) => {
+      const before = el.scrollTop;
+      el.scrollTop += 200;
+      return el.scrollTop > before;
+    });
+    assert.ok(moved, "General settings did not scroll");
     assert.equal((await title.boundingBox()).y, top);
     await page.locator('[data-page="Shortcuts"]').click();
     assert.equal(await focused(page), "Back to General");
@@ -522,45 +523,9 @@ async function webview() {
     window.pick = (name) => [...document.querySelectorAll(".profile-menu [role=menuitem]")].find((x) => x.textContent.startsWith(name));
     window.at = (el) => { const { x, y, width, height } = el.getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; };
     window.up = (s) => !!$(s)?.matches(":popover-open");`;
-    // From a file, scripts only run in place.
-    const html = readFileSync(dir + "/index.html", "utf8");
-    const script = html.match(/<script[^>]+src="([^"]+)"[^>]*><\/script>/);
-    const code = readFileSync(dir + script[1], "utf8");
     writeFileSync(dir + "/setup.js", setup);
-    writeFileSync(
-      dir + "/index.html",
-      html
-        .replace(
-          "<head>",
-          () =>
-            '<head><meta name="local-controller" content="3"><script src="setup.js"></script>',
-        )
-        .replace(script[0], "")
-        .replace(/(href|src)="\//g, '$1="./')
-        .replaceAll(" crossorigin", "")
-        .replace(
-          "</body>",
-          () =>
-            '<script type="module">' +
-            code.replaceAll("</script", "<\\/script") +
-            "</script></body>",
-        ),
-    );
-    execFileSync("swiftc", ["lab/mail-editor.swift", "-o", dir + "/webview"], {
-      stdio: ["ignore", "ignore", "inherit"],
-    });
-    child = spawn(dir + "/webview", [dir + "/index.html"], {
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    const lines = createInterface({ input: child.stdout })[
-      Symbol.asyncIterator
-    ]();
-    const ask = async (command) => {
-      child.stdin.write(JSON.stringify(command) + "\n");
-      const { value, error } = JSON.parse((await lines.next()).value);
-      if (error) throw Error(error);
-      return value;
-    };
+    child = openWebView(dir);
+    const ask = commands(child);
     const js = (code) => ask({ js: code });
     const click = async (what) => {
       const { x, y } = await js(`return at(${what})`);

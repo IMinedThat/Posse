@@ -139,5 +139,6 @@ test("the work for a long reply stays small", () => {
   for (let end = 0; end < text.length; end += 40, steps++)
     grow(text.slice(0, end));
   // Reading it all each time would be about 10,000 characters a step.
+  assert.ok(read > 0, "Expected measured parser work");
   assert.ok(read / steps < 200, `${read / steps} characters a step`);
 });

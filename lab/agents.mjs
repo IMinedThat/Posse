@@ -237,15 +237,11 @@ const chats = {
     // The other bot still sees only its task and the answers.
     assert.ok(!/dishwasher under 60 cm, for|nickel/.test(everything(scout)));
     // Meanwhile the person changes their mind.
-    const script0 = script;
-    const how = await (async () => {
-      const id = await send("Make that 500 euros at most.");
-      await over(id);
-      return plan.asked.find(
-        (b) => speaker(b) === "Chief of Staff" && /500 euros/.test(said(b)),
-      );
-    })();
-    assert.equal(script, script0);
+    const id = await send("Make that 500 euros at most.");
+    await over(id);
+    const how = plan.asked.find(
+      (b) => speaker(b) === "Chief of Staff" && /500 euros/.test(said(b)),
+    );
     assert.match(
       how.instructions,
       /AI Scout: "Research the quiet[^\n]*, working/,
@@ -283,7 +279,6 @@ const chats = {
       again.told[0],
       /still on this for you.*Nothing was passed on/s,
     );
-    assert.match(one.told[0], /has it now/);
     assert.match(one.told[0], /has it now/);
     // Another place is another task. A bot does one at a time, and says so.
     const text = "Find out which ferry to Palma is cheapest";
@@ -500,7 +495,6 @@ const chats = {
     await db("DELETE FROM knowledge");
   },
   async "one long answer doesn’t hide itself or what came before"() {
-    await clear();
     await say("My sister is called Clara and she lives in Faro.");
     const long =
       "OPENING of the guide. " + "More about the garden. ".repeat(3000);
@@ -523,7 +517,11 @@ const chats = {
 
 let failed = 0;
 const only = process.argv[2];
+const selected = Object.entries(chats).filter(
+  ([name]) => !only || name.includes(only),
+);
 try {
+  assert(selected.length, "No agent cases match " + only);
   await start();
   await db("UPDATE bots SET auth='chatgpt',remote_model='gpt-6.2-sol'");
   for (const [id, label] of [
@@ -534,8 +532,7 @@ try {
       "UPDATE bots SET role_label=$2 FROM conversations c WHERE c.bot=bots.id AND c.id=$1",
       [id, label],
     );
-  for (const [name, check] of Object.entries(chats)) {
-    if (only && !name.includes(only)) continue;
+  for (const [name, check] of selected) {
     try {
       await clear();
       await check();

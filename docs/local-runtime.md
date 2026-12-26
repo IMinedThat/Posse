@@ -20,19 +20,10 @@ Local Qwen replies have a 384-token generation limit. If a reply reaches it, the
 
 Each bot can choose either installed Qwen 2.5 Instruct model in the right-panel gear. Both engines use the same MLX adapter. Model and engine changes preserve the other selection, start a fresh private engine profile, clear the file-saving grant and preserve application history and Library data. The six recent exchanges still supply context. No profile change can interrupt a pending review or active run. Migration 006 records the model for each inference attempt.
 
-The [catalog](../controller/models.ts) maps model IDs to pinned public snapshots. The source launcher and packager honor `HF_HUB_CACHE`, then `HUGGINGFACE_HUB_CACHE`, then the hub directory inside `HF_HOME` or the default cache. For a custom location, set the same absolute path when downloading and building. Packaged apps use the included snapshots. This Mac setup uses local MLX without provider credentials. A missing model is disabled. To cache a missing model on another prepared Mac, run the following from the project directory with network access. The larger model is optional and its weights are about 869 MB.
+The [catalog](../controller/models.ts) maps model IDs to pinned public snapshots. For source builds, the launcher and downloader honor `HF_HUB_CACHE`, then `HUGGINGFACE_HUB_CACHE`, then the hub directory inside `HF_HOME` or the default cache. Use the same cache location when downloading and running. Current Mac packages omit local models. On a prepared development Mac, run the following from the project directory with network access to cache both pinned snapshots without provider credentials. The larger model’s weights are about 869 MB.
 
 ```sh
-.lab/model/bin/python - <<'PY'
-from huggingface_hub import snapshot_download
-for size, revision in [
-    ("0.5", "a5339a4131f135d0fdc6a5c8b5bbed2753bbe0f3"),
-    ("1.5", "8b403126fc14f14cfc99bb4cfa72ecbc129ea677"),
-]:
-    snapshot_download(f"mlx-community/Qwen2.5-{size}B-Instruct-4bit",
-                      revision=revision, token=False,
-                      allow_patterns=["*.json", "*.txt", "*.safetensors"])
-PY
+.lab/model/bin/python deploy/mac/models.py
 ```
 
 Choose **Refresh models** in bot settings to refresh the catalog. Inference uses the local snapshot directory directly and runs offline. Model quality and accuracy need separate evaluation.

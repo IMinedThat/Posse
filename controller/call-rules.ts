@@ -137,15 +137,21 @@ export function clock(text: string, now = new Date(), replaces?: string) {
   s = s.replace(/\s?o['’]?clock\b/gi, "");
   s = s.replace(
     /\bin (?:about )?(half an|an?|\d+|fifteen|twenty|thirty|forty|forty-five) (minute|hour)s?\b/i,
-    (_, amount, unit) => {
+    (delay, amount, unit) => {
       const n = /^half/i.test(amount)
         ? 0.5
         : (amounts[amount.toLowerCase()] ?? Number(amount));
       const then = new Date(
         now.getTime() + n * (/^h/i.test(unit) ? 3600000 : 60000),
       );
+      // Leave longer delays to the schedule parser, which knows exact dates.
+      const tomorrow = new Date(now);
+      tomorrow.setDate(now.getDate() + 1);
+      const today = then.toDateString() === now.toDateString();
+      if (!today && then.toDateString() !== tomorrow.toDateString())
+        return delay;
       return (
-        (then.toDateString() === now.toDateString() ? "today" : "tomorrow") +
+        (today ? "today" : "tomorrow") +
         " at " +
         (then.getHours() % 12 || 12) +
         ":" +
@@ -328,7 +334,8 @@ export function named(answer: string, transcript: string) {
     .trim();
   const split = (x: string) =>
     (x.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []) as string[];
-  const starts = new Set(split(transcript).map((w) => w.slice(0, 5)));
+  const heard = new Set(split(transcript));
+  const starts = new Set([...heard].map((w) => w.slice(0, 5)));
   const words = split(s);
   const telling = words.filter(
     (w) =>
@@ -342,7 +349,7 @@ export function named(answer: string, transcript: string) {
     words.length < 8 &&
     telling.length &&
     !/\n|\b(?:bot|person|user|caller|assistant)\b/i.test(s) &&
-    telling.every((w) => !/\d/.test(w) || starts.has(w)) &&
+    telling.every((w) => !/\d/.test(w) || heard.has(w)) &&
     telling.filter((w) => starts.has(w.slice(0, 5))).length * 2 >=
       telling.length
     ? s.charAt(0).toUpperCase() + s.slice(1)

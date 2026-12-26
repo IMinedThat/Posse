@@ -6,7 +6,6 @@ import { setTimeout as delay } from "node:timers/promises";
 export async function testTools({
   page,
   click,
-  send,
   request,
   crash,
   start,

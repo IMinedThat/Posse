@@ -182,9 +182,9 @@ function fromEnv(text: string): Read {
   const rows: { line: number; name: string; value: string; bad?: string }[] =
     [];
   for (let i = 0; i < lines.length; i++) {
-    if (rows.length >= most) throw tooMany();
     const line = i + 1;
     if (!lines[i].trim() || /^\s*#/.test(lines[i])) continue;
+    if (rows.length >= most) throw tooMany();
     const [, name, rest] =
       /^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=\s*(.*)$/.exec(lines[i]) ?? [];
     if (!name) {
@@ -301,7 +301,7 @@ export function read(name: unknown, raw: unknown): Read {
     ? fromCards(text)
     : /\.csv$/i.test(name)
       ? fromCsv(text)
-      : /(?:^|[./])env(?:\.[\w-]+)*$|\.env$/i.test(name)
+      : /(?:^|[./])env(?:\.[\w-]+)*$/i.test(name)
         ? fromEnv(text)
         : undefined;
   if (!result)

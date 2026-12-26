@@ -7,14 +7,7 @@ import { onCard } from "./mail-window.mjs";
 
 async function check(app) {
   const { js, key, type, mouse } = app;
-  const wait = (ms) => js(`await new Promise((ok) => setTimeout(ok, ${ms}))`);
-  const until = async (code, what) => {
-    for (let i = 0; i < 60; i++) {
-      if (await js(`return !!(${code})`)) return;
-      await wait(50);
-    }
-    assert.fail(`${what}: ${await js("return document.body.innerText")}`);
-  };
+  const { wait, until, button, picture: shot } = app;
   const text = `document.querySelector('[contenteditable]')`;
   const body = () => js("return posse.boxes().Message");
   const markup = () => js(`return ${text}.innerHTML`);
@@ -47,8 +40,6 @@ async function check(app) {
     js(
       `const r = (${find}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`,
     );
-  const button = (name) =>
-    `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(name)})`;
   const click = async (name) => {
     await until(button(name), `no ${name}`);
     const [x, y] = await middle(button(name));
@@ -62,10 +53,6 @@ async function check(app) {
     js(
       "return document.activeElement.getAttribute('aria-label') ?? document.activeElement.className",
     );
-  const shot = async (what) => {
-    const out = process.env.MAIL_SHOTS;
-    if (out) await app.shot(`${out}/${app.name.toLowerCase()}-${what}.png`);
-  };
   const cmd = (name, ...more) => key(name, "Meta", ...more);
 
   // Bold and italic with the keyboard. The words stay selected, the button

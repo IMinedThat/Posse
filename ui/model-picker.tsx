@@ -84,11 +84,12 @@ const about: Record<Brand, string> = {
 const apple = /Mac|iPhone|iPad/.test(navigator.platform);
 export const command = (keys: string) => (apple ? "⌘" : "Ctrl ") + keys;
 const kept = "anybot.favorite-models";
+const favoriteLimit = 50;
 function favorites(): string[] {
   try {
     const saved = JSON.parse(localStorage.getItem(kept) ?? "[]");
     return Array.isArray(saved)
-      ? saved.filter((x) => typeof x === "string").slice(0, 50)
+      ? saved.filter((x) => typeof x === "string").slice(-favoriteLimit)
       : [];
   } catch {
     return [];
@@ -270,7 +271,7 @@ export function ModelPicker({
     const id = m.brand + ":" + m.id;
     const next = stars.includes(id)
       ? stars.filter((x) => x !== id)
-      : [...stars, id];
+      : [...stars, id].slice(-favoriteLimit);
     star(next);
     try {
       localStorage.setItem(kept, JSON.stringify(next));
@@ -368,6 +369,7 @@ export function ModelPicker({
     }
   }
   const brand = tab === "favorites" ? undefined : tab;
+  const highlighted = wanted.length || !brand ? shown[at]?.brand : undefined;
   const connecting = !wanted.length && !!brand && !connected(state, brand);
   const choices = connecting
     ? []
@@ -604,13 +606,9 @@ export function ModelPicker({
         {problem ||
           (busy
             ? "Wait for this reply to finish before switching."
-            : (current === "none" && !own && !brand
+            : (current === "none" && !own && !brand && !highlighted
                 ? "Connect ChatGPT or Claude to start."
-                : about[
-                    brand ??
-                      (wanted.length ? shown[at]?.brand : undefined) ??
-                      current
-                  ]) +
+                : about[highlighted ?? brand ?? current]) +
               (now.files
                 ? " Switching turns off saving replies as files."
                 : ""))}

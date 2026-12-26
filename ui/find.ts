@@ -153,6 +153,7 @@ export function reveal(range: Range, pane: HTMLElement, head = 60) {
 
 const all = "posse-found",
   one = "posse-found-now";
+let selectedMatch: Range | undefined;
 // Painted by the browser, so the message itself stays as it is.
 export function paint(found: Range[], now?: Range) {
   if (!("highlights" in CSS)) {
@@ -161,7 +162,13 @@ export function paint(found: Range[], now?: Range) {
     if (now) {
       selection?.removeAllRanges();
       selection?.addRange(now);
+    } else if (
+      selection?.rangeCount &&
+      selection.getRangeAt(0) === selectedMatch
+    ) {
+      selection.removeRange(selectedMatch);
     }
+    selectedMatch = now;
     return;
   }
   if (!now) {

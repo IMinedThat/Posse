@@ -5,8 +5,6 @@ import AVFoundation
 import Foundation
 import Speech
 
-func stop(_ code: Int32) -> Never { exit(code) }
-
 @available(macOS 26, *)
 func language(_ wanted: String) async -> Locale? {
     // Only use a language macOS already has. Never start a download from here.
@@ -31,7 +29,7 @@ func transcribe(_ audio: Data, rate: Double, locale: Locale) async throws -> Str
             pcmFormat: output,
             frameCapacity: AVAudioFrameCount(
                 Double(audio.count / 2) * output.sampleRate / rate + 4096))
-    else { stop(2) }
+    else { exit(2) }
     source.frameLength = source.frameCapacity
     audio.withUnsafeBytes {
         source.int16ChannelData![0].update(
@@ -63,18 +61,18 @@ func transcribe(_ audio: Data, rate: Double, locale: Locale) async throws -> Str
 struct Transcribe {
     static func main() async {
         let words = CommandLine.arguments
-        guard words.count == 3 else { stop(2) }
+        guard words.count == 3 else { exit(2) }
         guard #available(macOS 26, *), SpeechTranscriber.isAvailable,
             let locale = await language(words[2])
-        else { stop(3) }
-        if words[1] == "--check" { stop(0) }
-        guard let rate = Double(words[1]), (8000...96000).contains(rate) else { stop(2) }
+        else { exit(3) }
+        if words[1] == "--check" { exit(0) }
+        guard let rate = Double(words[1]), (8000...96000).contains(rate) else { exit(2) }
         let audio = FileHandle.standardInput.readDataToEndOfFile()
-        guard audio.count >= 2, audio.count % 2 == 0 else { stop(2) }
+        guard audio.count >= 2, audio.count % 2 == 0 else { exit(2) }
         do {
             print(try await transcribe(audio, rate: rate, locale: locale), terminator: "")
         } catch {
-            stop(1)
+            exit(1)
         }
     }
 }

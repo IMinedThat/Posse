@@ -296,8 +296,6 @@ article {
   gap: 5px;
   font-size: 14px;
   line-height: 1.46;
-  display: flex;
-  flex-direction: column;
 }
 article > * {
   flex: none;
@@ -401,7 +399,6 @@ code {
 }
 .details .bar {
   margin: 0 -9px;
-  justify-content: flex-end;
 }
 .details .bar:has(button[aria-label="Back"]) {
   justify-content: space-between;
@@ -1588,8 +1585,6 @@ header b,
 }
 .mail-link {position:absolute;right:73px;top:2px; color:var(--subtle,#aaa); font-size:11px;gap:2px;}
 @media(min-width:901px){[data-live] .details {position:relative;}}
-.no-routines {margin:auto; display:flex; flex-direction:column;align-items:center;text-align:center;gap:12px;font-size:13px;line-height:1.5;max-width:210px;color:var(--subtle,#aaa);padding:20px 0;}
-.no-routines button {background:var(--control,#242424);color:var(--ink,#eee);padding:8px 13px;border:1px solid var(--edge,#333);}
 @media(max-width:640px) {
   #create-chat {inset:38px 9px auto auto;}
     [data-live] .details .bar {height:44px;}

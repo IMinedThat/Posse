@@ -27,8 +27,11 @@ const saved = new Map<string, Saved>();
 const vault = sealed<Saved[]>(root + "/accounts.enc", "library");
 export async function loadAccounts() {
   try {
-    for (const row of (await vault.load()) ?? [])
+    for (const row of (await vault.load()) ?? []) {
+      // Older versions saved an unspecified lifetime as Infinity, encoded as null.
+      if (row.expires === null) row.expires = Number.MAX_SAFE_INTEGER;
       saved.set(slot(row.url, row.label), row);
+    }
   } catch {
     console.error("Saved sign-ins could not be opened. Sign in again.");
   }
@@ -277,7 +280,7 @@ function parse(data: Record<string, any>) {
     expires:
       Number.isFinite(expires_in) && expires_in > 0
         ? Date.now() + expires_in * 1000
-        : Infinity,
+        : Number.MAX_SAFE_INTEGER,
   };
 }
 export async function finishSignIn(query: URLSearchParams) {

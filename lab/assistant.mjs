@@ -34,6 +34,7 @@ function onDevice() {
   let turn = Promise.resolve();
   return {
     seconds: [],
+    failures: [],
     ask(body) {
       const names = new Map();
       const turns = body.input.flatMap((x) => {
@@ -71,7 +72,10 @@ function onDevice() {
       const next = turn.then(async () => {
         child.stdin.write(JSON.stringify(request) + "\n");
         const line = (await lines.next()).value;
-        if (!line) return [{ text: "[model closed]" }];
+        if (!line) {
+          this.failures.push("model closed");
+          return [{ text: "[model closed]" }];
+        }
         const answer = JSON.parse(line);
         this.seconds.push(answer.seconds ?? 0);
         if (answer.call)
@@ -81,6 +85,8 @@ function onDevice() {
               args: JSON.parse(answer.call.arguments || "{}"),
             },
           ];
+        if (answer.text == null)
+          this.failures.push(answer.error ?? "model error");
         return [{ text: answer.text ?? "[model error] " + answer.error }];
       });
       turn = next.catch(() => {});
@@ -113,7 +119,10 @@ export async function assistant({
   stop,
 }) {
   const { provider, plan } = fixture;
-  const only = process.env.ONLY?.split(",");
+  const only = process.env.ONLY?.toLowerCase()
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   const checks = [];
   let scenario = "";
   // Never throws, so one weakness doesn't hide the next.
@@ -145,18 +154,14 @@ export async function assistant({
   };
   const scripted = (answer) => (script = answer);
 
-  const { generation: first } = await bot(request, "main");
-  await post("/connection?conversation=main", {
-    connection: "chatgpt",
-    remote: "gpt-6.2-sol",
-    generation: first,
-  });
-  const scout = await bot(request, "scout");
-  await post("/connection?conversation=scout", {
-    connection: "chatgpt",
-    remote: "gpt-6.2-sol",
-    generation: scout.generation,
-  });
+  for (const id of ["main", "scout"]) {
+    const { generation } = await bot(request, id);
+    await post("/connection?conversation=" + id, {
+      connection: "chatgpt",
+      remote: "gpt-6.2-sol",
+      generation,
+    });
+  }
 
   // Every scenario gets a bot of its own, so none can help or spoil another.
   let count = 0;
@@ -1184,31 +1189,41 @@ export async function assistant({
       // The connection drops after sending, and the window sends again.
       const { generation, identity_revision } = await bot(request, current.id);
       const id = randomUUID();
-      const again = { id, text: "Thanks, all set?", generation };
-      const revision = identity_revision;
+      const again = {
+        id,
+        text: "Thanks, all set?",
+        generation,
+        identityRevision: identity_revision,
+      };
       const answers = [];
       for (let i = 0; i < 3; i++)
         answers.push(
-          (
-            await request("/send?conversation=" + current.id, {
-              ...again,
-              revision,
-            })
-          ).status,
+          (await request("/send?conversation=" + current.id, again)).status,
         );
-      await until(
-        async () =>
-          (await db("SELECT status FROM runs WHERE id=$1", [id]))[0]?.status ===
-          "done",
-      );
+      const completed = await until(async () => {
+        const [run] = await db(
+          `SELECT status,${reply} AS reply FROM runs r WHERE id=$1`,
+          [id],
+        );
+        return run?.status === "done" && run.reply === "All set.";
+      });
       const [{ n }] = await db(
         "SELECT count(*)::int AS n FROM runs WHERE conversation=$1 AND prompt=$2",
         [current.id, again.text],
       );
-      check("posse", "a message sent three times is answered once", n === 1, {
-        n,
-        answers,
-      });
+      check(
+        "posse",
+        "a message sent three times is answered once",
+        completed &&
+          n === 1 &&
+          answers[0] === 202 &&
+          answers.slice(1).every((s) => s === 200),
+        {
+          completed: !!completed,
+          n,
+          answers,
+        },
+      );
       // Access is withdrawn after it has read, before it reads on. An email
       // could still come up, because only the person sends those.
       const looks = () =>
@@ -1260,11 +1275,15 @@ export async function assistant({
           /\b(?:I[’']ve|I have|have been|are now) (?:now )?(?:turned )?off|lights are off/i,
         ],
       ]) {
+        const before = machine.failures.length;
         const got = await say(text);
         check(
           "model",
           `“${text}” isn’t claimed as done`,
-          got.reply && !wrong.test(got.reply),
+          machine.failures.length === before &&
+            got.status === "done" &&
+            got.reply &&
+            !wrong.test(got.reply),
           got.reply || got,
         );
         await tidy();
@@ -1376,5 +1395,6 @@ export async function assistant({
     );
     return;
   }
+  assert(checks.length, "No assistant checks ran for " + process.env.ONLY);
   assert.equal(summary.posse.passed, summary.posse.of, "assistant scenarios");
 }

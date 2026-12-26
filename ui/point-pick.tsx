@@ -7,7 +7,8 @@ import {
 } from "react";
 import { LoaderCircle, X } from "lucide-react";
 import { useEscape } from "./escape.ts";
-import { fileName, type Pointed } from "./point-context.tsx";
+import { place } from "./point-area.ts";
+import type { Pointed } from "./point-context.tsx";
 import {
   exact,
   icon,
@@ -27,17 +28,10 @@ import {
   nudge,
   picture,
   type Area,
-  type Mark,
   type Size,
   type Spot,
 } from "./point.ts";
 
-const place = (area: Area) => ({
-  left: area.x * 100 + "%",
-  top: area.y * 100 + "%",
-  width: area.w * 100 + "%",
-  height: area.h * 100 + "%",
-});
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 const icons = new Map<number, Promise<string | null>>();
 const iconOf = (app: number) => {
@@ -213,7 +207,7 @@ export function PointPick({
     void room("screen").catch(() => {});
   }
   // Taken from one still picture, and only that part of it is kept.
-  async function pick(at: Spot, drawn?: Mark) {
+  async function pick(at: Spot, drawn?: Area) {
     if (taking) return;
     const mine = ++turn.current;
     const current = () => alive.current && turn.current === mine;
@@ -238,7 +232,7 @@ export function PointPick({
         throw refused;
       }
       if (!drawn) show(found!);
-      const area = drawn && isArea(drawn) ? drawn : found!.area;
+      const area = drawn ?? found!.area;
       await room("still");
       const [address, hidden, sign] = await Promise.all([
         still(),
@@ -258,10 +252,7 @@ export function PointPick({
           : found!.name || (found!.window ? "" : capital(found!.kind)),
         icon: sign ?? undefined,
       };
-      add(
-        new File([file], fileName(what, file.type), { type: file.type }),
-        what,
-      );
+      add(file, what);
     } catch (e) {
       if (!current()) return;
       say(

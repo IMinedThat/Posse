@@ -487,7 +487,6 @@ async function longChat({ page, path }) {
   await page
     .locator(".turn.task-focus", { hasText: "Old question 7" })
     .waitFor();
-  // The button does the same for a keyboard.
   const count = await turns();
   assert(count > 120, "the way to the message was drawn");
   console.log("A long chat opened at the end, grew upwards and reached a link");

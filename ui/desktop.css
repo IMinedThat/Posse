@@ -174,7 +174,6 @@
   margin: 0;
   padding: 0 14px 0 8px;
   max-width: 44%;
-  gap: 8px;
   font-size: 14px;
   border-radius: 20px;
 }
@@ -267,8 +266,6 @@
   [data-live] .direct .composer > button:not(.model-chip, [role="alert"]) {
     width: 28px;
     height: 28px;
-    padding: 0;
-    justify-content: center;
   }
   [data-live] .direct .composer textarea {
     min-height: 28px;
@@ -615,7 +612,6 @@
   height: 41px;
   gap: 10px;
   min-width: 0;
-  font-size: 13px;
   padding: 8px;
 }
 [data-live] .activity-list button.entry:hover,
@@ -1506,7 +1502,6 @@
   inset: auto;
   margin: 0;
   width: 190px;
-  max-height: calc(100dvh - 12px);
   padding: 5px;
   background: var(--paper);
   color: inherit;
@@ -1649,7 +1644,7 @@
   opacity: 1;
   cursor: default;
 }
-.caller:enabled {
+[data-live] .call .caller:enabled {
   cursor: pointer;
 }
 .caller .face {
@@ -2319,16 +2314,8 @@ main[data-live] {
     scale: 0.3;
   }
 }
-/* "Group & engine" in the New bot form. */
-.bot-advanced {
-  border-top: 1px solid var(--hairline);
-  margin-top: 10px;
-}
 .bot-advanced > summary {
   cursor: pointer;
-  font-size: 14px;
-  font-weight: 500;
-  padding: 14px 0;
 }
 [role="dialog"] .delete-review .danger {
   background: #d33440;

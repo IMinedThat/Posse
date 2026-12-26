@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { Readable } from "node:stream";
-import { fixture } from "./personal-vault-fixture.mjs";
+import { questions, requests, fixture } from "./personal-vault-fixture.mjs";
 import { Approvals } from "../controller/composio-api.ts";
 import { personalVault } from "../controller/personal-vault.ts";
 import { read } from "../controller/personal-vault-import.ts";
@@ -32,11 +32,7 @@ const address = "https://api.example.test/v1";
 async function begin(t) {
   const f = fixture();
   t.after(f.close);
-  const ask = async (op, more = {}, status = 200) => {
-    const r = await f.call({ op, ...more });
-    assert.equal(r.status, status, op + ": " + JSON.stringify(r.body));
-    return r.body;
-  };
+  const ask = requests(f);
   const entry = async (title) =>
     (await ask("state")).entries.find((e) => e.title === title);
   // Saves one entry and gives a bot access to it.
@@ -70,15 +66,7 @@ async function begin(t) {
     steps
       .keeping(vaultTools(bot, around).find((t) => t.name === name))
       .run(args, signal);
-  // Resolves with the question once it is open.
-  const question = async () => {
-    for (let i = 0; i < 200; i++) {
-      const [open] = approvals.pending;
-      if (open) return { id: open[0], ...open[1] };
-      await new Promise((ok) => setTimeout(ok, 5));
-    }
-    assert.fail("No question came up");
-  };
+  const question = questions(approvals);
   return {
     ...f,
     ask,
@@ -117,6 +105,7 @@ test("A saved secret reaches one host, once, and no step", mac, async (t) => {
 test("Other addresses never open a question", mac, async (t) => {
   const v = await begin(t);
   await v.give("env", "API_TOKEN", env);
+  const wait = t.mock.method(v.approvals, "wait");
   for (const other of [
     "http://api.example.test/",
     "https://api.example.test:8443/",
@@ -134,6 +123,7 @@ test("Other addresses never open a question", mac, async (t) => {
     await assert.rejects(
       v.use("one", "check_with_saved_secret", { ...check, address: other }),
     );
+  assert.equal(wait.mock.callCount(), 0);
   assert.equal(v.approvals.pending.size, 0);
   assert.equal(v.sends.length, 0);
 });
@@ -398,16 +388,9 @@ test("3. A failed keychain save creates no vault", mac, async (t) => {
   );
   const { status } = await f.call({ op: "setup", passphrase });
   f.vault.lock();
-  // The next start of Posse, with nothing left in memory.
-  const later = await personalVault(f.file)
-    .unlock(passphrase)
-    .then(
-      () => true,
-      () => false,
-    );
-  assert.ok(status !== 200 || later, "Created, and lost at the next start");
   assert.equal(status, 503);
   assert.ok(!existsSync(f.file));
+  await assert.rejects(f.start().unlock(passphrase));
 });
 
 test("6. A card with its date and code is refused too", () => {
@@ -426,7 +409,6 @@ test("7. An import says what it leaves out", () => {
     "Title,URL,Username,Password,Notes,OTPAuth\nExample,https://example.test,robin,synthetic-pass,,otpauth://totp/synthetic",
   );
   assert.equal(found.length, 1);
-  assert.match(JSON.stringify({ found, skipped }), /otp/i);
   assert.deepEqual([skipped[0].column, skipped[0].codes], ["OTPAuth", true]);
   assert.ok(!JSON.stringify(skipped).includes("totp/synthetic"));
 });

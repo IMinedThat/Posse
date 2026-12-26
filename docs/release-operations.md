@@ -59,7 +59,7 @@ Run `node lab/live.mjs --branches` and `node lab/live.mjs --stream-recovery` seq
 
 Use Python 3.9 or newer for release preparation. The source exporter builds fresh tar headers with neutral ownership, fixed timestamps and normalized executable modes. It checks the extracted tree for private files, links and home paths. Generate it twice and compare the SHA-256 values on the same toolchain. Do not distribute earlier review archives. The archive is a private review copy with draft notices. It does not change repository licensing or erase private Git history.
 
-The Mac packager stages Python with relocated configuration, removes builder caches and direct installation metadata, strips node-pty debug symbols and builds Rust outside the user's home. It compiles standard library bytecode with a neutral prefix and checked hashes to prevent child interpreters from modifying the app on launch. Modified Mach-O files receive local ad hoc signatures only. Before promotion and installer creation the privacy check scans staged files for the building user's home path, rejects escaping links and checks for regenerated caches. This cannot identify all personal content, especially historical names, older builder paths, pixels and other embedded metadata. A manual review remains necessary.
+The Mac packager builds Rust outside the user's home. Current bundles omit Python and local model weights. Modified Mach-O files receive local ad hoc signatures only. Before promotion and installer creation the privacy check scans staged files for the building user's home path, rejects escaping links and checks for regenerated caches. This cannot identify all personal content, especially historical names, older builder paths, pixels and other embedded metadata. A manual review remains necessary.
 
 The inventory now includes the optional engine lock and the local model Python environment. For missing short license fields, `deploy/release/license-texts.json` maps reviewed license file digests to identifiers. A changed text requires another review. The current review also identifies ptyprocess (ISC), resvg_py, socksio and tomli_w (MIT) from license text hashes. Missing license files still require review even when metadata declares a license. Earlier checks identified agent-client-protocol (Apache-2.0), Jinja2 and prompt_toolkit (BSD-3-Clause), markdown-it-py, mdurl and wcwidth (MIT), and pathspec (MPL-2.0). The model environment also includes safetensors (Apache-2.0). The Tokenizers wheel lacks its own license file. The pinned upstream text and exact wheel checks are described below. Review redistribution obligations alongside native binaries, bundled engine internals and model revisions before approving notices. A component list is only an input to that review.
 
@@ -73,10 +73,16 @@ Run the following from the repository root on the prepared build Mac. These comm
 
 ```sh
 res="build/current/Posse.app/Contents/Resources"
+node deploy/mac/rust-notices.mjs --verify "$res"
+cmp public/third-party/bloub.txt "$res/third-party/bloub.txt"
+```
+
+Only for historical bundles with Python and local inference, run these additional checks on the unsigned app. Set `res` to that bundle’s Resources directory.
+
+```sh
 python3 -I deploy/mac/models.py --verify "$res"
 python3 -I deploy/mac/python-notices.py --verify "$res"
 python3 -I lab/python-notices.py "$res"
-node deploy/mac/rust-notices.mjs --verify "$res"
 ```
 
 - The [0.5B](https://huggingface.co/mlx-community/Qwen2.5-0.5B-Instruct-4bit/tree/a5339a4131f135d0fdc6a5c8b5bbed2753bbe0f3) and [1.5B](https://huggingface.co/mlx-community/Qwen2.5-1.5B-Instruct-4bit/tree/8b403126fc14f14cfc99bb4cfa72ecbc129ea677) MLX revisions supply nine files each. The model manifest records SHA-256 after comparing the upstream LFS digests and Git blob IDs with local files. The packager rejects missing, additional and changed model files. This check covers the Mac snapshots only.

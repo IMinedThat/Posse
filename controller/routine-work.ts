@@ -18,7 +18,7 @@ export async function makeBrief(
   const counts = (
     await c.query(
       `SELECT
- (SELECT count(*) FROM routines WHERE conversation=$1 AND id<>$2 AND enabled AND due<now()+interval '24 hours') AS upcoming,
+ (SELECT count(*) FROM routines WHERE conversation=$1 AND id<>$2 AND enabled AND due>=now() AND due<now()+interval '24 hours') AS upcoming,
  (SELECT count(*) FROM inbox WHERE conversation=$1 AND decision='pending' AND kind='mail') AS mail,
  (SELECT count(*) FROM runs WHERE conversation=$1 AND status='error' AND changed>now()-interval '24 hours' AND side_id IS NULL AND round_id IS NULL AND NOT restricted) AS failed`,
       [bot, routine],

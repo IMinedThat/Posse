@@ -144,7 +144,7 @@ function open(url, signal, redirects = 0) {
         if (statusCode === 200) return ok(response);
         response.resume();
         if (statusCode >= 300 && statusCode < 400 && headers.location) {
-          if (redirects > 0)
+          if (redirects > 0 && URL.canParse(headers.location, url))
             return ok(
               open(new URL(headers.location, url), signal, redirects - 1),
             );

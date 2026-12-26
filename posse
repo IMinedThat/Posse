@@ -91,7 +91,6 @@ case "${1:-help}" in
   update)
     preflight
     maintenance_lock
-    . deploy/choices.sh
     update_engines
     image="posse-candidate:$project"
     PAI_IMAGE="$image" compose build controller

@@ -16,6 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:https";
+import { localhostCertificate } from "./testsB-tls.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -30,40 +31,30 @@ import {
   waiting,
 } from "../controller/update.mjs";
 
-if (!process.env.NODE_EXTRA_CA_CERTS) {
+if (process.env.POSSE_HTTPS_CHILD !== "1") {
   // Node only reads extra certificates as it starts.
   const dir = mkdtempSync(join(tmpdir(), "posse-tls-"));
   try {
-    const conf = join(dir, "tls.cnf");
-    writeFileSync(
-      conf,
-      "[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=IP:127.0.0.1\n",
-    );
-    const cert = join(dir, "tls.crt");
-    execFileSync(
-      "openssl",
-      [
-        ..."req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost".split(
-          " ",
-        ),
-        "-config",
-        conf,
-        "-keyout",
-        join(dir, "tls.key"),
-        "-out",
-        cert,
-      ],
-      { stdio: "pipe" },
-    );
+    const cert = localhostCertificate(dir);
     const { status } = spawnSync(process.execPath, [import.meta.filename], {
-      env: { ...process.env, NODE_EXTRA_CA_CERTS: cert, TLS_DIR: dir },
+      env: {
+        ...process.env,
+        POSSE_HTTPS_CHILD: "1",
+        NODE_EXTRA_CA_CERTS: cert,
+        TLS_DIR: dir,
+      },
       stdio: "inherit",
     });
     process.exitCode = status ?? 1;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-} else await rehearse(process.env.TLS_DIR);
+} else {
+  const { TLS_DIR, NODE_EXTRA_CA_CERTS } = process.env;
+  assert.ok(TLS_DIR, "Missing TLS_DIR for HTTPS fixture");
+  assert.equal(NODE_EXTRA_CA_CERTS, join(TLS_DIR, "tls.crt"));
+  await rehearse(TLS_DIR);
+}
 
 async function rehearse(tls) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "posse-feed-")));
@@ -75,7 +66,6 @@ async function rehearse(tls) {
   const folder = join(root, "updates");
   let feed, body, meta;
   let signer = keys,
-    change = {},
     mode;
   function make(path, build, id = "local.personalai.desktop") {
     const contents = join(path, "Contents");
@@ -158,13 +148,12 @@ async function rehearse(tls) {
       file: origin + "/files/Posse.dmg",
       size: dmg.length,
       sha256: createHash("sha256").update(dmg).digest("hex"),
-      ...change,
     };
   };
   const here = () => installed(join(app, "Contents/Resources/bin/node"));
   const get = async () => {
-    const { key } = here();
-    const found = await latest(here().feed, key, signal);
+    const { feed, key } = here();
+    const found = await latest(feed, key, signal);
     await prepare(await download(found, folder, signal), found, app);
   };
   const untouched = async (build) => {

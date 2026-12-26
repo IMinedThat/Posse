@@ -10,7 +10,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import http from "node:http";
 import net from "node:net";
 import { resolve } from "node:path";
-import EmbeddedPostgres from "embedded-postgres";
+import { callDatabase } from "./testsA-postgres.mjs";
 import { chromium } from "playwright";
 import {
   bench,
@@ -37,14 +37,6 @@ for (const name of [
 await import("./fixture-route.mjs");
 const { connection, owner, root } = await import("../controller/workspace.ts");
 assert.equal(root, resolve(".lab/test-" + process.env.TEST_RUN));
-const free = async () => {
-  const socket = net.createServer();
-  await new Promise((ok) => socket.listen(0, "127.0.0.1", ok));
-  const { port } = socket.address();
-  await new Promise((ok) => socket.close(ok));
-  return port;
-};
-connection.port = await free();
 // The controller thinks it is on its usual port. Nobody else notices.
 const usual = 4318;
 let port;
@@ -54,14 +46,6 @@ net.Server.prototype.listen = function (wanted, ...rest) {
   this.once("listening", () => (port = this.address().port));
   return listen.call(this, 0, ...rest);
 };
-const database = new EmbeddedPostgres({
-  ...connection,
-  databaseDir: root + "/postgres",
-  authMethod: "scram-sha-256",
-  postgresFlags: ["-h", "127.0.0.1", "-k", ""],
-  onLog: () => {},
-  onError: console.error,
-});
 const until = async (check, what, times = 200) => {
   for (let i = 0; i < times; i++) {
     const found = await check();
@@ -98,8 +82,7 @@ const request = (route, body) =>
   });
 
 let browser, pool;
-await database.initialise();
-await database.start();
+const database = await callDatabase(connection, root);
 try {
   ({ pool } = await import("../controller/database.ts"));
   await import("../controller/worker.ts");
@@ -381,7 +364,7 @@ try {
   await open.waitFor();
   assert.equal(await open.count(), 1);
   assert.ok(await open.getByRole("button", { name: "Discard" }).isVisible());
-  if (shots) await page.screenshot({ path: shots + "card.png" });
+  if (shots) await page.screenshot({ path: shots + "initial-card.png" });
   // Nobody typed any of this, so it doesn't look like that.
   assert.equal(
     await page
@@ -574,7 +557,13 @@ try {
     async () => (await drafts()).at(-1).args.subject === "Match",
     "the email after the call never came",
   );
-  await open.filter({ hasText: "Match" }).or(open.last()).last().waitFor();
+  await page.waitForFunction(
+    (subjects) =>
+      [...document.querySelectorAll(subjects)].some(
+        (input) => input.value === "Match" && input.checkVisibility(),
+      ),
+    '.change textarea[aria-label="Subject"]',
+  );
   if (shots) await page.screenshot({ path: shots + "after.png" });
   assert.deepEqual(problems, []);
   assert.equal(sent().length, 0, "something was sent");

@@ -5,17 +5,16 @@
 // ONLY=list,look runs some parts. SIDEBAR_SHOTS=<folder> also takes pictures.
 // On a Mac the webview of the app tries the list as well.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { openWebView, commands } from "./testsB-webview.mjs";
 import {
   cpSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { createInterface } from "node:readline";
+import { selected } from "./testsB-selection.mjs";
 import { chromium } from "playwright";
 import { bot, controllerSource, openPage, workspace } from "./mac-page.mjs";
 
@@ -71,7 +70,6 @@ const state = (more = {}) =>
     ...more,
   });
 
-const browser = await chromium.launch();
 const open = async (mock, options) => {
   const page = await openPage(browser, mock, options);
   await page.locator(".composer").waitFor();
@@ -105,9 +103,7 @@ const parts = {
   // The main bot's last words, and what must not be among them.
   async preview() {
     const mock = state();
-    mock.events.main.push(
-      ...talk("mail", 1, secret).map((r) => ({ ...r, seq: ++seq })),
-    );
+    mock.events.main.push(...talk("mail", 1, secret));
     mock.roster.bots[0].preview = "Inbox message";
     const page = await open(mock);
     await page.getByText(secret).waitFor();
@@ -809,45 +805,9 @@ async function webview() {
     window.$ = (s) => document.querySelector(s);
     window.at = (s) => { const { x, y, width, height } = $(s).getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2, left: x, width }; };
     window.point = (s, type, more) => $(s).dispatchEvent(new PointerEvent(type, { bubbles: !/enter|leave/.test(type), pointerType: "mouse", ...more }));`;
-    // From a file, scripts only run in place.
-    const html = readFileSync(dir + "/index.html", "utf8");
-    const script = html.match(/<script[^>]+src="([^"]+)"[^>]*><\/script>/);
-    const code = readFileSync(dir + script[1], "utf8");
     writeFileSync(dir + "/setup.js", setup);
-    writeFileSync(
-      dir + "/index.html",
-      html
-        .replace(
-          "<head>",
-          () =>
-            '<head><meta name="local-controller" content="3"><script src="setup.js"></script>',
-        )
-        .replace(script[0], "")
-        .replace(/(href|src)="\//g, '$1="./')
-        .replaceAll(" crossorigin", "")
-        .replace(
-          "</body>",
-          () =>
-            '<script type="module">' +
-            code.replaceAll("</script", "<\\/script") +
-            "</script></body>",
-        ),
-    );
-    execFileSync("swiftc", ["lab/mail-editor.swift", "-o", dir + "/webview"], {
-      stdio: ["ignore", "ignore", "inherit"],
-    });
-    child = spawn(dir + "/webview", [dir + "/index.html"], {
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    const lines = createInterface({ input: child.stdout })[
-      Symbol.asyncIterator
-    ]();
-    const ask = async (command) => {
-      child.stdin.write(JSON.stringify(command) + "\n");
-      const { value, error } = JSON.parse((await lines.next()).value);
-      if (error) throw Error(error);
-      return value;
-    };
+    child = openWebView(dir);
+    const ask = commands(child);
     const js = (code) => ask({ js: code });
     const heard = () => js("await wait(60)");
     const key = async (code, text, ...mods) => {
@@ -939,13 +899,12 @@ async function webview() {
   }
 }
 
-const only = process.env.ONLY?.split(",");
-const wanted = Object.entries(parts).filter(([n]) => !only || only.includes(n));
+if (process.platform === "darwin") parts.webview = webview;
+const wanted = selected(parts);
+const browser = await chromium.launch();
 // The gaze is timed, so it has the computer to itself.
 const timed = wanted.filter(([name]) => name === "gaze");
 const rest = wanted.filter(([name]) => name !== "gaze");
-if (process.platform === "darwin" && (!only || only.includes("webview")))
-  rest.push(["webview", webview]);
 let failed = 0;
 async function run([name, part]) {
   const began = Date.now();

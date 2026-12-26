@@ -224,7 +224,7 @@ function answering(
     system,
   ];
 }
-async function* rows(stream: NodeJS.ReadableStream) {
+export async function* rows(stream: NodeJS.ReadableStream) {
   for await (const line of createInterface({ input: stream }))
     try {
       yield JSON.parse(line);

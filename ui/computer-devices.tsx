@@ -29,6 +29,7 @@ export function PairedDevices({
     [rename, select] = useState(""),
     [draft, type] = useState("");
   const seq = useRef(0);
+  const refreshed = useRef(false);
   async function load(request: object = { op: "list" }, write = false) {
     const id = ++seq.current;
     if (write) wait(true);
@@ -54,6 +55,7 @@ export function PairedDevices({
       );
       fail("");
       if (write) {
+        refreshed.current = true;
         ask("");
         select("");
       }
@@ -65,8 +67,13 @@ export function PairedDevices({
     }
   }
   useEffect(() => {
-    if (!open || busy) return;
-    void load();
+    if (!open || busy) {
+      refreshed.current = false;
+      return;
+    }
+    // A successful write already fetched the list. Resume polling after it.
+    if (!refreshed.current) void load();
+    refreshed.current = false;
     const timer = setInterval(() => {
       if (!document.hidden) void load();
     }, 10000);

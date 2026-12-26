@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { readFileSync } from "node:fs";
-import { Client } from "pg";
+import { database } from "./design-fixture.mjs";
 export async function testRooms({ page, click, request, path, start, stop }) {
   const call = (op, body = {}) => request("/rooms", { op, ...body });
   const list = async () => (await call("list")).json();
@@ -148,13 +147,7 @@ export async function testRooms({ page, click, request, path, start, stop }) {
   await page.locator(".room-row", { hasText: "Weekend plans" }).click();
   await waitDone(3);
   assert.equal((await read()).length, 3);
-  const db = new Client({
-    user: "postgres",
-    host: "127.0.0.1",
-    port: process.env.NATIVE_SMOKE === "1" ? 55448 : 55443,
-    password: readFileSync(path + "password", "utf8"),
-  });
-  await db.connect();
+  const db = await database(path);
   try {
     const rows = (
       await db.query(

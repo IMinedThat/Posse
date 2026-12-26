@@ -19,9 +19,6 @@
 }
 [role="dialog"]:has(.preferences) > .close {
   position: absolute;
-  right: 13px;
-  top: 14px;
-  z-index: 1;
 }
 .preferences {
   display: grid;
@@ -54,7 +51,6 @@
   color: var(--ink-soft);
 }
 .preference-page {
-  padding: 24px 34px 32px;
   overflow: auto;
   min-width: 0;
   scrollbar-width: thin;
@@ -62,14 +58,8 @@
 .preference-page > h3 {
   display: flex;
   align-items: center;
-  margin: 1px 28px 30px 0;
-  font-weight: 550;
-  font-size: 18px;
-  letter-spacing: -0.4px;
 }
 [data-live] .preference-page h3 .settings-back:not(.close) {
-  margin: -6px 4px -6px -9px;
-  padding: 5px;
   background: none;
   border: 0;
 }
@@ -172,9 +162,6 @@
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 2px #0002;
-}
-.preference-page [aria-checked="true"] i {
-  background: #229b65 !important;
 }
 .preference-page [aria-checked="true"] i:before {
   transform: translateX(12px);
@@ -331,9 +318,6 @@
   .preferences nav button svg {
     display: none;
   }
-  .preference-page {
-    padding: 18px;
-  }
   .preference-page h3 {
     font-size: 16px;
     margin: 0 0 17px;
@@ -373,9 +357,6 @@
   background: var(--paper);
   margin: 8px 0;
 }
-:root:not([data-appearance="light"]) .preference-page {
-  --paper: #1b1b1b;
-}
 [data-live] .preference-group .setting-row,
 [data-live] .preference-group .organize,
 [data-live] .preference-group button.setting-row:not(.close),
@@ -409,9 +390,7 @@
 }
 [data-live] .preference-group .appearance label span {
   flex-direction: row;
-  min-height: 30px;
   border: none;
-  padding: 6px 9px;
   font-size: 13px;
   gap: 6px;
 }
@@ -420,9 +399,7 @@
   height: 14px;
 }
 [data-live] .preference-group .appearance input:checked + span {
-  color: var(--ink, #fff);
   background: var(--selected, #383838);
-  box-shadow: 0 0 0 1px var(--line, #ffffff12);
 }
 [data-live] .preference-group .starter-setting {
   display: flex;
@@ -541,8 +518,6 @@
 .settings-identity .display-name b {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
   border-radius: 50%;
   color: var(--ink);
   background: color-mix(in srgb, #518cf2 22%, transparent);
@@ -797,9 +772,6 @@
   color: var(--ink-soft);
 }
 /* One track with the choice raised in it. */
-[data-live] .preference-group .appearance label {
-  margin: 0;
-}
 [data-live] .preference-group .appearance label span {
   min-height: 28px;
   padding: 3px 10px;

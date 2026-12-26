@@ -84,7 +84,11 @@ async function open(browser, apps, name, options) {
   await dialog.getByRole("button", { name: /^Connected apps/ }).click();
   await dialog.getByRole("button", { name: new RegExp("^" + name) }).click();
   await dialog.getByRole("heading", { name, exact: true }).waitFor();
-  return { page, dialog };
+  const card = (legend) =>
+    dialog.locator("fieldset", {
+      has: page.locator("legend", { hasText: legend }),
+    });
+  return { page, dialog, card };
 }
 // What looking at it asked the controller for.
 const asked = (page) =>
@@ -118,11 +122,7 @@ const shot = async (dialog, name) => {
 };
 
 async function mailboxes(browser, options, name) {
-  const { page, dialog } = await open(browser, connected, "Gmail", options);
-  const card = (legend) =>
-    dialog.locator("fieldset", {
-      has: page.locator("legend", { hasText: legend }),
-    });
+  const { page, dialog, card } = await open(browser, connected, "Gmail", options);
   const work = card("Work · Connected");
   // The name, the address and how it stands, in one place.
   assert.match(
@@ -229,9 +229,8 @@ async function setup(browser, options, name) {
   const { page, dialog } = await open(browser, empty, "Gmail", options);
   await dialog.getByRole("button", { name: "Sign in with Composio" }).waitFor();
   const text = clean(await dialog.locator(".app-panel").innerText());
-  assert.ok(
-    text.indexOf("Data and cost") < text.indexOf("Sign in with Composio"),
-  );
+  const terms = text.indexOf("Data and cost");
+  assert.ok(terms >= 0 && terms < text.indexOf("Sign in with Composio"));
   for (const said of [
     "Your own Composio For You account.",
     "a personal key that can reach all your Composio projects.",
@@ -294,16 +293,12 @@ async function troubles(browser, options, name) {
     ],
     grants: [grant("asks", "ask", "less"), grant("scout", "read", "over")],
   };
-  const { page, dialog } = await open(
+  const { page, dialog, card } = await open(
     browser,
     apps,
     "Google Calendar",
     options,
   );
-  const card = (legend) =>
-    dialog.locator("fieldset", {
-      has: page.locator("legend", { hasText: legend }),
-    });
   const says = async (part) => clean(await part.innerText());
   const button = (part, name) =>
     part.getByRole("button", { name, exact: true });

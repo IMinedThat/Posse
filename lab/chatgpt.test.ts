@@ -341,9 +341,10 @@ test("replies stream from the plan, and its limits are explained", async () => {
   }
 });
 
-test("a reply that takes too long says so, also while it uses a tool", async () => {
+test("a reply that takes too long says so, also while it uses a tool", async (t) => {
   // Keeps the check going. A limit alone doesn't.
   const awake = setInterval(() => {}, 50);
+  t.after(() => clearInterval(awake));
   const why = (extras: Extras) =>
     turn({ within: 60, ...extras }).then(
       () => assert.fail("it answered"),
@@ -393,7 +394,6 @@ test("a reply that takes too long says so, also while it uses a tool", async () 
   ];
   assert.equal(await why({ tools }), "time");
   assert.equal(asked, 1);
-  clearInterval(awake);
 });
 
 test("a reply can search, look things up and do without", async () => {

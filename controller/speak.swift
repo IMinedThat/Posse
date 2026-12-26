@@ -3,8 +3,6 @@
 import AVFoundation
 import Foundation
 
-func stop(_ code: Int32) -> Never { exit(code) }
-
 struct Voice: Encodable {
     let id: String
     let name: String
@@ -56,16 +54,16 @@ func wav(_ samples: Data, rate: Int) -> Data {
 }
 
 let words = CommandLine.arguments
-guard words.count >= 2 else { stop(2) }
+guard words.count >= 2 else { exit(2) }
 if words[1] == "--list" {
-    guard words.count == 3, let json = try? JSONEncoder().encode(list(words[2])) else { stop(2) }
+    guard words.count == 3, let json = try? JSONEncoder().encode(list(words[2])) else { exit(2) }
     FileHandle.standardOutput.write(json)
-    stop(0)
+    exit(0)
 }
 guard let voice = AVSpeechSynthesisVoice(identifier: words[1]),
     let text = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8),
     !text.isEmpty
-else { stop(2) }
+else { exit(2) }
 let line = AVSpeechUtterance(string: text)
 line.voice = voice
 let reader = AVSpeechSynthesizer()
@@ -74,9 +72,9 @@ var rate = 0
 reader.write(line) { buffer in
     guard let part = buffer as? AVAudioPCMBuffer else { return }
     if part.frameLength == 0 {
-        guard !samples.isEmpty else { stop(1) }
+        guard !samples.isEmpty else { exit(1) }
         FileHandle.standardOutput.write(wav(samples, rate: rate))
-        stop(0)
+        exit(0)
     }
     rate = Int(part.format.sampleRate)
     for i in 0..<Int(part.frameLength) {
@@ -86,10 +84,10 @@ reader.write(line) { buffer in
         } else if let whole = part.int16ChannelData {
             x = whole[0][i]
         } else {
-            stop(1)
+            exit(1)
         }
         withUnsafeBytes(of: x.littleEndian) { samples.append(contentsOf: $0) }
     }
 }
 RunLoop.main.run(until: Date().addingTimeInterval(25))
-stop(1)
+exit(1)

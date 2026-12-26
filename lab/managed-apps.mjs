@@ -204,16 +204,11 @@ export function bench({ page, request, path, fixture, name }) {
       const next = typeof step === "function" ? await step(body) : step;
       return next ? [next].flat() : [{ text: "All done." }];
     };
-    const [{ revision } = {}] = await query(
-      path,
-      "SELECT revision FROM conversations WHERE id='scout'",
-    ).catch(() => []);
     const id = crypto.randomUUID();
     const sent = await request("/send?conversation=scout", {
       id,
       text: words,
       generation,
-      ...(revision !== undefined && { revision }),
     });
     assert.equal(sent.status, 202, await sent.text());
     const turn = follow(id);

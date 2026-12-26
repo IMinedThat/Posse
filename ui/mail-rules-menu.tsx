@@ -47,7 +47,8 @@ export function MailRulesMenu({
     if (back) button.current?.focus({ preventScroll: true });
   };
   const items = () => [
-    ...(box.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []),
+    // Also include the retry button beside the menu after a failed lookup.
+    ...(box.current?.querySelectorAll<HTMLElement>("button") ?? []),
   ];
   // Beside the button, above it if there is no room below, and never outside.
   useLayoutEffect(() => {
@@ -275,7 +276,14 @@ export function MailRulesMenu({
         </small>
       )}
       {issue && !view && (
-        <button type="button" onClick={() => void load()}>
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={() => {
+            box.current?.focus({ preventScroll: true });
+            void load();
+          }}
+        >
           Try again
         </button>
       )}

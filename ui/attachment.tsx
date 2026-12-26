@@ -252,14 +252,19 @@ export function Documents({
   const [selected, open] = useState("");
   const [query, search] = useState("");
   const [files, set] = useState<Pick<FileDraft, "id" | "name">[]>([]),
+    [listFailed, setListFailed] = useState(false),
     [error, fail] = useState("");
   useEffect(() => {
     let active = true;
     api("documents", bot, { op: "list", query })
       .then((r) => {
-        if (active) set(r.files);
+        if (!active) return;
+        setListFailed(false);
+        set(r.files);
       })
-      .catch(() => fail("Couldn’t load originals."));
+      .catch(() => {
+        if (active) setListFailed(true);
+      });
     return () => {
       active = false;
     };
@@ -284,16 +289,14 @@ export function Documents({
       {(!!files.length || !!query) && (
         <>
           <h5>Attachments</h5>
-          {(files.length > 0 || query) && (
-            <input
-              type="search"
-              aria-label="Find attachment"
-              placeholder="Find by name or contents"
-              maxLength={180}
-              value={query}
-              onChange={(e) => search(e.target.value)}
-            />
-          )}
+          <input
+            type="search"
+            aria-label="Find attachment"
+            placeholder="Find by name or contents"
+            maxLength={180}
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
           {!files.length && <small>No matching files.</small>}
           <div className="block">
             {files.map((f) => (
@@ -323,6 +326,7 @@ export function Documents({
           </div>
         </>
       )}
+      {listFailed && <small>Couldn’t load originals.</small>}
       {error && <small>{error}</small>}
     </>
   );

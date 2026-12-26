@@ -13,7 +13,7 @@ import {
   Monitor,
 } from "lucide-react";
 import { ReplyBubble } from "./chat.tsx";
-import { CallCard, type Spoken } from "./call-card.tsx";
+import { CallCard } from "./call-card.tsx";
 import { outcome } from "../controller/cadence.ts";
 import {
   describe,
@@ -111,8 +111,6 @@ export function useChat(
   const [acknowledging, acknowledge] = useState<string>();
   const [stopId, stopping] = useState<string>();
   const activeStop = useRef<string>(undefined);
-  const [refreshing, refresh] = useState(false);
-  const [catalogMessage, setCatalogMessage] = useState("");
   const scope = "?conversation=" + conversation;
   const [online, connect] = useState(false),
     // Caught up at least once since this chat was opened.
@@ -146,7 +144,6 @@ export function useChat(
     missed.current.delete(conversation);
     posting.current++;
     pending(false);
-    setCatalogMessage("");
   }
   useEffect(() => {
     if (conversation)
@@ -408,8 +405,6 @@ export function useChat(
     }
   }, [last?.id, last?.status, stopId]);
   async function discover() {
-    refresh(true);
-    setCatalogMessage("");
     try {
       const result = await fetch("/models" + scope, { headers });
       if (!result.ok) throw Error();
@@ -417,13 +412,8 @@ export function useChat(
       set((old) =>
         old.profile ? { ...old, profile: { ...old.profile, options } } : old,
       );
-      setCatalogMessage(
-        options.filter((m) => m.installed).length + " installed",
-      );
     } catch {
-      setCatalogMessage("Couldn’t refresh models. Check the local connection.");
-    } finally {
-      refresh(false);
+      // Keep the last known models while offline.
     }
   }
   async function post(
@@ -539,8 +529,6 @@ export function useChat(
     alert,
     notify,
     discover,
-    refreshing,
-    catalogMessage,
     remote: profile?.remote,
     effort: thinking.effort ?? "",
     cyber: thinking.cyber ?? "",

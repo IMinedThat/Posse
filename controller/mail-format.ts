@@ -118,7 +118,6 @@ function inline(text: string, marks: Part = { text: "" }): Part[] {
         if (
           run >= sign.length &&
           !other &&
-          at > from - 1 &&
           /\S/.test(text[i - 1]) &&
           (sign === "**" || sign === "~~" || !word.test(text[i + run] ?? ""))
         )
@@ -148,9 +147,7 @@ function inline(text: string, marks: Part = { text: "" }): Part[] {
     const found = to && link.exec(text.slice(i));
     if (found) {
       flush();
-      parts.push(
-        ...inline(found[1], { ...marks, href: found[2] }).filter((p) => p.text),
-      );
+      parts.push(...inline(found[1], { ...marks, href: found[2] }));
       i += found[0].length;
       continue;
     }
@@ -459,12 +456,16 @@ export function looks(body: string) {
       .slice(0, 5)
       .join(", ");
   const items = lines.filter((l) => l.kind !== "text").length;
+  const bold = of("bold"),
+    italic = of("italic"),
+    strike = of("strike"),
+    count = links(lines).length;
   const has = [
-    of("bold") && "bold: " + of("bold"),
-    of("italic") && "italic: " + of("italic"),
-    of("strike") && "struck through: " + of("strike"),
+    bold && "bold: " + bold,
+    italic && "italic: " + italic,
+    strike && "struck through: " + strike,
     items && `list items: ${items}`,
-    links(lines).length && `links behind words: ${links(lines).length}`,
+    count && `links behind words: ${count}`,
   ].filter(Boolean);
   const text = plain(lines);
   const literally = [

@@ -1,11 +1,10 @@
 import type { AppAction } from "./app-actions.ts";
 import { isAddress, isSelf } from "./app-actions.ts";
-import { apps } from "./app-catalog.ts";
 import * as mail from "./call-mail.ts";
 import * as rules from "./call-rules.ts";
 import type { Wish } from "./call-mail.ts";
 import { pool } from "./database.ts";
-import { boxes, email, type Draft } from "./drafts.ts";
+import { boxes, draftActions, email, type Draft } from "./drafts.ts";
 import * as mailRules from "./mail-permission-store.ts";
 import { people } from "./recipients.ts";
 import { stepped, type Step } from "./steps.ts";
@@ -58,9 +57,6 @@ type Kind = {
   outcome: (run: string, label: string, again: boolean) => Promise<Outcome>;
 };
 
-const actions = [email, ...apps.flatMap((app) => app.actions)].filter(
-  (t) => t.draft,
-);
 type Card = Pick<Draft, "state" | "args"> & {
   action: AppAction;
   step?: Step;
@@ -78,7 +74,7 @@ const stepsOf = async (run: string) =>
 // What the bot waits for a yes to, on screen.
 export const needsOk = async (run: string) =>
   (await stepsOf(run)).find((step) => step.state === "asks" && step.ask);
-const wroteIn = async (run: string) =>
+export const wroteIn = async (run: string) =>
   (
     await pool.query(
       "SELECT coalesce(string_agg(value,'' ORDER BY seq),'') AS text FROM events WHERE run=$1 AND kind='text'",
@@ -93,7 +89,7 @@ async function cards(run: string): Promise<Card[]> {
   if (!rows.length) return [];
   const steps = await stepsOf(run);
   return rows.flatMap(({ step, state, args, action: slug }) => {
-    const action = actions.find((t) => t.slug === slug);
+    const action = draftActions.find((t) => t.slug === slug);
     return action
       ? [{ state, args, action, step: steps.find((s) => s.n === step) }]
       : [];
@@ -137,21 +133,22 @@ async function mailOutcome(
   again: boolean,
 ): Promise<Outcome> {
   const all = await cards(run);
+  if (all.length) return mailCards(all, name, again);
+  const said = await wroteIn(run);
+  const none = `There’s no card for the ${name} yet. I answered in the chat instead.`;
+  const words = spoken(said);
+  const short = !!words && words.length <= 240 && !/\n/.test(words);
+  return {
+    news: short ? words : none,
+    stands: none,
+    waits: false,
+    asks: short && /\?["”’)]?$/.test(words),
+  };
+}
+function mailCards(all: Card[], name: string, again: boolean): Outcome {
   // An older version isn't news anymore. The one that replaced it is.
   const now = all.filter((c) => c.state !== "replaced");
   const open = now.filter((c) => c.state === "open");
-  if (!all.length) {
-    const said = await wroteIn(run);
-    const none = `There’s no card for the ${name} yet. I answered in the chat instead.`;
-    const words = spoken(said);
-    const short = !!words && words.length <= 240 && !/\n/.test(words);
-    return {
-      news: short ? words : none,
-      stands: none,
-      waits: false,
-      asks: short && /\?["”’)]?$/.test(words),
-    };
-  }
   if (!now.length) return { news: "", stands: "", waits: false };
   if (!open.length) {
     const stands = now
@@ -201,7 +198,8 @@ async function taskOutcome(
   again: boolean,
 ): Promise<Outcome> {
   // It can end in an email as well.
-  if ((await cards(run)).length) return mailOutcome(run, "email", again);
+  const all = await cards(run);
+  if (all.length) return mailCards(all, "email", again);
   const said = await wroteIn(run);
   const { prompt = "", aloud = false } =
     (await pool.query("SELECT prompt,aloud FROM call_jobs WHERE id=$1", [run]))

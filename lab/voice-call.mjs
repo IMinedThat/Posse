@@ -217,9 +217,10 @@ export async function voiceCall({ page, path, request, leaving }) {
       path,
       "UPDATE bots SET auth='chatgpt',remote_model='gpt-test' WHERE name='Writer'",
     );
-    await button("Transcript").click();
     await hear(["Write a short poem about the sea."]);
+    await written(/poem/i);
     await status("Listening");
+    await button("Transcript").click();
     assert.equal(
       await call.getByRole("button", { name: "Send", exact: true }).count(),
       0,
@@ -301,7 +302,6 @@ export async function voiceCall({ page, path, request, leaving }) {
   await button("Retry voices").click();
   await page.getByLabel("Speed", { exact: true }).selectOption("1.2");
   await page.waitForTimeout(400);
-  await page.screenshot({ path: out + "settings.png" });
   const picker = page.getByLabel("Voice for this bot");
   await picker.getByRole("radio", { name: /^Daniel/ }).click();
   await page.waitForTimeout(400);
@@ -438,7 +438,6 @@ export async function voiceCall({ page, path, request, leaving }) {
     .getByText(/landlord|heating/i)
     .first()
     .waitFor({ timeout: 40000 });
-  await turns.last().locator(".reply").first().waitFor({ timeout: 40000 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: out + "after.png" });
   assert.equal(await turns.count(), before + 5);

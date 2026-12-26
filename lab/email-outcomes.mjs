@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { query } from "./engine.mjs";
 import { bench, offered, until } from "./managed-apps.mjs";
+import { scoutTurns } from "./testsA-companion.mjs";
 
 // After a card said “Sent”, the last thing in the chat was still what the bot
 // had said about the draft. Now the chat says what went out, once the service
@@ -184,9 +185,7 @@ export async function emailOutcomes({
   await turn.change.getByRole("button", { name: "Sign in to Gmail" }).click();
   await until(() => newest()[0] !== remote, "no new sign-in");
   Object.assign(newest()[1], { owner: "sam@work.test", status: "ACTIVE" });
-  const again = turn.change.getByRole("button", { name: "Send", exact: true });
-  await again.waitFor();
-  await again.click();
+  await press(turn.change, "Send");
   await tells(turn, gone);
   assert.equal(sent().length, before + 1);
 
@@ -256,20 +255,8 @@ export async function emailOutcomes({
 
   // A paired phone reads the same words.
   provider.run = () => ({ id: "sent" });
-  const { code } = await (
-    await request("/routines?conversation=scout", { op: "invite" })
-  ).json();
-  const phone = async (route, pass) =>
-    (
-      await fetch(origin + route, {
-        method: "POST",
-        headers: { authorization: "Bearer " + pass },
-        body: "{}",
-      })
-    ).json();
-  const { token } = await phone("/pair", code);
-  const { turns } = await phone("/companion?conversation=scout", token);
-  const feed = turns.find((t) => t.id === older.id);
+  const readTurns = await scoutTurns(request, origin);
+  const feed = (await readTurns()).find((t) => t.id === older.id);
   assert.equal(feed.reply, "All done.\n\n" + gone);
   assert.ok(!("steps" in feed));
 

@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { fixture, keychain } from "./personal-vault-fixture.mjs";
+import { requests, fixture, keychain } from "./personal-vault-fixture.mjs";
 import { keep } from "../controller/keychain.ts";
 import { replaceFile } from "../controller/safe-file.ts";
 import { sealed } from "../controller/sealed.ts";
@@ -34,23 +34,19 @@ const login = {
 function begin(t) {
   const f = fixture();
   t.after(f.close);
-  const ask = async (op, more = {}, status = 200) => {
-    const r = await f.call({ op, ...more });
-    assert.equal(r.status, status, op + ": " + JSON.stringify(r.body));
-    return r.body;
-  };
+  const ask = requests(f);
   return { ...f, ask };
 }
 const password = async (vault, entry) => vault.reveal(entry.id, "password");
 const head = (file) => JSON.parse(readFileSync(file, "utf8").split("\n")[0]);
 
 // Exactly what controller/personal-vault.ts wrote before 26 December 2026.
-function former(v, { grants = [], phrase = passphrase } = {}) {
+function former(v, { grants = [] } = {}) {
   const key = randomBytes(32);
   mkdirSync(v.keyFile("").slice(0, -1), { recursive: true });
   writeFileSync(v.keyFile("personal-vault"), key.toString("hex"));
   const salt = randomBytes(16);
-  const hash = scryptSync(phrase, salt, 32, {
+  const hash = scryptSync(passphrase, salt, 32, {
     N: 65536,
     maxmem: 128 * 1024 * 1024,
   });
@@ -117,18 +113,17 @@ test("An earlier vault moves to the new protection", mac, async (t) => {
 test("A move that can’t be proven leaves the earlier vault", mac, async (t) => {
   const v = begin(t);
   const before = former(v);
-  const works = keychain;
   // Says yes to a new key and keeps nothing.
-  v.become(works.replace("read -r line", "read -r line; exit 0"));
+  v.become(keychain.replace("read -r line", "read -r line; exit 0"));
   await v.ask("unlock", { passphrase }, 503);
   assert.deepEqual(readFileSync(v.file), before);
   assert.ok(v.vault.state().locked);
   // Refuses new keys altogether.
-  v.become(works.replace("read -r line", "exit 51"));
+  v.become(keychain.replace("read -r line", "exit 51"));
   await v.ask("unlock", { passphrase }, 503);
   assert.deepEqual(readFileSync(v.file), before);
   // No room for a new file.
-  v.become(works);
+  v.become(keychain);
   mkdirSync(v.file + ".tmp");
   await v.ask("unlock", { passphrase }, 503);
   assert.deepEqual(readFileSync(v.file), before);
@@ -250,9 +245,8 @@ test("A power cut halfway loses access and no entry", mac, async (t) => {
 test("Locking during a save keeps all of it or none", mac, async (t) => {
   // Whatever moment these hit, nothing from before may be lost or half there.
   for (const moment of [0, 4, 10, 16, 20, 26, 36]) {
-    const f = fixture();
-    t.after(f.close);
-    const ask = async (op, more) => (await f.call({ op, ...more })).body;
+    const f = begin(t);
+    const { ask } = f;
     await ask("setup", { passphrase });
     const { entries } = await ask("add", {
       kind: "login",
@@ -386,8 +380,8 @@ test(
     await v.ask("backup", { before: "wrong synthetic one" }, 403);
     const { file, code } = (await v.ask("backup", { before: passphrase }))
       .backup;
-    for (const part of [secret, "robin", "Example", "one", code])
-      assert.ok(!file.includes(part) || part === "one");
+    for (const part of [secret, "robin", "Example", code])
+      assert.ok(!file.includes(part));
     assert.match(code, /^(?:[0-9A-Z]{4}-){7}[0-9A-Z]{4}$/);
     // Another Mac: another keychain and another vault.
     const other = begin(t);

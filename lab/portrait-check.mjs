@@ -65,13 +65,10 @@ export async function checkPortrait(page, selector, out) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.waitForTimeout(120);
   const still = await face.innerHTML();
-  await page.mouse.move(2, 2);
-  await page.waitForTimeout(320);
-  assert.equal(
-    (await face.innerHTML()) === still,
-    true,
-    "reduced motion is static",
-  );
+  for (const x of [-extent, extent]) {
+    await gaze(x, 0);
+    assert.equal(await face.innerHTML(), still, "reduced motion is static");
+  }
   await page.emulateMedia({ reducedMotion: "no-preference" });
 }
 

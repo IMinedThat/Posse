@@ -4,44 +4,22 @@
 // Usage: node lab/mail-rules-menu.mjs
 // MAIL_SHOTS=<folder> also takes pictures.
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright";
-import { build } from "vite";
+import { buildMail } from "./mail-window.mjs";
 
 const dir = mkdtempSync(tmpdir() + "/mail-rules-");
 let browser;
 try {
-  await build({
-    configFile: false,
-    publicDir: false,
-    logLevel: "error",
-    define: { "process.env.NODE_ENV": '"production"' },
-    build: {
-      outDir: dir,
-      emptyOutDir: false,
-      cssCodeSplit: false,
-      rollupOptions: {
-        input: "lab/mail-rules-page.tsx",
-        output: {
-          format: "iife",
-          entryFileNames: "page.js",
-          assetFileNames: "page[extname]",
-        },
-      },
-    },
-  });
-  writeFileSync(
-    dir + "/index.html",
-    `<!doctype html><html lang="en" data-appearance="dark"><meta charset="utf-8"><link rel="stylesheet" href="page.css"><body><div id="root"></div><script src="page.js"></script></body></html>`,
-  );
+  const file = await buildMail(dir, "lab/mail-rules-page.tsx");
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 760, height: 800 } });
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(pathToFileURL(dir + "/index.html").href);
+  await page.goto(pathToFileURL(file).href);
   const shot = async (what) => {
     const out = process.env.MAIL_SHOTS;
     if (out) await page.screenshot({ path: `${out}/rules-${what}.png` });

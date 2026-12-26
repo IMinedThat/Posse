@@ -51,14 +51,24 @@ test("only a whole line is returned to", () => {
   ])
     assert.equal(readPlace(JSON.stringify(wrong)), undefined);
 });
-test("the last line is written, and an ended one is removed", () => {
+test("the last line is written, and an ended one is removed", (t) => {
   const store = disk();
+  const old = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: store,
+  });
+  t.after(() => {
+    flushPlaces(store);
+    if (old) Object.defineProperty(globalThis, "localStorage", old);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  });
   const at = (top: number) => ({ turn: "turn-a", offset: -1, top });
   keepPlace("w.scout", at(1));
   keepPlace("w.scout", at(2));
   keepPlace("w.main", at(3));
   assert.equal(store.kept.size, 0);
-  flushPlaces(store);
+  flushPlaces();
   assert.deepEqual(lastPlace("w.scout", store), at(2));
   assert.deepEqual(lastPlace("w.main", store), at(3));
   assert.equal(lastPlace("other.main", store), undefined);

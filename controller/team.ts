@@ -70,7 +70,7 @@ async function lockMembers(c: PoolClient, members: string[]) {
 async function statuses(c: PoolClient, p: Plan) {
   const results = await c.query(
     `SELECT id,status,(SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text') AS reply FROM runs r WHERE id=ANY($1::uuid[])`,
-    [p.steps.map((s) => s.run ?? s.parent).filter(Boolean)],
+    [p.steps.map((s) => s.run).filter(Boolean)],
   );
   return p.steps.map((s) => results.rows.find((row) => row.id === s.run));
 }

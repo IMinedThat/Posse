@@ -3,7 +3,6 @@ import { hermesBinary } from "./hermes.ts";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
-  existsSync,
   mkdirSync,
   writeFileSync,
   accessSync,

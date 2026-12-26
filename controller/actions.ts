@@ -140,8 +140,7 @@ export function propose(
     if (!prior.prompt) {
       if (asking.test(s) && !orders.test(rest)) return;
     } else if (!said || (rest && !orders.test(rest))) return;
-    if (prior.prompt && !rest) found.text = "";
-    else if (prior.prompt) found.text = rest;
+    if (prior.prompt) found.text = rest;
   }
   // A new day replaces the old one, and a new time leaves it alone.
   const moved = !!(found.days || found.start || found.tomorrow);
@@ -308,20 +307,9 @@ export function movePreview(
 ) {
   if (!request) return;
   if (r.minutes && request.except !== -1) return;
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: r.zone,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    })
-      .formatToParts(now)
-      .map((p) => [p.type, p.value]),
-  );
-  const today = parts.year + "-" + parts.month + "-" + parts.day;
+  const current = wallNow(now, r.zone);
+  const minute = new Date(current).toISOString().slice(0, 16);
+  const today = minute.slice(0, 10);
   const tomorrow = new Date(Date.parse(today + "T00:00Z") + 86400000)
     .toISOString()
     .slice(0, 10);
@@ -344,8 +332,7 @@ export function movePreview(
     // Advance on the original wall-time grid even when the period isn't a divisor of a day.
     const start = Date.parse(r.wall.slice(0, 16) + "Z"),
       period = r.minutes * 60000;
-    let limit =
-      Date.parse(today + "T" + parts.hour + ":" + parts.minute + "Z") + 60000;
+    let limit = current + 60000;
     for (let i = 0; i <= exceptions.length; i++) {
       const t =
         start + Math.max(0, Math.ceil((limit - start) / period)) * period;
@@ -370,7 +357,7 @@ export function movePreview(
     if (
       (days && !days.includes(date.getUTCDay())) ||
       exceptions.includes(day) ||
-      wall <= today + "T" + parts.hour + ":" + parts.minute
+      wall <= minute
     )
       continue;
     return {

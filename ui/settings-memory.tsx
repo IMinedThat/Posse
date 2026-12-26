@@ -125,12 +125,11 @@ function MemoryEditor({ bot, name }: { bot: string; name: string }) {
             const remaining = lines
               .filter((x) => !choices.some((v) => line(label, v) === x))
               .join("\n");
-            update(
-              append(
-                remaining,
-                e.target.value ? line(label, e.target.value) : "",
-              ),
-            );
+            const preference = e.target.value
+              ? line(label, e.target.value)
+              : "";
+            update(append(remaining, preference));
+            preview(review?.filter((note) => note !== preference));
           }}
         >
           <option value="">No preference</option>

@@ -289,7 +289,7 @@ function distribution() {
 }
 function About() {
   const [licenses, set] = useState("");
-  const { info } = useUpdates();
+  const updates = useUpdates();
   return (
     <>
       <div className="preference-group">
@@ -298,10 +298,10 @@ function About() {
           <small>Version {__ANY_BOT_VERSION__}</small>
         </div>
       </div>
-      {info?.available ? (
-        <UpdateSettings />
+      {updates.info?.available ? (
+        <UpdateSettings updates={updates} />
       ) : (
-        <small>{info && distribution()}</small>
+        <small>{updates.info && distribution()}</small>
       )}
       <details
         className="notices"

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   routineRequest,
@@ -51,8 +51,6 @@ try {
   const database = await import("../controller/database.ts");
   stop = database.stop;
   const { pool } = database;
-  if (!(await pool.query("SELECT FROM migrations WHERE version=66")).rowCount)
-    await pool.query(readFileSync("controller/migrations/066.sql", "utf8"));
   const { manage, tick } = await import("../controller/routines.ts");
   const { incoming, automate } = await import("../controller/automation.ts");
   const request = (input) => manage("main", input);

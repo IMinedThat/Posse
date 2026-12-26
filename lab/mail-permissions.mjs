@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { apps as catalog } from "../controller/app-catalog.ts";
 import { query } from "./engine.mjs";
 import { bench, offered, results, until } from "./managed-apps.mjs";
 
@@ -156,7 +155,7 @@ export async function emailRules({
         ('scout',gen_random_uuid(),'Weekly note','Email Ana the weekly note','UTC',(now() AT TIME ZONE 'UTC')::date+time '09:00',true,true,now()-interval '1 second')`,
     );
   const ran = async (n) => {
-    const found = await until(async () => {
+    await until(async () => {
       const all = await query(
         path,
         "SELECT r.id FROM runs r JOIN deliveries d ON d.run=r.id WHERE r.status='done' AND r.conversation='scout'",
@@ -164,7 +163,6 @@ export async function emailRules({
       return all.length === n && all;
     }, "the schedule didn't run");
     await query(path, "DELETE FROM routines");
-    return found;
   };
   await schedule();
   await ran(1);
@@ -205,7 +203,8 @@ export async function emailRules({
   await shot("refused");
   // The arrow beside Send has the same rules, once the card shows it.
   const arrow = turn.change.getByRole("button", { name: "Email rules" });
-  if (await arrow.count()) {
+  await arrow.waitFor();
+  {
     await arrow.click();
     const trust = page.getByRole("menuitemcheckbox", {
       name: /^Trust leo@example.test/,
@@ -430,12 +429,8 @@ export async function emailRules({
     "Answers, the Drafts folder and manual actions kept to the rules",
   );
 
-  // Copies, once a mailbox has boxes for them. One blocked person in Bcc stops
-  // the whole email, and nobody is left out quietly.
-  const letter = catalog
-    .flatMap((app) => app.actions)
-    .find((action) => action.slug === "GMAIL_SEND_EMAIL");
-  if (letter.fields.bcc) {
+  // One blocked person in Cc or Bcc stops the whole email.
+  {
     for (const more of [
       { to: "leo@example.test", bcc: "ana@example.test" },
       { to: "leo@example.test, ana@example.test" },

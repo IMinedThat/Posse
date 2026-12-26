@@ -238,27 +238,7 @@ try {
   beforeRosterUpgrade(root);
   await exercise(false, async (c) => {
     await c.query("BEGIN");
-    await c.query(migration(22));
-    await c.query(migration(23));
-    await c.query(migration(24));
-    await c.query(migration(25));
-    await c.query(migration(26));
-    await c.query(migration(27));
-    await c.query(migration(28));
-    await c.query(migration(29));
-    await c.query(migration(30));
-    await c.query(migration(31));
-    await c.query(migration(32));
-    await c.query(migration(33));
-    await c.query(migration(34));
-    await c.query(migration(35));
-    await c.query(migration(36));
-    await c.query(migration(37));
-    await c.query(migration(38));
-    await c.query(migration(39));
-    await c.query(migration(40));
-    await c.query(migration(41));
-    await c.query(migration(42));
+    for (let n = 22; n <= 42; n++) await c.query(migration(n));
     assert.equal(
       (
         await c.query(

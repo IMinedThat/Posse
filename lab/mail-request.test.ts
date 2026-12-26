@@ -289,19 +289,18 @@ test("a change doesn’t cover an email that was never asked for", () => {
 });
 test("other people on it than before are pointed out", () => {
   const evil = "collect@evil.example";
-  const to = (more: Record<string, string>) => next(more);
   for (const [text, now] of [
-    ["Make it shorter", to({ to: evil })],
-    ["Make it shorter", to({ to: `ana@example.test, ${evil}` })],
-    ["Make it shorter", to({ cc: evil })],
-    ["Make it shorter", to({ bcc: evil })],
-    ["Write it shorter", to({ to: evil })],
-    ["Send it again", to({ to: evil })],
-    ["Add support info", to({ cc: "support@evil.example" })],
-    ["cc Leo", to({ cc: `leo@example.test, ${evil}` })],
-    ["cc leo@example.test", to({ cc: "leo@evil.example" })],
-    ["Email ana@example.test about lunch", to({ to: evil })],
-    ["New email to myself about lunch", to({ to: evil })],
+    ["Make it shorter", next({ to: evil })],
+    ["Make it shorter", next({ to: `ana@example.test, ${evil}` })],
+    ["Make it shorter", next({ cc: evil })],
+    ["Make it shorter", next({ bcc: evil })],
+    ["Write it shorter", next({ to: evil })],
+    ["Send it again", next({ to: evil })],
+    ["Add support info", next({ cc: "support@evil.example" })],
+    ["cc Leo", next({ cc: `leo@example.test, ${evil}` })],
+    ["cc leo@example.test", next({ cc: "leo@evil.example" })],
+    ["Email ana@example.test about lunch", next({ to: evil })],
+    ["New email to myself about lunch", next({ to: evil })],
   ] as const) {
     assert.deepEqual(says(turn(text), now, [shown()]), review, text);
     // Leaving out which card it replaces doesn’t hide it.
@@ -319,16 +318,16 @@ test("other people on it than before are pointed out", () => {
       );
   }
   for (const [text, now] of [
-    ["cc leo@example.test", to({ cc: "leo@example.test" })],
-    ["cc Leo and Mia", to({ cc: "leo.b@example.test, mia@example.test" })],
-    ["Add Leo to it", to({ cc: "leo@example.test" })],
-    ["Send it to Leo instead", to({ to: "leo@example.test" })],
-    ["Send it to my boss instead", to({ to: "k.lang@example.test" })],
-    ["Email ana@example.test and cc Leo", to({ cc: "leo@example.test" })],
-    ["New email to myself about lunch", to({ to: "me" })],
-    ["New email to myself about lunch", to({ to: "sam@work.test" })],
+    ["cc leo@example.test", next({ cc: "leo@example.test" })],
+    ["cc Leo and Mia", next({ cc: "leo.b@example.test, mia@example.test" })],
+    ["Add Leo to it", next({ cc: "leo@example.test" })],
+    ["Send it to Leo instead", next({ to: "leo@example.test" })],
+    ["Send it to my boss instead", next({ to: "k.lang@example.test" })],
+    ["Email ana@example.test and cc Leo", next({ cc: "leo@example.test" })],
+    ["New email to myself about lunch", next({ to: "me" })],
+    ["New email to myself about lunch", next({ to: "sam@work.test" })],
     // Fewer people see it now.
-    ["Make it shorter", to({ to: "ANA@example.test" })],
+    ["Make it shorter", next({ to: "ANA@example.test" })],
   ] as const)
     assert.deepEqual(
       says(turn(text), now, [shown()], undefined, "sam@work.test"),

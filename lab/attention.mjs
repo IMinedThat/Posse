@@ -98,7 +98,7 @@ const cases = [
     await t.open("Circle");
     await t.page.evaluate(() => reply("circle", 10));
     await t.page.getByText("Answer 10").first().waitFor();
-    await t.page.waitForTimeout(300);
+    await t.page.waitForFunction(() => runs[0].seen, null, { timeout: 9000 });
     await t.open("Droplet");
     await t.settle([], "Posse");
   }),

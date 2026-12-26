@@ -127,8 +127,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.export:
         selected = selection(git_paths(args.export))
-        if not selected:
-            raise ValueError("Empty source selection")
         subprocess.run(["git", "--literal-pathspecs", "archive", "--format=tar",
                         args.export, "--", *selected], check=True)
     elif args.tree:

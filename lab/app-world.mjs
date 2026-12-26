@@ -9,14 +9,17 @@ import { readFileSync } from "node:fs";
 const schemas = JSON.parse(
   readFileSync(new URL("app-schemas.json", import.meta.url), "utf8"),
 );
-const kind = (v) => (Array.isArray(v) ? "array" : typeof v);
+const kind = (v) =>
+  Array.isArray(v) ? "array" : v === null ? "null" : typeof v;
 function checked(slug, args) {
   const schema = schemas[slug];
   assert.ok(schema, slug + " isn’t published");
   for (const [k, v] of Object.entries(args)) {
     assert.ok(schema[k], slug + "." + k + " isn’t published");
-    const { type } = schema[k];
+    const { type, enum: allowed } = schema[k];
     assert.equal(kind(v), type === "integer" ? "number" : type, slug + "." + k);
+    if (type === "integer") assert(Number.isInteger(v), slug + "." + k);
+    if (allowed) assert(allowed.includes(String(v)), slug + "." + k);
   }
   for (const [k, { required }] of Object.entries(schema))
     if (required) assert.ok(k in args, slug + " needs " + k);
@@ -138,7 +141,7 @@ export function appsBehind() {
         .filter((e) => e.start < time_max && e.end > time_min)
         .sort((a, b) => (a.start < b.start ? -1 : 1))) {
         if (e.start > from) free.push({ start: from, end: e.start });
-        from = e.end;
+        if (e.end > from) from = e.end;
       }
       if (from < time_max) free.push({ start: from, end: time_max });
       return { calendars: { primary: { free } } };

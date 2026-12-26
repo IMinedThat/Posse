@@ -96,13 +96,13 @@ export function ClientAccess({
               />
               <button
                 type="button"
-                onClick={() =>
-                  navigator.clipboard
-                    .writeText(secret.token)
-                    .catch(() =>
-                      fail("Clipboard unavailable. Select the key to copy it."),
-                    )
-                }
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(secret.token);
+                  } catch {
+                    fail("Clipboard unavailable. Select the key to copy it.");
+                  }
+                }}
               >
                 Copy key
               </button>
