@@ -1,6 +1,7 @@
 // What moving faces cost, from the built window with a controller that only
 // exists inside the page. Nothing listens on a port and nothing leaves it.
 //   npm run build && node --import tsx lab/motion-cost.mjs [--save before] [--compare before]
+//   node --import tsx lab/motion-cost.mjs --only "3 asleep" --seconds 1.8 --times 5
 // Chromium without a window stands in for the Mac web view, so its numbers
 // compare two versions. They are not what a Mac owner will see. The scenes take
 // turns, because two at once would share the processor and spoil both.
@@ -30,6 +31,7 @@ const scenes = {
   "all 23": { ids: [...flat, ...symbols], rows: 23 },
   "all 23 still": { ids: [...flat, ...symbols], rows: 23, still: true },
   "all 23 hidden": { ids: [...flat, ...symbols], rows: 23, hidden: true },
+  "3 asleep": { ids: [], asleep: true, height: 800, portraits: [26, 1] },
   asleep: { ids: [], rows: 14, asleep: true },
   // More than two minutes into that sleep.
   "asleep later": { ids: [], rows: 14, asleep: true, later: true },
@@ -56,10 +58,12 @@ async function measure({
   hidden,
   asleep,
   later,
+  height = 1700,
+  portraits,
   failed = 0,
 }) {
   const idle = [...flat, ...symbols].filter((id) => !ids.includes(id));
-  const shown = [...ids, ...idle].slice(0, rows);
+  const shown = portraits ?? [...ids, ...idle].slice(0, rows);
   const bots = [
     bot("main", "Chief", { avatar: 25 }),
     ...shown.map((id, i) =>
@@ -82,7 +86,7 @@ async function measure({
     };
   const page = await openPage(browser, state, {
     // Tall enough for every row, so none of them rests offscreen.
-    height: 1700,
+    height,
     still,
     before: () => {
       let hidden = false;
@@ -105,6 +109,7 @@ async function measure({
     await page.evaluate(() => (window.drowsy = true));
     await page.keyboard.press("Shift");
     await page.locator('.row .face[data-mood="asleep"]').first().waitFor();
+    await page.evaluate(() => (window.drowsy = false));
   }
   if (ids.length)
     await page.waitForFunction(
@@ -177,6 +182,10 @@ async function measure({
           late: gaps.filter((x) => x > 25).length,
         };
       });
+  if (asleep) {
+    await page.keyboard.press("Shift");
+    await page.waitForFunction(() => !document.querySelector(".snore"));
+  }
   if (page.problems.length) throw Error(page.problems.join("\n"));
   await page.context().close();
   return {
