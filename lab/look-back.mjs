@@ -26,6 +26,107 @@ const { history, returned } = await import("../controller/context.ts");
 const { lookBack } = await import("../controller/toolbox.ts");
 mocks.deregister();
 
+// Replay the callers' SQL with the original predicate. Use distinct dates
+// for ordered comparisons so the planner can break ties either way.
+const previous =
+  "(r.id IN (SELECT result FROM handoffs WHERE source=r.conversation) OR r.id IN (SELECT id FROM team_plans WHERE source=r.conversation))";
+async function compare(c) {
+  const compared = new Set();
+  pool.query = async (sql, params) => {
+    const result = await c.query(sql, params);
+    if (sql.includes(returned)) {
+      const expected = await c.query(
+        sql.replaceAll(returned, previous),
+        params,
+      );
+      assert.deepEqual(result.rows, expected.rows);
+      compared.add(sql);
+    }
+    return result;
+  };
+  try {
+    await isolation(c);
+    await limitsAndReset(c);
+    assert.equal(compared.size, 2);
+    console.log("History and search matched the previous predicate");
+  } finally {
+    pool.query = c.query.bind(c);
+  }
+}
+
+async function limitsAndReset(c) {
+  // Write out of order across both limits. Two handoffs and a team plan
+  // can name one run, and a pending handoff has no result yet.
+  await c.query(`
+    BEGIN;
+    INSERT INTO runs(id,conversation,prompt,status,restricted,created)
+      SELECT gen_random_uuid(),'main','marker '||i,'done',true,to_timestamp(i)
+      FROM generate_series(1,213) i ORDER BY i%11,i DESC;
+    INSERT INTO events(run,kind,value) SELECT id,'text','first ' FROM runs;
+    INSERT INTO events(run,kind,value) SELECT id,'text','second' FROM runs;
+    INSERT INTO handoffs(id,source,target,result)
+      SELECT gen_random_uuid(),'main','scout',id FROM runs CROSS JOIN generate_series(1,2);
+    INSERT INTO handoffs(id,source,target) VALUES(gen_random_uuid(),'main','scout');
+    INSERT INTO team_plans(id,source,goal,members,steps,state)
+      SELECT id,'main','goal','{main,scout}','[]','done' FROM runs WHERE prompt='marker 1';
+    INSERT INTO runs(id,conversation,prompt,status,restricted,created)
+      VALUES(gen_random_uuid(),'main','long','interrupted',true,to_timestamp(214));
+    INSERT INTO team_plans(id,source,goal,members,steps,state)
+      SELECT id,'main','goal','{main,scout}','[]','done' FROM runs WHERE prompt='long';
+    INSERT INTO events(run,kind,value)
+      SELECT id,'text',repeat('x',1500)||' needle '||repeat('y',1500) FROM runs WHERE prompt='long';
+    ANALYZE runs; ANALYZE handoffs; ANALYZE team_plans;
+  `);
+  const current = randomUUID();
+  const past = () => history("main", current, "chatgpt");
+  const search = (words) => lookBack("main", current).run({ words });
+  const expected = (
+    await c.query("SELECT id,prompt FROM runs ORDER BY created DESC")
+  ).rows;
+  const rows = await past();
+  assert.deepEqual(
+    rows.map((x) => x.id),
+    expected.slice(0, 200).map((x) => x.id),
+  );
+  assert.ok(rows.every((x) => x.prompt === ""));
+  assert.equal(rows[1].reply, "first second");
+  assert.deepEqual(
+    (await search("marker")).match(/marker \d+/g),
+    expected.slice(1, 7).map((x) => x.prompt),
+  );
+  const clipped = await search("needle");
+  assert.match(clipped, /Person: long\nYou: … x+ needle y+ …$/);
+  assert.ok(clipped.length < 1300);
+
+  // Tied or missing dates have no unique order. Compare authorization for
+  // every run before LIMIT, including a non-match when IN returns NULL.
+  await c.query(`
+    UPDATE runs SET created=CASE WHEN prompt='long' THEN NULL ELSE to_timestamp(1) END;
+    INSERT INTO runs(id,conversation,prompt,status,restricted,created)
+      VALUES(gen_random_uuid(),'main','hidden','done',true,NULL);
+  `);
+  const differences = await c.query(
+    `SELECT r.id FROM runs r WHERE r.conversation=$1
+      AND (${returned} IS TRUE) <> (${previous} IS TRUE)`,
+    ["main"],
+  );
+  assert.equal(differences.rowCount, 0);
+
+  // Clearing the other chat removes its handoffs and shared team plans.
+  // Restricted runs still stored here must immediately disappear from both tools.
+  await c.query(`
+    DELETE FROM team_plans WHERE 'scout'=ANY(members);
+    DELETE FROM handoffs WHERE source='scout' OR target='scout';
+    UPDATE conversations SET reset_seq=nextval('events_seq_seq') WHERE id='scout';
+  `);
+  assert.deepEqual(await past(), []);
+  assert.equal(
+    await search("marker needle"),
+    "Nothing in this chat mentions that.",
+  );
+  await c.query("ROLLBACK");
+}
+
 async function isolation(c) {
   await c.query(`
     BEGIN;
@@ -107,12 +208,11 @@ try {
   const c = db.getPgClient("postgres", dir);
   await c.connect();
   try {
-    pool.query = c.query.bind(c);
     const migrations = new URL("../controller/migrations/", import.meta.url);
     for (const name of readdirSync(migrations).sort())
       if (name.endsWith(".sql"))
         await c.query(readFileSync(new URL(name, migrations), "utf8"));
-    await isolation(c);
+    await compare(c);
     if (process.argv.includes("--bench")) await benchmark(c);
   } finally {
     await c.end();
