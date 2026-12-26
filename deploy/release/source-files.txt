@@ -326,6 +326,7 @@ lab/base64.test.ts
 lab/beta.mjs
 lab/bot-list-size.test.ts
 lab/branches.mjs
+lab/browser-speech.test.ts
 lab/cadence.test.ts
 lab/call-email.mjs
 lab/call-endings.mjs
