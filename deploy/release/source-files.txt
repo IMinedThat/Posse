@@ -318,6 +318,7 @@ lab/architecture.ts
 lab/assistant.mjs
 lab/attention.mjs
 lab/auto-model.test.ts
+lab/avatar-hover.mjs
 lab/base64.test.ts
 lab/beta.mjs
 lab/bot-list-size.test.ts
