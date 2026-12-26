@@ -152,6 +152,7 @@ controller/migrations/066.sql
 controller/migrations/070.sql
 controller/migrations/074.sql
 controller/migrations/075.sql
+controller/migrations/076.sql
 controller/model.py
 controller/models.ts
 controller/native.ts
@@ -518,6 +519,7 @@ lab/standing.test.ts
 lab/steps.test.ts
 lab/stream-recovery.mjs
 lab/switching.mjs
+lab/task-counts.mjs
 lab/tasks.mjs
 lab/teach.mjs
 lab/team-chat.mjs
