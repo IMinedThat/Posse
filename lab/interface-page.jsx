@@ -2,7 +2,7 @@ import { Children, isValidElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AccountsPage } from "../ui/accounts.tsx";
 import { AnswerInfo } from "../ui/answer-info.tsx";
-import { Documents } from "../ui/attachment.tsx";
+import { Documents, SentFiles } from "../ui/attachment.tsx";
 import { Preferences } from "../ui/bots.tsx";
 import { BotIdentity } from "../ui/bot-settings.tsx";
 import { Call, useVoiceTyping } from "../ui/call.tsx";
@@ -45,6 +45,7 @@ window.fetch = async (url, init) => {
   const status = wait ? await wait.promise : op === "start" ? 201 : 200;
   if (op === "disconnect" && status === 200) connected = false;
   const answers = {
+    get: { encoded: window.picture },
     accounts: { keys: {} },
     list: {
       files,
@@ -203,6 +204,15 @@ window.show = (which, props = {}) =>
       accounts: <AccountsPage bot={bot} />,
       info: <AnswerInfo bot={bot} id="one" />,
       documents: <Documents bot={bot} />,
+      sent: (
+        <article style={{ height: 400, flex: "none" }}>
+          {props.files?.map((file) => (
+            <p className="mine" key={file.id} style={{ height: 240 }}>
+              <SentFiles bot={props.bot ?? bot} files={[file]} />
+            </p>
+          ))}
+        </article>
+      ),
       facts: <Preferences bot={bot} mode="Memory" />,
       identity: <Identity />,
       client: <ClientAccess bot={bot} generation={1} />,
