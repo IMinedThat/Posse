@@ -1922,8 +1922,25 @@ const server = createServer(async (req, res) => {
       ) {
         chat.reading();
         const batch = await pool.query(
-          `SELECT * FROM (
-            SELECT events.*,CASE WHEN kind='user' THEN runs.created END AS created,CASE WHEN kind='user' AND model IS NOT NULL THEN json_build_object('auth',auth,'model',model)::text END AS source FROM events JOIN runs ON runs.id=run WHERE conversation=$2 AND round_id IS NULL AND side_id IS NULL AND seq>$1
+          // Try the next 2048 sequence numbers first. A full page there makes
+          // later events irrelevant. Across gaps, let Postgres join by run
+          // instead of walking the sequence index through other chats.
+          `WITH matching AS NOT MATERIALIZED (
+            SELECT events.*,runs.created,runs.auth,runs.model FROM events JOIN runs ON runs.id=run
+            WHERE conversation=$2 AND round_id IS NULL AND side_id IS NULL
+          ), nearby AS (
+            SELECT * FROM matching WHERE seq > $1 AND seq <= $1::bigint + 2048
+            ORDER BY seq LIMIT 200
+          ), page AS (
+            SELECT * FROM nearby
+            UNION ALL SELECT * FROM matching
+              WHERE seq > $1::bigint + 2048 AND (SELECT count(*) FROM nearby) < 200
+            ORDER BY seq LIMIT 200
+          )
+          SELECT * FROM (
+            SELECT seq,run,kind,value,CASE WHEN kind='user' THEN created END AS created,
+              CASE WHEN kind='user' AND model IS NOT NULL THEN json_build_object('auth',auth,'model',model)::text END AS source
+            FROM page
             UNION ALL SELECT reset_seq,NULL::uuid,'reset','' ,NULL::timestamptz,NULL::text FROM conversations WHERE id=$2 AND reset_seq>0 AND reset_seq>$1
             UNION ALL SELECT file_revision,NULL::uuid,'permission',files_enabled::text ,NULL::timestamptz,NULL::text FROM conversations WHERE id=$2 AND file_revision>$1
             UNION ALL SELECT identity_revision,NULL::uuid,'identity',json_build_object('name',name,'role_label',role_label,'instructions',instructions,'avatar',avatar,'color',color,'auto_team',auto_team,'auto_model',auto_model,'economy',economy)::text ,NULL::timestamptz,NULL::text FROM conversations JOIN bots ON bots.id=bot WHERE conversations.id=$2 AND identity_revision>$1
