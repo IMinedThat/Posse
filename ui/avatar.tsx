@@ -107,12 +107,13 @@ const isReduced = () => reduced.matches;
 
 // Share one pointer sample across all portraits. Only measure visible faces,
 // and only when the pointer or layout moves. Bloub owns the playback clock.
+type Watch = "away" | "turning" | "held";
 type Target = {
   x: number;
   y: number;
   on: boolean;
-  // Told when the pointer or focus arrives and leaves.
-  notice?: (on: boolean) => void;
+  held?: { x: number; y: number };
+  notice?: (state: Watch) => void;
 };
 const faces = new Map<Element, Target>();
 const visible = new Set<Element>();
@@ -229,10 +230,16 @@ function measure() {
   }
   for (const face of visible) {
     if (!(face instanceof HTMLElement)) continue;
-    const { x, y, on, notice } = faces.get(face)!;
-    if (face.hasAttribute("data-look") !== on) {
+    const target = faces.get(face)!;
+    const { x, y, on, held } = target;
+    // Focus, scrolling or a move inside the same row can redirect a held gaze.
+    if (
+      face.hasAttribute("data-look") !== on ||
+      (held && (held.x !== x || held.y !== y))
+    ) {
       face.toggleAttribute("data-look", on);
-      notice?.(on);
+      target.held = undefined;
+      target.notice?.(on ? "turning" : "away");
     }
     if (!face.dataset.symbol) continue;
     face.style.setProperty("--look-x", on ? x * 10 + "px" : null);
@@ -254,7 +261,8 @@ function track(face: Element, target: Target) {
   faces.set(face, target);
   observer.observe(face);
   return () => {
-    if (target.on) target.notice?.(false);
+    if (target.on) target.notice?.("away");
+    target.held = undefined;
     target.on = false;
     target.x = target.y = 0;
     faces.delete(face);
@@ -433,6 +441,21 @@ function attention(seed: number, inline: boolean) {
     if (following) {
       nx = toward(nx, target.x, 1 - Math.exp(-dt / 0.055));
       ny = toward(ny, target.y, 1 - Math.exp(-dt / 0.055));
+      // Playback can lag behind wall time or stop offscreen. Finish the turn
+      // on its own clock, snapping the subpixel remainder to the exact target.
+      if (
+        !target.held &&
+        Math.abs(1 - near) < 0.0001 &&
+        Math.abs(nx - target.x) < 0.0001 &&
+        Math.abs(ny - target.y) < 0.0001
+      ) {
+        near = 1;
+        speed = 0;
+        nx = target.x;
+        ny = target.y;
+        target.held = { x: nx, y: ny };
+        target.notice?.("held");
+      }
     }
     const task = mood
       ? act(mood, seed, seconds, seconds - began, inline)
@@ -511,19 +534,20 @@ function workingLayer(
 // A settled face stays still until its pose or activity changes.
 function useSettled(
   moving: boolean,
+  watch: Watch,
   look: object,
   asleep: boolean,
   after: number,
 ) {
-  const scene = useMemo(() => ({}), [moving, look, asleep, after]);
+  const resting = !moving && watch === "away";
+  const scene = useMemo(() => ({}), [resting, look, asleep, after]);
   const [settled, settle] = useState<object>();
-  const quiet = !moving && settled === scene;
   useEffect(() => {
-    if (moving) return;
+    if (!resting) return;
     const timer = setTimeout(settle, after, scene);
     return () => clearTimeout(timer);
-  }, [scene, moving, after]);
-  return quiet;
+  }, [scene, resting, after]);
+  return !moving && (watch === "held" || (resting && settled === scene));
 }
 // Short moves that play once over whatever the bot is doing.
 const gestures = { cheer: 5400, nod: 400, wake: 640, turn: 480, settle: 560 };
@@ -638,7 +662,7 @@ export const Face = memo(function Face({
   const [gesture, play] = useState<Gesture | "">("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const cheer = gesture === "cheer";
-  const [watched, watch] = useState(false);
+  const [watchState, watch] = useState<Watch>("away");
   look.target.notice = watch;
   const [finished, finish] = useState<string>();
   look.mood = mood;
@@ -733,10 +757,10 @@ export const Face = memo(function Face({
   const quiet = useSettled(
     still ||
       !flat ||
-      watched ||
       alert ||
       !!gesture ||
       (!!mood && !asleep && !settling[mood]),
+    watchState,
     look,
     asleep,
     settling[mood] ?? 800,
@@ -821,7 +845,7 @@ export const Face = memo(function Face({
             ? lowered
             : busy || signal || mood === "listening" || mood === "talking"
               ? (workEyes[mood] ?? awake)
-              : watched
+              : watchState !== "away"
                 ? attentive
                 : calm;
   const mono = id === circle;
