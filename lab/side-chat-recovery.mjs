@@ -75,6 +75,10 @@ export async function recovery(pool, thread, request) {
     await page.clock.install({ time: new Date("2030-01-01T00:00:00Z") });
     await page.clock.pauseAt(new Date("2030-01-01T00:00:01Z"));
     await page.goto("http://fixture.test/");
+    // Older web views support AbortController but cannot combine signals.
+    await page.evaluate(() => {
+      Object.defineProperty(AbortSignal, "any", { value: undefined });
+    });
     await page.addScriptTag({ content: outputFiles[0].text });
     const show = (opts = {}) =>
       page.evaluate((props) => window.show(props), { id: thread, ...opts });
@@ -100,6 +104,24 @@ export async function recovery(pool, thread, request) {
     );
     await visible("Corrected");
     assert.equal(await turns.count(), 2);
+
+    // A stalled poll must time out, then retry with a fresh signal and history.
+    const stalled = Promise.withResolvers();
+    const waiting = page.waitForRequest("**/threads?*");
+    fault = async (route, result) => {
+      await stalled.promise;
+      await route.fulfill({ json: result.body });
+    };
+    await tick(500);
+    await waiting;
+    await tick(19999);
+    assert.equal(await alert.count(), 0);
+    await tick(1);
+    await alert.waitFor();
+    await tick(2000);
+    await alert.waitFor({ state: "detached" });
+    assert.deepEqual(reads.slice(-2), [active, undefined]);
+    stalled.resolve();
 
     fault = (route) => route.fulfill({ status: 403, json: {} });
     await tick(500);

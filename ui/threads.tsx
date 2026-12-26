@@ -159,28 +159,35 @@ export function SideChat({
     if (!id || busy || disconnected) return;
     // Only reuse a cursor during uninterrupted polling. A reconnect, a new
     // generation or a send needs an authoritative view of the earlier turns.
-    const stop = new AbortController();
-    let current: History = { items },
+    let active = true,
+      current: History = { items },
+      request: AbortController,
       timer: number;
     async function read() {
+      request = new AbortController();
       let failed = false;
       try {
         const next = await refreshSide(current, async (after) => {
-          const response = await post(
-            "threads",
-            bot,
-            { op: "read", thread: id, after },
-            AbortSignal.any([stop.signal, AbortSignal.timeout(20000)]),
-          );
-          if (!response.ok) throw response;
-          return response.json();
+          const timeout = window.setTimeout(() => request.abort(), 20000);
+          try {
+            const response = await post(
+              "threads",
+              bot,
+              { op: "read", thread: id, after },
+              request.signal,
+            );
+            if (!response.ok) throw response;
+            return await response.json();
+          } finally {
+            clearTimeout(timeout);
+          }
         });
-        if (stop.signal.aborted) return;
+        if (!active) return;
         current = next;
         set({ items: next.items, generation });
         fail((old) => (old === lost ? "" : old));
       } catch (error) {
-        if (stop.signal.aborted) return;
+        if (!active) return;
         fail(lost);
         if (
           error instanceof Response &&
@@ -197,7 +204,8 @@ export function SideChat({
     }
     void read();
     return () => {
-      stop.abort();
+      active = false;
+      request.abort();
       clearTimeout(timer);
     };
   }, [id, bot, busy, disconnected, generation]);
