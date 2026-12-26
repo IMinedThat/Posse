@@ -1,3 +1,4 @@
+import { decodeBase64 } from "./base64.ts";
 import { DocumentReview } from "./document-review.tsx";
 import { useEffect, useRef, useState } from "react";
 import { FileText, X } from "lucide-react";
@@ -218,9 +219,7 @@ function SentFile({
     api("documents", bot, { op: "get", id })
       .then((data) => {
         if (!active) return;
-        const bytes = Uint8Array.from(atob(data.encoded), (c) =>
-          c.charCodeAt(0),
-        );
+        const bytes = decodeBase64(data.encoded);
         url = URL.createObjectURL(
           new Blob([bytes], {
             type: picture === "png" ? "image/png" : "image/jpeg",
@@ -268,7 +267,7 @@ export function Documents({
   async function download(id: string) {
     try {
       const data = await api("documents", bot, { op: "get", id });
-      const bytes = Uint8Array.from(atob(data.encoded), (c) => c.charCodeAt(0));
+      const bytes = decodeBase64(data.encoded);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(
         new Blob([bytes], { type: "application/octet-stream" }),

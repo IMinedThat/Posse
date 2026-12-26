@@ -1,3 +1,4 @@
+import { decodeBase64 } from "./base64.ts";
 import { useEffect, useRef, useState } from "react";
 import { MousePointerClick } from "lucide-react";
 import { native } from "./alerts.ts";
@@ -261,7 +262,7 @@ export function unpacked(address: string, name = "pointed-at") {
   const [, type, data] =
     /^data:(image\/(?:png|jpeg));base64,(.+)$/.exec(address) ?? [];
   if (!data) return;
-  const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  const bytes = decodeBase64(data);
   return new File(
     [bytes],
     name.replace(/\.jpg$/, "") + (type === "image/png" ? ".png" : ".jpg"),
