@@ -106,29 +106,19 @@ export function say(all: string[], choice: string, speed: number, on: On) {
   let audio: HTMLAudioElement | undefined,
     speaking = false;
   const over = () => abort.signal.aborted;
-  const clips = new Map<string, Promise<Blob>>();
-  const clip = (picked: { source: string; voice: string }, i: number) => {
-    const key = picked.source + ":" + picked.voice + ":" + i;
-    if (!clips.has(key)) {
-      const blob = speech(
-        { op: "say", ...picked, text: parts[i].text },
-        abort.signal,
-      ).then((r) => r.blob());
-      blob.catch(() => {});
-      clips.set(key, blob);
-    }
-    return clips.get(key)!;
-  };
+  let finishPlayback: (() => void) | undefined;
+  let next: Promise<Blob> | undefined;
+  const clip = (picked: { source: string; voice: string }, i: number) =>
+    speech({ op: "say", ...picked, text: parts[i].text }, abort.signal).then(
+      (r) => r.blob(),
+    );
   async function play(picked: { source: string; voice: string }, i: number) {
-    const ready = clip(picked, i);
-    // The next sentence is fetched early, so there is no gap.
-    if (parts[i + 1])
-      void ready.then(
-        () => void (over() || clip(picked, i + 1)),
-        () => {},
-      );
-    const url = URL.createObjectURL(await ready);
-    if (over()) return URL.revokeObjectURL(url);
+    const blob = await (next ?? clip(picked, i));
+    if (over()) return;
+    // Keep only the next sentence. Its request can fail before we await it.
+    next = parts[i + 1] ? clip(picked, i + 1) : undefined;
+    next?.catch(() => {});
+    const url = URL.createObjectURL(blob);
     try {
       await new Promise<void>((ok, fail) => {
         const { at, before, text } = parts[i];
@@ -144,7 +134,7 @@ export function say(all: string[], choice: string, speed: number, on: On) {
           );
         sound.onended = () => ok();
         sound.onerror = () => fail(Error("Unplayable"));
-        abort.signal.addEventListener("abort", () => ok());
+        finishPlayback = ok;
         sound.play().catch(fail);
       });
     } finally {
@@ -180,7 +170,7 @@ export function say(all: string[], choice: string, speed: number, on: On) {
       words.onboundary = (e) =>
         !over() && e.charIndex && on.heard?.(before + e.charIndex);
       words.onend = words.onerror = () => ok();
-      abort.signal.addEventListener("abort", () => ok());
+      finishPlayback = ok;
       speaking = true;
       speechSynthesis.speak(words);
     });
@@ -199,6 +189,7 @@ export function say(all: string[], choice: string, speed: number, on: On) {
         else await plain(i);
         i++;
       } catch (error) {
+        next = undefined;
         if (over()) return;
         const service = services.find((s) => s.id === picked?.source);
         if (service)
@@ -213,12 +204,16 @@ export function say(all: string[], choice: string, speed: number, on: On) {
           );
         picked =
           service && mac[0] ? { source: "mac", voice: mac[0].id } : undefined;
+      } finally {
+        finishPlayback = undefined;
       }
     if (!over()) on.end();
   })();
   return () => {
     if (over()) return;
     abort.abort();
+    next = undefined;
+    finishPlayback?.();
     audio?.pause();
     if (speaking) speechSynthesis.cancel();
   };
