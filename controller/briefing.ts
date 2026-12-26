@@ -20,10 +20,19 @@ export type Exchange = {
   sent?: boolean;
   typed?: boolean;
 };
-const dated = (d: Date) => d.toLocaleDateString("en-US", { dateStyle: "full" });
 // What the words alone don't say: when it was, and what became of the answer.
 // Each note goes in front of the message that follows.
 export function annotated(newestFirst: Exchange[], now = new Date()) {
+  // Share the formatter for this history only. The local zone can change.
+  let formatter: Intl.DateTimeFormat | undefined;
+  const dated = (date: Date) => {
+    // Unlike toLocaleDateString, format throws for an invalid date.
+    if (Number.isNaN(date.getTime())) return "Invalid Date";
+    formatter ??= new Intl.DateTimeFormat("en-US", { dateStyle: "full" });
+    return formatter.format(date);
+  };
+  const days = newestFirst.map(({ created }) => created && dated(created));
+  const today = days[0] && dated(now);
   const unfinished = (x?: Exchange) => {
     const said = x?.reply.trim();
     const how =
@@ -44,10 +53,8 @@ export function annotated(newestFirst: Exchange[], now = new Date()) {
   return {
     before: newestFirst.map((x, i) => {
       const older = newestFirst[i + 1];
-      const day = x.created && dated(x.created);
-      const before = older?.created
-        ? dated(older.created)
-        : newestFirst[0].created && dated(now);
+      const day = days[i];
+      const before = days[i + 1] || today;
       return {
         ...x,
         prompt:
