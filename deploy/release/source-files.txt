@@ -185,6 +185,7 @@ controller/relay.ts
 controller/relevance.ts
 controller/remote.ts
 controller/rooms.ts
+controller/roster.ts
 controller/router.ts
 controller/routine-triggers.ts
 controller/routine-work.ts
@@ -518,6 +519,7 @@ lab/replay-cost.mjs
 lab/retention.mjs
 lab/rollback.sh
 lab/rooms.mjs
+lab/roster-preview.mjs
 lab/roster.mjs
 lab/routine-events.mjs
 lab/routine-review.mjs
