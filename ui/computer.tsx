@@ -1,5 +1,14 @@
+import { ComputerCare } from "./computer-care.tsx";
 import { Rehearsal, type Trial } from "./rehearsal.tsx";
 import { Region } from "./region.tsx";
+import {
+  condition,
+  Demonstration,
+  useSlow,
+  type Held,
+  type Lesson,
+} from "./teach-computer.tsx";
+import { scrolls, seen, type Input } from "./demonstration.ts";
 import {
   useEffect,
   useRef,
@@ -9,9 +18,10 @@ import {
 } from "react";
 import { Globe, FileText, Monitor, Users, FolderOpen } from "lucide-react";
 
-type State = {
+export type State = {
   generation: string;
-  mode: "view" | "paused" | "busy" | "manual";
+  detail?: string;
+  mode: "off" | "care" | "view" | "paused" | "busy" | "manual";
   value?: unknown;
   task?: { id: string; detail: string };
 };
@@ -31,28 +41,29 @@ const keys: Record<string, string> = {
 };
 const labels = {
   view: "View only",
+  off: "Desktop off",
+  care: "Maintenance",
   paused: "Paused · Reclaim control to resume",
   busy: "Another window has control",
   manual: "You’re in control",
 };
 export function Computer({
   trial,
+  lesson,
   attach,
-  observe,
-  discard,
-  finish,
   startShared,
+  startRemote = false,
   conversation,
   reply,
   remaining,
   addToChat,
 }: {
   trial?: Trial;
-  observe?: (step: string) => void;
+  lesson?: Lesson;
   attach: (file: File) => void;
-  discard?: () => void;
-  finish?: () => void;
   startShared: boolean;
+  // The only computer there is, when this one has none.
+  startRemote?: boolean;
   conversation: string;
   reply?: string;
   remaining: number;
@@ -61,21 +72,35 @@ export function Computer({
   const [tabs, showTabs] = useState<{ id: string; name: string }[]>(),
     [selection, preview] = useState("");
   const [frozen, freeze] = useState("");
+  // A demonstration is noted only between Start and Pause. Every input keeps
+  // the number of the stretch it was made in, so what happens during a pause
+  // is never noted, however late the computer answers.
   const [recording, record] = useState(false);
-  const [first, capture] = useState<Request>(),
-    [check, checked] = useState("");
-  const recordingRef = useRef(false);
-  const report = useRef(observe);
-  report.current = observe;
-  function toggle(value: boolean) {
-    recordingRef.current = value;
+  const [held, hold] = useState<Held>();
+  const stretch = useRef({ now: 0, last: 0, void: 0, typing: 0, clicked: 0 });
+  const lessonRef = useRef(lesson);
+  lessonRef.current = lesson;
+  function toggle(value: boolean, why?: typeof held) {
+    const s = stretch.current;
+    if (value) s.now = ++s.last;
+    else {
+      // What was still on its way is dropped, unless the person just paused.
+      if (why) s.void = s.last;
+      s.now = 0;
+    }
     record(value);
+    hold(why);
   }
+  // Lessons and dry runs borrow the computer, and give it back if the bot had it.
+  const borrowed = useRef<State["mode"]>(undefined);
+  const guided = useRef(false);
+  guided.current = !!(lesson || trial);
   const [mobileText, enter] = useState("");
-  const [remote, switchHost] = useState(false),
+  const [maintenance, support] = useState(false);
+  const [remote, switchHost] = useState(startRemote),
     [available, offer] = useState(false);
   useEffect(() => {
-    if (observe || trial) return;
+    if (lesson || trial) return;
     let active = true;
     void fetch("/computer?conversation=" + conversation, {
       method: "POST",
@@ -84,13 +109,16 @@ export function Computer({
     })
       .then((r) => r.json())
       .then((r) => {
-        if (active && r.remote) offer(true);
+        if (active) {
+          offer(!!r.remote);
+          support(!!r.maintenance);
+        }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [conversation, observe, trial]);
+  }, [conversation, !!lesson, !!trial]);
   const [shared, select] = useState(startShared);
   const [state, render] = useState<State>();
   const [frame, show] = useState("");
@@ -104,9 +132,17 @@ export function Computer({
   const [returned, handBack] = useState(false);
   const release = useRef<HTMLButtonElement>(null);
   const [retry, reload] = useState(0);
+  // A lesson or a dry run looks for a lost computer by itself, a few times.
+  // It comes back paused, so nothing is recorded or pressed by that.
+  const [retrying, look] = useState(false);
+  const lost = useRef({ tries: 0, since: 0 });
   const target = useRef<HTMLImageElement>(null);
   const session = useRef<{
-    send: (op: string, fields?: Request) => Promise<State | undefined>;
+    send: (
+      op: string,
+      fields?: Request,
+      during?: number,
+    ) => Promise<State | undefined>;
   }>(null);
   useEffect(() => {
     let active = true,
@@ -122,7 +158,7 @@ export function Computer({
     note("");
     handBack(false);
     wait(false);
-    let held = false;
+    let holding = false;
     const request = async (
       op: string,
       fields: Request = {},
@@ -148,28 +184,43 @@ export function Computer({
         throw Error(result.error || "Reconnect to the desktop.");
       return result as State;
     };
-    const leave = () => {
+    const leave = (op = "leave") => {
       if (token) {
-        void request("leave", {}, true).catch(() => {});
+        void request(op, {}, true).catch(() => {});
         token = "";
       }
     };
-    function send(op: string, fields: Request = {}) {
+    function send(op: string, fields: Request = {}, during = 0) {
       const expected = generation;
       const task = queue.then(async () => {
+        if (
+          (!token && ["input", "resume", "checkStep"].includes(op)) ||
+          (document.hidden && ["take", "input"].includes(op))
+        )
+          return;
         if (!active || (expected !== generation && op !== "frame")) return;
         try {
-          const teaching = op === "input" && recordingRef.current && !shared;
+          const s = stretch.current;
+          // Only the page needs to know that two clicks were one.
+          const { double, ...body } = fields as Request & Partial<Input>;
+          const noting = () => !!during && during !== s.void && !shared;
+          // Scrolling, and typing that goes on, need no second look.
+          const teaching =
+            noting() &&
+            !scrolls(fields as Input) &&
+            // It has to follow the first click quickly, at the same place.
+            !double &&
+            !(fields.kind === "text" && s.typing === during);
           const next = await request(
             op,
-            teaching ? { ...fields, teaching } : fields,
+            teaching ? { ...body, teaching } : body,
           );
           generation = next.generation;
           if (op === "take") {
             token = String(next.value);
             next.mode = "manual";
           }
-          if (!active) {
+          if (!active || (document.hidden && op !== "claim")) {
             leave();
             return;
           }
@@ -178,55 +229,74 @@ export function Computer({
             freeze("");
             showTabs(undefined);
             preview("");
-            if (recordingRef.current) toggle(false);
+            if (s.now) toggle(false, "away");
           }
-          if (teaching && recordingRef.current && next.mode === "manual") {
-            if (next.value === "pause" || fields.kind === "text") {
-              toggle(false);
-              checked("Recording paused for privacy.");
-            } else if (
-              fields.kind === "click" &&
-              [1, 3].includes(Number(fields.button))
+          if (noting() && next.mode === "manual") {
+            const step = seen(fields as Input, next.value);
+            const first = s.clicked === during;
+            s.clicked = 0;
+            if (step === "pause") toggle(false, "private");
+            else if (
+              step &&
+              (double ? first : teaching || step.kind === "repeat")
             ) {
-              const named =
-                typeof next.value === "string" && next.value !== "position";
-              const name = named ? String(next.value) : "";
-              capture((previous) => previous ?? { ...fields, expected: name });
-              report.current?.(
-                (fields.button === 3 ? "Right-click" : "Click") +
-                  (name
-                    ? " " + name
-                    : " at " +
-                      fields.x +
-                      ", " +
-                      fields.y +
-                      " — describe the target"),
-              );
-            } else if (
-              fields.kind === "key" &&
-              (fields.key === "Tab" ||
-                Object.values(keys).includes(String(fields.key)))
-            )
-              report.current?.("Press " + fields.key);
+              if (
+                fields.kind === "click" &&
+                !double &&
+                !scrolls(fields as Input)
+              )
+                s.clicked = during;
+              if (step.kind === "typed") s.typing = during;
+              else if (!scrolls(fields as Input)) s.typing = 0;
+              if (!lessonRef.current?.note(step)) toggle(false, "full");
+            }
           }
-          if (op === "frame") show("data:image/jpeg;base64," + next.value);
-          if (op !== "frame") fail("");
-          held = next.mode === "manual";
-          render({ mode: next.mode, generation, task: next.task });
+          if (next.mode === "off" || next.mode === "care" || op === "restart") {
+            show("");
+            enter("");
+            list(undefined);
+            read("");
+            edit("");
+            note("");
+            handBack(false);
+          } else if (op === "frame")
+            show("data:image/jpeg;base64," + next.value);
+          if (op === "frame") {
+            lost.current.since ||= Date.now();
+            look(false);
+          } else fail("");
+          holding = next.mode === "manual";
+          render({
+            mode: next.mode,
+            generation,
+            task: next.task,
+            detail: next.detail,
+          });
           return next;
         } catch (e) {
+          stretch.current.clicked = 0;
           if (active) {
             fail(e instanceof Error ? e.message : "Reconnect to the desktop.");
             if (op === "frame") {
-              if (held)
+              if (holding)
                 fail(
                   "The computer disconnected while you had control. Reconnect to check who has it now.",
                 );
-              held = false;
-              toggle(false);
+              holding = false;
+              if (stretch.current.now) toggle(false, "away");
               show("");
               render(undefined);
               leave();
+              const again = lost.current;
+              // One that stayed for a while gets every try again.
+              if (again.since && Date.now() - again.since > 10000)
+                again.tries = 0;
+              again.since = 0;
+              const wait = [1500, 4000, 8000][again.tries++];
+              const trying = guided.current && !document.hidden && !!wait;
+              look(trying);
+              if (trying)
+                timer = window.setTimeout(() => reload((v) => v + 1), wait);
             }
           }
         }
@@ -239,7 +309,7 @@ export function Computer({
       if (!active) return;
       if (!document.hidden || !generation) {
         const result = await send("frame");
-        if (!result) return;
+        if (!result && !document.hidden) return;
       }
       if (active) timer = window.setTimeout(poll, 230);
     }
@@ -250,9 +320,12 @@ export function Computer({
     else void poll();
     const visibility = () => {
       if (document.hidden) {
+        show("");
+        render(undefined);
+        showTabs(undefined);
         freeze("");
         preview("");
-        toggle(false);
+        if (stretch.current.now) toggle(false, "hidden");
         leave();
         enter("");
       } else if (active) {
@@ -260,13 +333,14 @@ export function Computer({
       }
     };
     document.addEventListener("visibilitychange", visibility);
-    window.addEventListener("pagehide", leave);
+    const gone = () => leave();
+    window.addEventListener("pagehide", gone);
     return () => {
       active = false;
       clearTimeout(timer);
-      leave();
+      leave(guided.current && borrowed.current === "view" ? "resume" : "leave");
       document.removeEventListener("visibilitychange", visibility);
-      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pagehide", gone);
     };
   }, [conversation, shared, retry, remote]);
   const manual = state?.mode === "manual",
@@ -276,6 +350,7 @@ export function Computer({
     wait(true);
     note("");
     handBack(false);
+    if (op === "take") borrowed.current ??= state?.mode;
     const current = session.current;
     const result = await current?.send(op, fields);
     if (current !== session.current) return;
@@ -308,6 +383,7 @@ export function Computer({
         "Sent to a new " +
           (fields.app === "chromium" ? "browser tab" : "editor tab"),
       );
+    return result;
   }
   async function stopTask() {
     if (!state?.task || busy) return;
@@ -326,18 +402,62 @@ export function Computer({
       wait(false);
     }
   }
+  // Where the last click of a lesson went, so it shows before the step does.
+  const [spot, mark] = useState<{ x: number; y: number; n: number }>();
+  function place(e: { clientX: number; clientY: number }, on: Element) {
+    const box = on.getBoundingClientRect();
+    return {
+      x: Math.floor(((e.clientX - box.left) * 1024) / box.width),
+      y: Math.floor(((e.clientY - box.top) * 680) / box.height),
+    };
+  }
   function pointer(e: MouseEvent<HTMLImageElement>, button: number) {
     e.preventDefault();
     if (!manual) return;
     e.currentTarget.focus();
-    const box = e.currentTarget.getBoundingClientRect();
-    void session.current?.send("input", {
+    const at = place(e, e.currentTarget);
+    if (lesson) mark((last) => ({ ...at, n: (last?.n ?? 0) + 1 }));
+    void input({
       kind: "click",
       button,
-      x: Math.floor(((e.clientX - box.left) * 1024) / box.width),
-      y: Math.floor(((e.clientY - box.top) * 680) / box.height),
+      ...at,
+      ...(button === 1 && e.detail === 2 && { double: true }),
     });
   }
+  // A trackpad reports dozens of small turns. Each one sent would keep the
+  // next click waiting, so they add up while one is on its way.
+  const wheel = useRef({ by: 0, going: false });
+  const turn = useRef<(e: WheelEvent) => void>(undefined);
+  turn.current = async (e) => {
+    if (!manual || document.activeElement !== target.current) return;
+    e.preventDefault();
+    const w = wheel.current;
+    const lines = e.deltaMode ? e.deltaY * 40 : e.deltaY;
+    w.by = Math.max(-360, Math.min(360, w.by + lines));
+    if (w.going) return;
+    w.going = true;
+    const at = place(e, target.current!);
+    while (Math.abs(w.by) >= 30) {
+      const down = w.by > 0;
+      w.by = down ? Math.max(0, w.by - 120) : Math.min(0, w.by + 120);
+      if (!(await input({ kind: "click", button: down ? 5 : 4, ...at })))
+        w.by = 0;
+    }
+    w.going = false;
+  };
+  // React's own wheel events can't keep the page behind from scrolling along.
+  const watch = useRef((img: HTMLImageElement | null) => {
+    target.current = img;
+    if (!img) return;
+    const listen = (e: WheelEvent) => void turn.current?.(e);
+    img.addEventListener("wheel", listen, { passive: false });
+    return () => {
+      img.removeEventListener("wheel", listen);
+      target.current = null;
+    };
+  }).current;
+  const input = (fields: Input & { text?: string }) =>
+    session.current?.send("input", fields, stretch.current.now);
   function keyboard(e: KeyboardEvent<HTMLImageElement>) {
     if (manual && e.key === "Escape") {
       // Leave the screen first. A second Escape closes the viewer.
@@ -348,13 +468,13 @@ export function Computer({
     if (!manual || e.key === "Tab" || e.nativeEvent.isComposing) return;
     e.preventDefault();
     if (e.key.length === 1 && !(e.metaKey || e.ctrlKey || e.altKey)) {
-      void session.current?.send("input", { kind: "text", text: e.key });
+      void input({ kind: "text", text: e.key });
       return;
     }
     const key =
       keys[e.key] ?? (/^[a-z0-9]$/i.test(e.key) ? e.key.toLowerCase() : "");
     if (key)
-      void session.current?.send("input", {
+      void input({
         kind: "key",
         key:
           (e.metaKey || e.ctrlKey ? "ctrl+" : "") +
@@ -363,26 +483,166 @@ export function Computer({
           key,
       });
   }
+  const slow = useSlow(guided.current && !state && !error && !retrying);
+  const trouble = condition(state?.mode, { error, retrying, slow });
+  function reconnect() {
+    lost.current.tries = 0;
+    look(false);
+    reload((v) => v + 1);
+  }
   if (trial)
     return (
       <Rehearsal
         trial={trial}
-        frame={frame}
-        manual={manual}
-        claim={() => void act("take")}
-        inspect={async (x, y) =>
-          (
-            await session.current?.send("checkStep", {
-              kind: "click",
-              button: 1,
-              x,
-              y,
-            })
-          )?.value
-        }
-        error={error}
-        key={state?.generation}
+        screen={{
+          frame,
+          manual,
+          busy,
+          task: state?.task?.detail,
+          // Only a closer look needs the computer, and only then it is taken.
+          claim:
+            state && ["view", "paused"].includes(state.mode)
+              ? () => void act("take")
+              : undefined,
+          trouble: trouble && (
+            <div className="teach-trouble">
+              <span role="status">{trouble} You can go on without it.</span>
+              {state?.mode === "off" ? (
+                <button disabled={busy} onClick={() => void act("state")}>
+                  Start desktop
+                </button>
+              ) : (
+                !state &&
+                (error || retrying) && (
+                  <button onClick={reconnect}>Reconnect</button>
+                )
+              )}
+            </div>
+          ),
+          inspect: async (x, y) =>
+            (
+              await session.current?.send("checkStep", {
+                kind: "click",
+                button: 1,
+                x,
+                y,
+              })
+            )?.value,
+        }}
       />
+    );
+  const screen = frame ? (
+    <img
+      ref={watch}
+      alt="Live Linux desktop"
+      className={manual ? "manual" : ""}
+      src={frame}
+      draggable={false}
+      tabIndex={manual ? 0 : -1}
+      onClick={(e) => pointer(e, 1)}
+      onContextMenu={(e) => pointer(e, 3)}
+      onKeyDown={keyboard}
+    />
+  ) : (
+    <div className="waiting">
+      <Monitor />
+      {state?.mode === "off"
+        ? "Desktop shut down"
+        : state?.detail ||
+          (error ? "Screen unavailable" : "Connecting to the computer…")}
+    </div>
+  );
+  const typeHere = manual && (
+    <form
+      className="desk-tools touch-entry"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!mobileText) return;
+        void input({ kind: "text", text: mobileText });
+        enter("");
+      }}
+    >
+      <input
+        placeholder="Type on this screen"
+        autoComplete="off"
+        autoCorrect="off"
+        maxLength={256}
+        value={mobileText}
+        onChange={(e) => enter(e.target.value)}
+      />
+      <button disabled={busy || !mobileText}>Type</button>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void input({ kind: "key", key: "Return" })}
+      >
+        Enter
+      </button>
+    </form>
+  );
+  const focusScreen = () =>
+    requestAnimationFrame(() => target.current?.focus({ preventScroll: true }));
+  if (lesson)
+    return (
+      <Demonstration
+        lesson={lesson}
+        mode={state?.mode}
+        task={state?.task?.detail}
+        recording={recording}
+        returns={borrowed.current === "view"}
+        held={held}
+        busy={busy}
+        error={error}
+        first={release}
+        retrying={retrying}
+        reconnect={reconnect}
+        power={() => void act("state")}
+        start={async (app) => {
+          if (app && !(await act("open", { app }))) return;
+          if (!manual && (await act("take"))?.mode !== "manual") return;
+          if (app)
+            lesson.note({
+              kind: "say",
+              text:
+                app === "chromium"
+                  ? "Open the browser"
+                  : "Open the text editor",
+            });
+          toggle(true);
+          focusScreen();
+        }}
+        pause={() => toggle(false)}
+        back={focusScreen}
+        press={(key) => {
+          void input({ kind: "key", key });
+          focusScreen();
+        }}
+        // Everything done so far has arrived once this answers. A computer
+        // that doesn't answer can't keep anybody here.
+        end={async () => {
+          toggle(false);
+          if (manual)
+            await Promise.race([
+              act(borrowed.current === "view" ? "resume" : "leave"),
+              new Promise((late) => setTimeout(late, 6000)),
+            ]);
+        }}
+      >
+        <div className="teach-screen">
+          {screen}
+          {spot && frame && manual && (
+            <i
+              key={spot.n}
+              className="teach-spot"
+              style={{
+                left: (spot.x / 1024) * 100 + "%",
+                top: (spot.y / 680) * 100 + "%",
+              }}
+            />
+          )}
+        </div>
+        {typeHere}
+      </Demonstration>
     );
   const quoted = " Shared note “" + file + "”";
   return (
@@ -397,19 +657,21 @@ export function Computer({
             ? "Remote computer"
             : shared
               ? "Shared login"
-              : "Private profile"}{" "}
+              : "Private profile · Linux sandbox"}{" "}
           ·{" "}
           {state
             ? (returned && view ? "Control returned · " : "") +
-              labels[state.mode]
+              (state.detail || labels[state.mode])
             : error
               ? "Disconnected"
               : "Starting Linux…"}
         </small>
-        {available && !shared && !observe && !trial && (
+        {available && !shared && (
           <button
             disabled={
-              busy || !!state?.task || (!!state && state.mode !== "view")
+              busy ||
+              !!state?.task ||
+              (!!state && !["off", "view"].includes(state.mode))
             }
             onClick={() => {
               render(undefined);
@@ -421,16 +683,20 @@ export function Computer({
               edit("");
               read("");
               list(undefined);
-              toggle(false);
-              capture(undefined);
-              checked("");
               switchHost(!remote);
             }}
           >
-            {remote ? "This Mac" : "Remote computer"}
+            {remote ? "Local Linux sandbox" : "Remote computer"}
+          </button>
+        )}
+        {state?.mode === "off" && (
+          <button disabled={busy} onClick={() => void act("state")}>
+            Start desktop
           </button>
         )}
         {state &&
+          state.mode !== "care" &&
+          state.mode !== "off" &&
           (manual ? (
             <button
               disabled={busy}
@@ -450,44 +716,16 @@ export function Computer({
             </button>
           ))}
       </div>
-      {observe && (
+      {manual && (
         <div className="desk-tools">
-          <small>
-            {recording
-              ? "Recording navigation"
-              : manual
-                ? "Recording paused"
-                : "Take control to demonstrate"}
-          </small>
-          <button
-            disabled={!manual || shared}
-            onClick={() => toggle(!recording)}
-          >
-            {recording ? "Pause recording" : "Record steps"}
+          <button disabled={busy} onClick={() => void act("leave")}>
+            Leave paused
           </button>
-          {manual && first && !recording && (
-            <button
-              disabled={busy}
-              onClick={async () => {
-                const result = await session.current?.send("checkStep", first);
-                checked(
-                  !result || result.value === "pause"
-                    ? "Cannot verify this screen."
-                    : !first.expected
-                      ? "The first target has no recognized label. Review it manually."
-                      : result.value === first.expected
-                        ? "First target matches. Nothing was clicked."
-                        : "The first target changed. Record it again.",
-                );
-              }}
-            >
-              Check first target
-            </button>
-          )}
-          {check && <small role="status">{check}</small>}
-          <button onClick={discard}>Discard recording</button>
-          <button onClick={finish}>Finish</button>
+          <small>Return control lets the bot use this desktop again.</small>
         </div>
+      )}
+      {state?.task && view && (
+        <small>Taking control stops the current task.</small>
       )}
       {state?.task && (
         <div className="desk-tools">
@@ -499,27 +737,8 @@ export function Computer({
       )}
       {frozen && manual && !shared ? (
         <Region frame={frozen} cancel={() => freeze("")} attach={attach} />
-      ) : frame ? (
-        <img
-          ref={target}
-          alt="Live Linux desktop"
-          className={manual ? "manual" : ""}
-          src={frame}
-          draggable={false}
-          tabIndex={manual ? 0 : -1}
-          onClick={(e) => pointer(e, 1)}
-          onContextMenu={(e) => pointer(e, 3)}
-          onWheel={(e) => {
-            if (manual && document.activeElement === target.current)
-              pointer(e, e.deltaY > 0 ? 5 : 4);
-          }}
-          onKeyDown={keyboard}
-        />
       ) : (
-        <div className="waiting">
-          <Monitor />
-          {error ? "Screen unavailable" : "Connecting to your computer…"}
-        </div>
+        screen
       )}
       {error && (
         <div className="desk-tools">
@@ -541,7 +760,7 @@ export function Computer({
           >
             Tab
           </button>
-          {!shared && !observe && (
+          {!shared && (
             <>
               <button
                 disabled={busy}
@@ -606,33 +825,17 @@ export function Computer({
           this computer paused. Use test accounts only.
         </small>
       )}
-      {manual && (
-        <form
-          className="desk-tools touch-entry"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!mobileText) return;
-            void act("input", { kind: "text", text: mobileText });
-            enter("");
-          }}
-        >
-          <input
-            placeholder="Type on this screen"
-            autoComplete="off"
-            autoCorrect="off"
-            maxLength={256}
-            value={mobileText}
-            onChange={(e) => enter(e.target.value)}
-          />
-          <button disabled={busy || !mobileText}>Type</button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void act("input", { kind: "key", key: "Return" })}
-          >
-            Enter
-          </button>
-        </form>
+      {typeHere}
+      {!shared && !remote && state && (
+        <ComputerCare
+          key={conversation}
+          bot={conversation}
+          generation={state.generation}
+          supported={maintenance}
+          off={state.mode === "off"}
+          locked={busy || !!state.task || (!view && state.mode !== "off")}
+          power={async (op) => void (await act(op))}
+        />
       )}
       {view && !state?.task && (
         <>

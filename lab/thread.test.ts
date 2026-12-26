@@ -120,3 +120,73 @@ test("a hello is the bot's own message, and only a real name is passed on", () =
   for (const odd of [undefined, 4, "a\nb", "x".repeat(41)])
     assert.equal(called(odd), "");
 });
+
+test("steps stay with their message and never change how it ended", () => {
+  const step = (news: object) => JSON.stringify(news);
+  const chat = absorb(blank, [
+    row("a", "user", "Send it"),
+    row("a", "tool", "Using Gmail…"),
+    row(
+      "a",
+      "step",
+      step({ n: 1, title: "Send email", write: true, state: "going" }),
+    ),
+    row("a", "step", step({ n: 1, state: "sent" })),
+  ]);
+  assert.equal(chat.messages[0].status, "tool", "the line above it stays");
+  assert.equal(chat.settled, 0);
+  const stopped = absorb(chat, [row("a", "cancelled", "Cancelled")]);
+  const end = seq;
+  assert.equal(stopped.settled, end);
+
+  // The answer to a change that was on its way arrives after the stop. The
+  // chat can still be marked as read, which takes its newest event.
+  const late = absorb(stopped, [
+    row("a", "step", step({ n: 1, state: "done" })),
+  ]);
+  const [m] = late.messages;
+  assert.deepEqual(
+    [m.status, m.detail, m.ended, m.steps?.[0].state],
+    ["cancelled", "Cancelled", end, "done"],
+  );
+  assert.equal(late.settled, seq);
+  const noted = absorb(late, [row("a", "noted", "Remembered: tea")]);
+  assert.equal(noted.settled, seq);
+  assert.deepEqual(noted.messages[0].noted, ["Remembered: tea"]);
+  assert.equal(noted.messages[0].status, "cancelled");
+});
+
+test("a step remembers how much had been said when it began", () => {
+  const step = (news: object) => JSON.stringify(news);
+  const [m] = absorb(blank, [
+    row("a", "user", "Send it"),
+    row("a", "text", "I’ll write "),
+    row("a", "text", "it."),
+    row("a", "step", step({ n: 1, title: "Send email", state: "going" })),
+    row("a", "step", step({ n: 1, state: "asks", ask: "q" })),
+    row("a", "text", "\n\nIt’s sent."),
+    row("a", "step", step({ n: 1, state: "done" })),
+    row("a", "step", step({ n: 2, title: "Add task", state: "going" })),
+  ]).messages;
+  assert.deepEqual(
+    m.steps!.map((s) => [s.n, s.at, s.state]),
+    [
+      [1, 14, "done"],
+      [2, 26, "going"],
+    ],
+  );
+});
+
+test("what a bot did on a computer can be read after a stop", () => {
+  const [m, plain] = absorb(blank, [
+    row("a", "user", "Look it up"),
+    row("a", "computer", "private"),
+    row("a", "tool", "Opening chrome…"),
+    row("a", "tool", "Opening example.com…"),
+    row("a", "cancelled", "Cancelled"),
+    row("b", "user", "Hi"),
+    row("b", "tool", "Searching the web…"),
+  ]).messages;
+  assert.deepEqual(m.did, ["Opening chrome", "Opening example.com"]);
+  assert.equal(plain.did, undefined, "a chat reply keeps steps of its own");
+});

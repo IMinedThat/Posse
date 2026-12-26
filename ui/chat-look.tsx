@@ -1,3 +1,7 @@
+import { portrait } from "./chat-portrait.ts";
+import { Face } from "./avatar.tsx";
+import { Shuffle } from "lucide-react";
+import "./chat-wave.css";
 import { useEffect, useState, type CSSProperties } from "react";
 type Look = { photo?: string; wallpaper?: string; color?: string };
 const colors = ["#494949", "#265985", "#22665d", "#734b81", "#914a36"];
@@ -93,9 +97,17 @@ function render({ image, x, y, zoom }: Crop, photo = true) {
 }
 export function Customize({
   current,
+  avatar,
+  color,
+  tint,
+  name,
   save,
 }: {
   current?: Look;
+  avatar?: number;
+  color?: string | null;
+  tint?: string;
+  name?: string;
   save: (value: Look) => Promise<void>;
 }) {
   const [draft, set] = useState<Look>(),
@@ -105,6 +117,7 @@ export function Customize({
     [saved, done] = useState(false);
   const value = draft ?? current ?? {};
   function edit(update: Look) {
+    fail("");
     set({ ...value, ...update });
     done(false);
   }
@@ -137,119 +150,161 @@ export function Customize({
   return (
     <div className="chat-appearance">
       <small>
-        Only on this device. A photo replaces the animated portrait in this chat
-        and sidebar.
+        Photos and generated portraits stay on this device. Save to use them in
+        chat and the bot list.
       </small>
-      <div
-        style={{
-          ...chatStyle(value),
-          padding: 14,
-          borderRadius: 14,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-        }}
-      >
-        {value.photo && (
-          <img
-            alt="Portrait preview"
-            width={54}
-            height={54}
-            style={{ borderRadius: "50%" }}
-            src={value.photo}
-          />
-        )}
-        <span className="mine" style={{ padding: 8, color: "white" }}>
-          Hello
-        </span>
+      <div className="chat-sample" style={chatStyle(value, tint)}>
+        <div>
+          {value.photo ? (
+            <img
+              alt="Portrait preview"
+              width={76}
+              height={76}
+              src={value.photo}
+            />
+          ) : (
+            avatar !== undefined && (
+              <Face id={avatar} color={color} animated={false} />
+            )
+          )}
+          <b>{name}</b>
+        </div>
+        <span>Hello</span>
       </div>
-      <div style={{ display: "flex", gap: 8 }}>
-        {colors.map((color, i) => (
+      <fieldset disabled={busy} className="chat-tools">
+        <legend>Portrait and background</legend>
+        <div>
           <button
             type="button"
-            key={color}
-            aria-label={
-              ["Graphite", "Blue", "Pine", "Plum", "Clay"][i] + " chat"
-            }
-            aria-pressed={value.color === color}
-            style={{
-              width: 28,
-              height: 28,
-              padding: 0,
-              borderRadius: "50%",
-              background: color,
-              color: "white",
+            onClick={() => {
+              try {
+                edit({ photo: portrait() });
+                position(undefined);
+                fail("");
+              } catch {
+                fail("Couldn’t draw a portrait on this device.");
+              }
             }}
-            onClick={() => edit({ color })}
           >
-            {value.color === color ? "✓" : ""}
+            <Shuffle size={16} /> Generate locally
           </button>
-        ))}
-      </div>
-      {(["Photo", "Background"] as const).map((label) => (
-        <label key={label}>
-          {label}
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            disabled={busy}
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (f) void file(f, label === "Photo");
-            }}
-          />
-        </label>
-      ))}
-      {crop &&
-        (["zoom", "x", "y"] as const).map((field, i) => (
-          <label key={field}>
-            {["Zoom", "Horizontal", "Vertical"][i]}
+          {value.photo && (
+            <button
+              type="button"
+              onClick={() => {
+                position(undefined);
+                edit({ photo: undefined });
+              }}
+            >
+              Remove photo
+            </button>
+          )}
+        </div>
+        {(["Photo", "Background"] as const).map((label) => (
+          <label key={label}>
+            {label}
             <input
-              type="range"
-              min={i ? 0 : 1}
-              max={i ? 1 : 4}
-              step=".01"
-              value={crop[field]}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              disabled={busy}
               onChange={(e) => {
-                const next = { ...crop, [field]: Number(e.target.value) };
-                position(next);
-                edit({ photo: render(next) });
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) void file(f, label === "Photo");
               }}
             />
           </label>
         ))}
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => {
-          position(undefined);
-          set({});
-          done(false);
-        }}
-      >
-        Reset appearance
-      </button>
-      <button
-        type="button"
-        disabled={busy || !draft}
-        onClick={async () => {
-          lock(true);
-          fail("");
-          try {
-            await save(value);
-            done(true);
-            set(undefined);
-          } catch {
-            fail("Couldn’t save on this device.");
-          } finally {
-            lock(false);
-          }
-        }}
-      >
-        Save appearance
-      </button>
-      {saved && <small>Appearance saved</small>}
+        {crop &&
+          (["zoom", "x", "y"] as const).map((field, i) => (
+            <label key={field}>
+              {["Zoom", "Horizontal", "Vertical"][i]}
+              <input
+                type="range"
+                min={i ? 0 : 1}
+                max={i ? 1 : 4}
+                step=".01"
+                value={crop[field]}
+                onChange={(e) => {
+                  const next = { ...crop, [field]: Number(e.target.value) };
+                  position(next);
+                  edit({ photo: render(next) });
+                }}
+              />
+            </label>
+          ))}
+
+        {value.wallpaper && (
+          <button type="button" onClick={() => edit({ wallpaper: undefined })}>
+            Remove background
+          </button>
+        )}
+      </fieldset>
+      <fieldset disabled={busy} className="chat-tools">
+        <legend>Message color</legend>
+        <div style={{ display: "flex", gap: 8 }}>
+          {colors.map((color, i) => (
+            <button
+              type="button"
+              key={color}
+              aria-label={
+                ["Graphite", "Blue", "Pine", "Plum", "Clay"][i] + " chat"
+              }
+              aria-pressed={value.color === color}
+              style={{
+                width: 28,
+                height: 28,
+                padding: 0,
+                borderRadius: "50%",
+                background: color,
+                color: "white",
+              }}
+              onClick={() => edit({ color })}
+            >
+              {value.color === color ? "✓" : ""}
+            </button>
+          ))}
+        </div>
+        {value.color && (
+          <button type="button" onClick={() => edit({ color: undefined })}>
+            Use bot color
+          </button>
+        )}
+      </fieldset>
+      <div className="chat-save">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            position(undefined);
+            fail("");
+            set({});
+            done(false);
+          }}
+        >
+          Reset appearance
+        </button>
+        <button
+          type="button"
+          disabled={busy || !draft}
+          onClick={async () => {
+            lock(true);
+            fail("");
+            try {
+              await save(value);
+              done(true);
+              set(undefined);
+            } catch {
+              fail("Couldn’t save on this device.");
+            } finally {
+              lock(false);
+            }
+          }}
+        >
+          Save appearance
+        </button>
+      </div>
+      {saved && <small role="status">Appearance saved</small>}
       {error && <small role="alert">{error}</small>}
     </div>
   );

@@ -1,8 +1,10 @@
+import { folded, useEscape } from "./escape.ts";
 import {
   ConnectedApps,
   appRequest,
   shelfOf as shelfOfApp,
 } from "./connected-apps.tsx";
+import { repeat } from "./repeat.ts";
 import { apps } from "../controller/app-catalog.ts";
 import {
   shelves,
@@ -18,6 +20,12 @@ import {
   ready,
   type Values,
 } from "../controller/tool-form.ts";
+import { readAddress } from "../controller/connector-address.ts";
+import type { Suggestion } from "../controller/connector-suggest.ts";
+import { find, rank } from "./market-find.ts";
+import { BotShelf } from "./market-bot.tsx";
+import type { Skill } from "./teach.tsx";
+import "./market.css";
 import { ToolFields } from "./tool-fields.tsx";
 import { Fragment, useEffect, useRef, useState } from "react";
 import {
@@ -105,7 +113,7 @@ const shelfOf: Record<Provider, Shelf> = {
   custom: "Advanced",
 };
 type Provider = keyof typeof catalog;
-type Bot = { name: string; generation?: number };
+type Bot = { name: string; generation?: number; auth?: string };
 type Item = {
   account_alias?: string;
   id: string;
@@ -201,12 +209,10 @@ export function useIntegrations(
     set([]);
     if (!active) return;
     void refresh();
-    const timer = setInterval(() => {
-      if (!document.hidden) void refresh();
-    }, 3500);
+    const stop = repeat(refresh, 3500, Infinity);
     return () => {
       request.current++;
-      clearInterval(timer);
+      stop();
     };
   }, [bot, active, generation]);
   return { items, accounts, refresh, error, routes, redirect };
@@ -294,16 +300,28 @@ export function Integrations({
   bots,
   add,
   onDetail,
+  useSkill,
 }: {
   lookup?: string;
   initial: string;
   bots: Record<string, Bot>;
   add?: (value: string) => void;
   onDetail: (detail: boolean) => void;
+  // Puts a skill of the open bot into its message box.
+  useSkill?: (skill: Skill) => void;
 }) {
   const [target, select] = useState<Target>();
-  const [panel, choose] = useState(lookup === "connected-apps" ? "all" : "");
+  // What brought them here: words to search for, all apps or “app:gmail”.
+  const start =
+    lookup === "connected-apps"
+      ? "all"
+      : (/^app:(\w+)$/.exec(lookup)?.[1] ?? "");
+  const [panel, choose] = useState(start);
   const [project, setProject] = useState<AppState | null>();
+  // Whose Marketplace this is. The open chat's bot, until they pick another.
+  const [chosen, pickPerson] = useState(initial);
+  const person = bots[chosen] ? chosen : initial;
+  const [suggested, suggest] = useState<{ bot: string; list: Suggestion[] }>();
   const linked = apps.flatMap((app) => {
     const accounts = project?.accounts.filter(
       (a) => a.app === app.id && (a.active || a.lapsed),
@@ -338,10 +356,12 @@ export function Integrations({
   }
 
   const [section, sectionTo] = useState("All"),
-    [search, filter] = useState(lookup === "connected-apps" ? "" : lookup);
+    [search, filter] = useState(start ? "" : lookup);
   const [connected, setConnected] = useState<string[]>([]);
   const [all, setAll] = useState<Grant[]>([]),
     [error, fail] = useState("");
+  const [loaded, ready] = useState(false);
+  const [turned, reload] = useState(0);
   const [notice, note] = useState("");
   const ids = JSON.stringify(Object.keys(bots));
   const open = !!target || !!panel;
@@ -361,24 +381,30 @@ export function Integrations({
     };
   }, [open, initial]);
   useEffect(() => {
+    if (open || !bots[person]) return;
+    let active = true;
+    // Without suggestions the page is just as useful, so it says nothing.
+    api(person, { action: "recommend" }).then(
+      (data) => {
+        if (active) suggest({ bot: person, list: data.suggestions ?? [] });
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [open, person, turned]);
+  useEffect(() => {
     onDetail(open);
   }, [open, onDetail]);
-  useEffect(() => {
-    if (!open) return;
-    function back(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.isComposing || event.defaultPrevented)
-        return;
-      const backButton = document.querySelector<HTMLButtonElement>(
-        ".connections .return",
-      );
-      if (backButton) {
-        event.preventDefault();
-        backButton.click();
-      }
-    }
-    document.addEventListener("keydown", back);
-    return () => document.removeEventListener("keydown", back);
-  }, [open]);
+  // A part folded open on the page folds first. Then the page goes back.
+  const place = useRef<HTMLDivElement>(null);
+  useEscape(open, () => {
+    if (folded(place.current)) return;
+    const back = place.current?.querySelector<HTMLButtonElement>(".return");
+    if (!back) return false;
+    back.click();
+  });
   useEffect(() => {
     if (open) return;
     let active = true;
@@ -401,6 +427,7 @@ export function Integrations({
         }),
       );
       if (!active) return;
+      ready(true);
       setConnected([...services]);
       setAll(
         results.flatMap((result) =>
@@ -417,18 +444,18 @@ export function Integrations({
     return () => {
       active = false;
     };
-  }, [open, ids]);
-  function begin(provider: Provider, url = "") {
+  }, [open, ids, turned]);
+  function begin(provider: Provider, url = "", one = false) {
     note("");
     select({
-      bot: initial,
+      bot: person,
       provider,
       url,
-      allBots: listed(url)?.account ? false : undefined,
+      allBots: one || listed(url)?.account ? false : undefined,
     });
   }
   function manage(group: Grant[]) {
-    const grant = group.find((g) => g.conversation === initial) ?? group[0];
+    const grant = group.find((g) => g.conversation === person) ?? group[0];
     note("");
     select({
       bot: grant.conversation,
@@ -452,8 +479,7 @@ export function Integrations({
       logo: <ConnectorLogo provider={g.provider} url={g.url} />,
     })),
   ];
-  const match = (value: string) =>
-    value.toLowerCase().includes(search.trim().toLowerCase());
+  const match = (value: string) => rank({ name: "", words: value }, search) > 0;
   const managedMatches = linked.filter((app) =>
     match(
       [
@@ -480,7 +506,7 @@ export function Integrations({
   const extras = apps.filter((a) => !official.some((e) => e.name === a.name));
   const titles = (app: (typeof apps)[number]) =>
     app.actions.map((t) => t.title).join(" · ");
-  const goods = [
+  const everything = [
     ...official.map((entry) => {
       const app = apps.find((a) => a.name === entry.name);
       return {
@@ -491,6 +517,8 @@ export function Integrations({
         words: [
           entry.group,
           entry.words,
+          entry.about,
+          app?.words,
           entry.url,
           entry.account && "sign in",
         ].join(" "),
@@ -498,7 +526,8 @@ export function Integrations({
         group: groups.find(
           (g) => g[0].provider === "custom" && g[0].url === entry.url,
         ),
-        open: () => (app ? choose(app.id) : begin("custom", entry.url)),
+        open: (one?: boolean) =>
+          app ? choose(app.id) : begin("custom", entry.url, one),
       };
     }),
     ...extras.map((app) => ({
@@ -522,7 +551,7 @@ export function Integrations({
         k === "custom" || k === "grafana"
           ? undefined
           : groups.find((g) => g[0].provider === k),
-      open: () => begin(k),
+      open: (one?: boolean) => begin(k, "", one),
     })),
     {
       key: "composio",
@@ -535,9 +564,53 @@ export function Integrations({
       open: () => begin("custom", managedHost),
     },
   ]
-    .filter((g) => match([g.name, g.about, g.words].join(" ")))
     // Apps a bot can act in come before places it can only look things up.
     .sort((a, b) => Number(managed(b.name)) - Number(managed(a.name)));
+  const goods = find(everything, search);
+  // Only what this bot doesn't have. An account that is there already just
+  // needs access.
+  const fitting = (suggested?.bot === person ? suggested.list : [])
+    .filter(
+      ({ name }) =>
+        !linked.some((a) => a.name === name && a.botIds.includes(person)),
+    )
+    .flatMap(({ name, why }) => {
+      const good = everything.find((g) => g.name === name);
+      return good ? [{ ...good, why }] : [];
+    })
+    .slice(0, 4);
+  const suggestions = fitting.length > 0 && bots[person] && (
+    <section
+      className="suggestions"
+      aria-label={"Suggested for " + bots[person].name}
+    >
+      <h4>
+        Suggested for {bots[person].name}
+        {section === "All" && (
+          <button onClick={() => sectionTo("By bot")}>
+            What it has
+            <ChevronRight />
+          </button>
+        )}
+      </h4>
+      <ul>
+        {fitting.map(({ key, name, why, logo, open }) => (
+          <li key={key}>
+            <button onClick={() => open(true)}>
+              {logo}
+              <span>
+                <b>{name}</b>
+                <small>{why}</small>
+                {linked.some((a) => a.name === name) && (
+                  <small>Connected. This bot has no access yet.</small>
+                )}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
   const onShow = shelves
     .filter((shelf) => section === "All" || section === shelf)
     .map((shelf) => {
@@ -552,28 +625,34 @@ export function Integrations({
     })
     .filter(([, list]) => list.length);
   return (
-    <div className="connections">
+    <div className="connections" ref={place}>
       {panel ? (
         <ConnectedApps
           key={panel}
-          initial={initial}
+          initial={person}
           bots={bots}
           selected={panel}
           choose={choose}
           close={() => choose("")}
           direct={(name) => {
             const { url } = official.find((e) => e.name === name)!;
-            const group = groups.find((g) => g[0].url === url);
+            const group = groups.find(
+              (g) =>
+                g[0].url === url && g.some((i) => i.conversation === person),
+            );
             choose("");
             if (group) manage(group);
-            else begin("custom", url);
+            else begin("custom", url, true);
           }}
         />
       ) : target ? (
         <Manager
-          key={
-            target.bot + ":" + bots[target.bot].generation + ":" + target.grant
-          }
+          key={[
+            target.bot,
+            bots[target.bot].generation,
+            target.grant,
+            target.url,
+          ].join(":")}
           target={target}
           bots={bots}
           change={select}
@@ -605,7 +684,7 @@ export function Integrations({
               <ChevronRight />
             </button>
           )}
-          {section !== "Advanced" && (
+          {section !== "Advanced" && section !== "By bot" && (
             <button className="app-row" onClick={() => choose("all")}>
               <ConnectorLogo provider="custom" url={managedHost} />
               Connected apps
@@ -613,25 +692,66 @@ export function Integrations({
               <ChevronRight />
             </button>
           )}
-          <label className="search">
-            <Search />
-            <input
-              placeholder="Find integrations"
-              value={search}
-              onChange={(e) => filter(e.target.value)}
-            />
-          </label>
+          {section !== "By bot" && (
+            <label className="search">
+              <Search />
+              <input
+                aria-label="Find integrations"
+                placeholder="Find integrations"
+                value={search}
+                onChange={(e) => filter(e.target.value)}
+              />
+            </label>
+          )}
           <div className="market-tabs">
-            {["All", "Installed", ...shelves].map((item) => (
+            {["All", "Installed", "By bot", ...shelves].map((item) => (
               <button
                 key={item}
                 aria-pressed={section === item}
-                onClick={() => sectionTo(item)}
+                onClick={() => {
+                  if (item === "By bot") filter("");
+                  sectionTo(item);
+                }}
               >
                 {item}
               </button>
             ))}
           </div>
+          {section === "By bot" && bots[person] && (
+            <BotShelf
+              key={person}
+              bot={person}
+              bots={bots}
+              changed={() => reload((n) => n + 1)}
+              pick={pickPerson}
+              plugins={all.filter((g) => g.conversation === person)}
+              loaded={loaded}
+              look={(g) => ({
+                title: title(g),
+                logo: <ConnectorLogo provider={g.provider} url={g.url} />,
+                from: g.url ? host(g.url) : "On this computer",
+              })}
+              manage={(g) => manage([g])}
+              toggle={async (g) => {
+                try {
+                  await api(person, {
+                    action: g.enabled ? "disable" : "enable",
+                    id: g.id,
+                    revision: g.revision,
+                    generation: bots[person].generation,
+                  });
+                } finally {
+                  reload((n) => n + 1);
+                }
+              }}
+              project={project}
+              openApp={choose}
+              browse={() => sectionTo("All")}
+              suggestions={suggestions}
+              useSkill={person === initial ? useSkill : undefined}
+            />
+          )}
+          {section === "All" && !search.trim() && suggestions}
           {section === "Installed" &&
             !installed.length &&
             !managedMatches.length && (
@@ -661,7 +781,9 @@ export function Integrations({
                             ? "Needs a new sign-in"
                             : app.botIds.length
                               ? app.botIds.map((id) => bots[id].name).join(", ")
-                              : "No bots have access"}
+                              : app.actions.some((t) => t.draft)
+                                ? "No bot can read this mailbox"
+                                : "No bots have access"}
                         </small>
                       </span>
                       <ChevronRight />
@@ -712,6 +834,7 @@ export function Integrations({
               </>
             )}
           {section !== "Installed" &&
+            section !== "By bot" &&
             onShow.map(([shelf, list, total]) => (
               <div key={shelf} role="group" aria-label={shelf}>
                 <h4>{shelf}</h4>
@@ -731,7 +854,7 @@ export function Integrations({
                       <span>
                         {name}
                         {(connected.includes(name) ||
-                          linked.some((a) => a.name === name)) && (
+                          linked.some((a) => a.name === name && !a.lapsed)) && (
                           <small className="health" data-ready="true">
                             Account connected
                           </small>
@@ -755,6 +878,7 @@ export function Integrations({
               </div>
             ))}
           {section !== "Installed" &&
+            section !== "By bot" &&
             !onShow.length &&
             !(
               section === "All" &&
@@ -798,6 +922,8 @@ function Manager({
     [token, secret] = useState(""),
     [tools, found] = useState<Tool[]>([]),
     [tool, setTool] = useState(""),
+    // Several actions of one service can be added together.
+    [picked, tick] = useState<string[]>([]),
     [issue, fail] = useState(""),
     [result, display] = useState(""),
     [busy, setBusy] = useState(""),
@@ -807,8 +933,19 @@ function Manager({
   const provider = record?.provider ?? target.provider;
   const managed =
     provider === "custom" && managedConnection(record?.url ?? url);
-  const entry = provider === "custom" ? listed(record?.url ?? url) : undefined;
+  const entry =
+    provider === "custom" ? listed(record?.url ?? target.url) : undefined;
   const label = record?.account_alias ?? account.trim();
+  // Read as it is typed. Only an address Posse could use is ever sent.
+  const address =
+    provider === "custom" && !entry ? readAddress(url) : undefined;
+  const server = address ? (address.url ?? "") : url.trim();
+  const added = entry?.account
+    ? items
+        .filter((i) => i.url === entry.url && (i.account_alias ?? "") === label)
+        .map((i) => i.tool)
+    : [];
+  const remaining = tools.filter((t) => !added.includes(t.name));
   const signed =
     !!entry?.account &&
     accounts.some((a) => a.url === entry.url && a.label === label);
@@ -849,6 +986,7 @@ function Manager({
     secret("");
     found([]);
     setTool("");
+    tick([]);
     fail("");
     display("");
     note("");
@@ -882,14 +1020,17 @@ function Manager({
       }
       const adding = action === "install" || action === "add";
       const data = await api(bot, {
-        action,
+        action: action === "install" && entry?.account ? "installSet" : action,
+        tools: tools
+          .filter((t) => picked.includes(t.name))
+          .map((t) => ({ tool: t.name, pin: t.fingerprint })),
         account_alias: record?.account_alias ?? account.trim(),
         allBots: adding && allBots,
         generation: profile.generation,
         id: record?.id,
         revision: record?.revision,
         provider,
-        url: record && action === "signOut" ? record.url : url.trim(),
+        url: record && action === "signOut" ? record.url : server,
         tool,
         pin: active?.fingerprint,
         query,
@@ -900,13 +1041,14 @@ function Manager({
       if (action === "inspect") {
         secret("");
         found(data.tools);
-        setTool(
-          (
-            data.tools.find((t: Tool) => t.name === entry?.prefer) ??
-            data.tools.find((t: Tool) => /search|find/.test(t.name)) ??
-            data.tools[0]
-          ).name,
-        );
+        const open = data.tools.filter((t: Tool) => !added.includes(t.name));
+        const first =
+          open.find((t: Tool) => t.name === entry?.prefer) ??
+          open.find((t: Tool) => /search|find/.test(t.name)) ??
+          open[0] ??
+          data.tools[0];
+        setTool(first.name);
+        tick(open.length ? [first.name] : []);
       } else if (action === "read") display(data.output);
       else if (action === "signOut") note("Signed out of " + entry?.name + ".");
       else {
@@ -915,10 +1057,13 @@ function Manager({
             ? i.id === record.id
             : (i.account_alias ?? "") === account.trim() &&
               i.provider === provider &&
-              (!(tool || entry?.tool) || i.tool === (tool || entry?.tool)) &&
-              (!url ||
-                i.url === new URL(url.trim()).href ||
-                i.url === new URL(url.trim()).origin),
+              (entry?.account
+                ? picked.includes(i.tool) &&
+                  !data.failed?.some((f: { tool: string }) => f.tool === i.tool)
+                : !(tool || entry?.tool) || i.tool === (tool || entry?.tool)) &&
+              (!server ||
+                i.url === new URL(server).href ||
+                i.url === new URL(server).origin),
         );
         if (action === "remove") {
           exit(
@@ -934,6 +1079,8 @@ function Manager({
         if (!item)
           throw Error("Refresh Marketplace to check this installation.");
         const failed: string[] = data.skipped ?? [];
+        const refused: { tool: string; error: string }[] = data.failed ?? [];
+        const count = picked.length - refused.length;
         if (adding && !item.enabled)
           throw Error(
             "This connector is disabled. Open Installed to review access.",
@@ -941,7 +1088,7 @@ function Manager({
         if (
           action === "install" &&
           provider === "custom" &&
-          item.pin !== active?.fingerprint
+          item.pin !== tools.find((t) => t.name === item.tool)?.fingerprint
         )
           throw Error(
             "A different version is installed. Review its update before granting access.",
@@ -950,7 +1097,10 @@ function Manager({
           for (const id of extra) {
             try {
               const response = await api(id, {
-                action: "install",
+                action: entry?.account ? "installSet" : "install",
+                tools: tools
+                  .filter((t) => picked.includes(t.name))
+                  .map((t) => ({ tool: t.name, pin: t.fingerprint })),
                 generation: bots[id].generation,
                 provider: item.provider,
                 url: item.url,
@@ -959,6 +1109,7 @@ function Manager({
                 pin: item.pin,
               });
               if (
+                response.failed?.length ||
                 !response.items.some(
                   (i: Item) => signature(i) === signature(item) && i.enabled,
                 )
@@ -972,11 +1123,19 @@ function Manager({
         reset();
         pick(item.id);
         include([]);
-        if (failed.length)
+        if (failed.length || refused.length)
           fail(
-            "Skipped " +
-              failed.join(", ") +
-              ". Check that it is supported here, or its existing access.",
+            [
+              failed.length &&
+                "Skipped " +
+                  failed.join(", ") +
+                  ". Check that it is supported here, or its existing access.",
+              ...refused.map(
+                (f) => `${readable(f.tool, entry?.name)}: ${f.error}`,
+              ),
+            ]
+              .filter(Boolean)
+              .join(" "),
           );
         note(
           action === "disable"
@@ -986,7 +1145,7 @@ function Manager({
               : action === "renew"
                 ? "Now using the new version."
                 : adding && entry
-                  ? `Added for ${allBots ? "all your bots" : [profile.name, ...extra.map((id) => bots[id].name).filter((name) => !failed.includes(name))].join(", ")}. Try it here, or start a chat message with “Use ${entry.name}”.`
+                  ? `Added ${count > 1 ? count + " actions " : ""}for ${allBots ? "all your bots" : [profile.name, ...extra.map((id) => bots[id].name).filter((name) => !failed.includes(name))].join(", ")}. Try it here, or start a chat message with “Use ${entry.name}”.`
                   : adding
                     ? allBots
                       ? "Installed for all eligible bots. New bots will inherit access."
@@ -1304,17 +1463,57 @@ function Manager({
                 {signed && !!tools.length && (
                   <fieldset className="grant-picker tool-choice">
                     <legend>What bots can do with it</legend>
+                    {remaining.length > 2 && (
+                      <button
+                        type="button"
+                        disabled={!!busy}
+                        onClick={() => {
+                          const open = tools
+                            .map((t) => t.name)
+                            .filter((n) => !added.includes(n))
+                            .slice(0, 20);
+                          tick(picked.length < open.length ? open : []);
+                        }}
+                      >
+                        {picked.length < Math.min(20, remaining.length)
+                          ? remaining.length > 20
+                            ? "Choose first 20"
+                            : "Choose all"
+                          : "Choose none"}
+                      </button>
+                    )}
+                    {!remaining.length && (
+                      <small>
+                        All actions are already installed. Manage access under
+                        By bot.
+                      </small>
+                    )}
+                    {remaining.length > 20 && (
+                      <small>Choose up to 20 actions at a time.</small>
+                    )}
                     {tools.map((t) => (
                       <label key={t.name}>
                         <input
-                          type="radio"
-                          name="tool"
-                          checked={tool === t.name}
-                          disabled={!!busy}
-                          onChange={() => setTool(t.name)}
+                          type="checkbox"
+                          checked={
+                            added.includes(t.name) || picked.includes(t.name)
+                          }
+                          disabled={
+                            !!busy ||
+                            added.includes(t.name) ||
+                            (picked.length > 19 && !picked.includes(t.name))
+                          }
+                          onChange={(e) =>
+                            tick(
+                              e.target.checked
+                                ? [...picked, t.name]
+                                : picked.filter((n) => n !== t.name),
+                            )
+                          }
                         />
                         <span>
                           {readable(t.name, entry.name)}
+                          {added.includes(t.name) && " · Added"}
                           <small>
                             {t.description.split(/(?<=\.)\s|\n/)[0]}
                           </small>
@@ -1338,6 +1537,7 @@ function Manager({
                           labelAccount(e.target.value);
                           found([]);
                           setTool("");
+                          tick([]);
                           looked.current = false;
                         }}
                       />
@@ -1358,7 +1558,7 @@ function Manager({
                     disabled={
                       locked ||
                       !routes.custom ||
-                      (!!entry.account && (!signed || !active))
+                      (!!entry.account && (!signed || !picked.length))
                     }
                     onClick={() => void run(entry.account ? "install" : "add")}
                   >
@@ -1401,7 +1601,11 @@ function Manager({
                   <label>
                     Server URL
                     <input
-                      type="url"
+                      type={provider === "custom" ? "text" : "url"}
+                      inputMode="url"
+                      spellCheck={false}
+                      aria-invalid={!!address?.problem || undefined}
+                      aria-describedby={address ? "address-help" : undefined}
                       autoComplete="off"
                       placeholder={
                         provider === "custom"
@@ -1418,6 +1622,48 @@ function Manager({
                       disabled={locked}
                     />
                   </label>
+                )}
+                {address && (
+                  <div id="address-help" className="address" aria-live="polite">
+                    {address.problem ? (
+                      <small data-problem>{address.problem}</small>
+                    ) : (
+                      address.url && (
+                        <small>
+                          Posse will connect to <b>{address.host}</b> over
+                          HTTPS.
+                        </small>
+                      )
+                    )}
+                    {address.note && <small data-problem>{address.note}</small>}
+                    {address.known && (
+                      <small>
+                        {address.known} is in Marketplace already, with its own
+                        setup.{" "}
+                        <button
+                          type="button"
+                          className="inline"
+                          disabled={!!busy}
+                          onClick={() => {
+                            const { url } = official.find(
+                              (e) => e.name === address.known,
+                            )!;
+                            secret("");
+                            change({
+                              bot,
+                              provider: "custom",
+                              url,
+                              allBots: false,
+                            });
+                            reset();
+                            setUrl(url);
+                          }}
+                        >
+                          Use {address.known}
+                        </button>
+                      </small>
+                    )}
+                  </div>
                 )}
                 {provider === "custom" && (
                   <>
@@ -1443,7 +1689,7 @@ function Manager({
                       Enter it again on the first read.
                     </small>
                     <button
-                      disabled={locked || !url}
+                      disabled={locked || !server || !!listed(server)}
                       onClick={() => void run("inspect")}
                     >
                       Inspect tools

@@ -21,23 +21,26 @@ test("a Mac notification only comes when it is wanted and useful", () => {
   assert.ok(shouldAlert({ ...wanted, pausedUntil: 900 }), "a pause ends");
 });
 test("it names the bot and what it needs, never what was said", () => {
-  assert.equal(wording("AI Scout", kindOf("done")), "AI Scout replied");
+  assert.equal(wording("AI Scout", kindOf("done")!), "AI Scout replied");
   assert.equal(
-    wording("AI Scout", kindOf("review")),
+    wording("AI Scout", kindOf("review")!),
     "AI Scout needs your answer",
   );
   assert.equal(
-    wording("AI Scout", kindOf("fileReview")),
+    wording("AI Scout", kindOf("fileReview")!),
     "AI Scout needs your answer",
   );
   assert.equal(
-    wording("AI Scout", kindOf("approval")),
+    wording("AI Scout", kindOf("approval")!),
     "AI Scout needs your answer",
   );
   assert.equal(
-    wording("AI Scout", kindOf("error")),
+    wording("AI Scout", kindOf("error")!),
     "AI Scout couldn’t finish",
   );
+  // Somebody asked for a stop, and an unknown ending is never called a reply.
+  for (const event of ["cancelled", "denied", "schedule", "something new"])
+    assert.equal(kindOf(event), undefined, event);
   assert.equal(wording("A\nB\u202e  C", "reply"), "A B C replied");
   assert.ok(wording("x".repeat(400), "ask").length < 120);
 });

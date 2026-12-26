@@ -1,10 +1,12 @@
+import { useReaction } from "./chat-reactions.tsx";
+import { plain } from "./plain.ts";
 import { api } from "./bots.tsx";
 import { say, voiceOf } from "./speech.ts";
 import { speakable } from "./voice.ts";
 import { taskAccess } from "./integrations.tsx";
 import type { Skill } from "./teach.tsx";
-import { AnswerInfo, openAnswerInfo } from "./answer-info.tsx";
-import { Menu, type Anchor } from "./bot-menu.tsx";
+import { openAnswerInfo } from "./answer-info.tsx";
+import { Menu, messageContext, type Anchor } from "./bot-menu.tsx";
 import { Face } from "./avatar.tsx";
 import type { Roster } from "./bots.tsx";
 import {
@@ -22,6 +24,7 @@ import {
   Square,
   GitBranch,
   Heart,
+  SmilePlus,
   Link2,
   Check,
   ChevronDown,
@@ -34,6 +37,7 @@ import {
   X,
 } from "lucide-react";
 import { lazy, Suspense } from "react";
+import { Mentions } from "./mentions.tsx";
 const Formatted = lazy(() => import("./formatted.tsx"));
 
 const small = matchMedia("(max-width: 640px)");
@@ -195,7 +199,10 @@ export function MessageField({
   change,
   limit,
   disabled,
+  hint,
 }: {
+  // Shown in the empty box instead of the bot's name.
+  hint?: string;
   members?: Roster["bots"];
   bot?: string;
   groups?: { id: string; name: string }[];
@@ -229,7 +236,18 @@ export function MessageField({
   }, [value, ref]);
   const [index, highlight] = useState(0),
     [hidden, hide] = useState(false);
-  const match = members && /(?:^|\s)@([^@,;:.!?\n]{0,40})$/.exec(value);
+  // Where someone is typing. Text that came from elsewhere is read to its end.
+  const [spot, point] = useState({ value, at: value.length });
+  const at = spot.value === value ? spot.at : value.length;
+  const match =
+    members && /(?:^|\s)@([^@,;:.!?\n]{0,40})$/.exec(value.slice(0, at));
+  // Set once the completed name is in the box.
+  const next = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    if (next.current === undefined) return;
+    ref.current!.setSelectionRange(next.current, next.current);
+    next.current = undefined;
+  }, [value, ref]);
   const slash = members && /^\/([^/\n]{0,80})$/.exec(value);
   type Suggestion = {
     id: string;
@@ -244,7 +262,8 @@ export function MessageField({
     ? ""
     : slash
       ? "tasks"
-      : match && value.startsWith("@")
+      : // An app or a group takes the place of everything that was typed.
+        match && !match.index && value.startsWith("@") && at === value.length
         ? "targets"
         : "";
   useEffect(() => {
@@ -319,6 +338,12 @@ export function MessageField({
               m.name.toLowerCase().includes(query) ||
               m.description?.toLowerCase().includes(query),
           )
+          // What starts with these letters comes before what contains them.
+          .sort(
+            (a, b) =>
+              Number(b.name.toLowerCase().startsWith(query)) -
+              Number(a.name.toLowerCase().startsWith(query)),
+          )
           .slice(0, 6)
       : [];
   const active = index % Math.max(1, choices.length);
@@ -328,6 +353,9 @@ export function MessageField({
       enter?.(option.id);
       return;
     }
+    const start = value.lastIndexOf("@", at - 1) + 1;
+    const rest = value.slice(at);
+    const mention = option.name + (/^\s/.test(rest) ? "" : " ");
     const text =
       option.kind === "Task"
         ? "Use my task " + option.name
@@ -335,8 +363,9 @@ export function MessageField({
           ? "Use " + option.name + " "
           : option.kind === "Routine"
             ? "Test routine " + option.name
-            : value.slice(0, value.lastIndexOf("@") + 1) + option.name + " ";
+            : value.slice(0, start) + mention + rest;
     if (text.length > limit) return;
+    if (!option.kind && rest) next.current = start + mention.length;
     change(text);
     hide(true);
     ref.current?.focus();
@@ -345,6 +374,7 @@ export function MessageField({
     <>
       {!!choices.length && (
         <div
+          id="mentions"
           className="mentions"
           role="listbox"
           aria-label={slash ? "Taught tasks" : "Mention a bot"}
@@ -376,21 +406,30 @@ export function MessageField({
       )}
       <textarea
         aria-autocomplete={members ? "list" : undefined}
+        aria-haspopup={members ? "listbox" : undefined}
+        aria-controls={choices.length ? "mentions" : undefined}
         aria-activedescendant={
           choices.length ? "mention-" + choices[active].id : undefined
         }
         ref={ref}
         rows={1}
-        placeholder={(phone ? "Ask " : "Message ") + name}
+        placeholder={hint ?? (phone ? "Ask " : "Message ") + name}
         aria-label={"Message " + name}
         value={value}
         maxLength={limit}
         disabled={disabled}
         onBlur={() => hide(true)}
         onChange={(e) => {
-          hide(e.target.selectionEnd !== e.target.value.length);
+          point({ value: e.target.value, at: e.target.selectionEnd });
+          hide(false);
           highlight(0);
           change(e.target.value);
+        }}
+        onSelect={(e) => {
+          // Going somewhere else in the text isn't writing a name.
+          const { selectionStart, selectionEnd } = e.currentTarget;
+          if (selectionStart !== selectionEnd || selectionEnd !== at)
+            hide(true);
         }}
         onKeyDown={(e) => {
           if (
@@ -445,10 +484,14 @@ export function MessageField({
 
 // Render only text and formatting. No HTML, embeds, automatic image loads or navigation.
 export const ReplyBody = memo(function ReplyBody({ text }: { text: string }) {
-  if (!/[\n*_~#`>|\[]|https?:/.test(text))
-    return <p className="reply">{text}</p>;
+  const words = (
+    <p className="reply">
+      <Mentions text={text} />
+    </p>
+  );
+  if (!/[\n*_~#`>|\[]|https?:/.test(text)) return words;
   return (
-    <Suspense fallback={<p className="reply">{text}</p>}>
+    <Suspense fallback={words}>
       <Formatted text={text} />
     </Suspense>
   );
@@ -474,9 +517,8 @@ export function ReplyBubble({
   complete: boolean;
 }) {
   const [status, set] = useState("");
-  const [liked, like] = useState(
-    () => !!message && saved("heart." + message) === "yes",
-  );
+  const reaction = useReaction(message, set);
+  const liked = reaction.liked;
   const [menu, openMenu] = useState<Anchor>();
   const wasOpen = useRef(false);
   const response = useRef<HTMLDivElement>(null);
@@ -534,32 +576,42 @@ export function ReplyBubble({
       : []),
     ...(message
       ? [
+          ["React to reply", SmilePlus] as const,
           [liked ? "Unlike reply" : "Like reply", Heart] as const,
           ["Copy message link", Link2] as const,
         ]
       : []),
-    ["Read aloud", Volume2],
+    ["Quote reply", CornerUpLeft],
+    ["Copy reply", Copy],
+    [reading ? "Stop reading" : "Read aloud", Volume2],
   ];
   function choose(action: string) {
     if (action === "Reply details") openAnswerInfo(message!);
     if (action === "Ask a side question") branch?.();
     if (action === "Pin reply" || action === "Unpin reply") pin?.();
     if (action === "Like reply" || action === "Unlike reply") {
-      like(!liked);
-      save("heart." + message, liked ? "" : "yes");
-    }
+      reaction.choose("Like");
+    } else reaction.choose(action);
     if (action === "Copy message link")
       void copy(
         "posse:message/" + message,
         "Paste in Posse to open",
         "Clipboard unavailable",
       );
-    if (action === "Read aloud") speak();
+    if (action === "Read aloud" || action === "Stop reading") speak();
+    if (action === "Quote reply") quote(text);
+    if (action === "Copy reply")
+      void copy(text, "Copied", "Select text to copy");
   }
   // The strip keeps its place while a reply streams, so finishing a reply or
   // moving the pointer over it never rewraps the text.
   return (
-    <div className="response" ref={response} data-open={!!menu || undefined}>
+    <div
+      className="response"
+      ref={response}
+      data-open={!!menu || undefined}
+      {...(complete && !menu && messageContext(openMenu, ".more-reply"))}
+    >
       <ReplyBody text={text} />
       <div className="response-actions" inert={!complete}>
         <button
@@ -579,6 +631,7 @@ export function ReplyBubble({
         </button>
         {more.length > 0 && (
           <button
+            className="more-reply"
             aria-label="More reply actions"
             title="More"
             aria-haspopup="menu"
@@ -613,24 +666,18 @@ export function ReplyBubble({
             <Square />
           </button>
         )}
-        {complete && (pinned || liked) && (
-          <span
-            className="reply-marks kept"
-            title={[pinned && "Pinned", liked && "Liked"]
-              .filter(Boolean)
-              .join(", ")}
-          >
+        {complete && reaction.mark}
+        {complete && pinned && (
+          <span className="reply-marks kept" title="Pinned">
             {pinned && <Pin fill="currentColor" />}
-            {liked && <Heart fill="currentColor" />}
           </span>
         )}
         {status && <span role="status">{status}</span>}
       </div>
-      {message && bot && complete && <AnswerInfo id={message} bot={bot} />}
       {menu && (
         <Menu
           root="Reply actions"
-          pages={{ "Reply actions": more }}
+          pages={{ "Reply actions": more, "React to reply": reaction.items }}
           anchor={menu}
           action={choose}
           close={() => openMenu(undefined)}
@@ -644,7 +691,8 @@ export function Quote({ text, clear }: { text: string; clear: () => void }) {
   return (
     <div className="quote">
       <CornerUpLeft />
-      <span>{text}</span>
+      {/* What is sent keeps every mark of the original. */}
+      <span>{plain(text, 400)}</span>
       <button type="button" aria-label="Remove quote" onClick={clear}>
         <X />
       </button>

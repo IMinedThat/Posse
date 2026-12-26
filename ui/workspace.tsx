@@ -38,7 +38,7 @@ export function useTeams(bot: string, latest?: string) {
     bot: string;
     count: number;
     teams: Team[];
-    remaining: number;
+    remaining: number | null;
   }>();
   const [busy, lock] = useState(false),
     [error, fail] = useState("");
@@ -69,11 +69,9 @@ export function useTeams(bot: string, latest?: string) {
   useEffect(() => {
     fail("");
     void refresh(true);
-    const t = setInterval(() => {
-      if (!document.hidden) void refresh();
-    }, 3000);
+    const stop = repeat(refresh, 3000, Infinity);
     return () => {
-      clearInterval(t);
+      stop();
       seq.current++;
     };
   }, [bot, latest]);
@@ -95,12 +93,13 @@ export function useTeams(bot: string, latest?: string) {
   return {
     teams: current?.teams ?? [],
     count: current?.count ?? 0,
-    remaining: current?.remaining ?? 0,
+    remaining: current ? current.remaining : 0,
     act,
     busy,
     error,
   };
 }
+const lost = "Reconnect to your workspace.";
 export function Work({ bot }: { bot: string }) {
   const [data, set] = useState<Data>(),
     [error, fail] = useState(""),
@@ -114,15 +113,20 @@ export function Work({ bot }: { bot: string }) {
     const current = ++sequence.current;
     try {
       const updated = await request(bot, { op: "list" });
-      if (current === sequence.current) set(updated);
+      if (current !== sequence.current) return;
+      set(updated);
+      fail((old) => (old === lost ? "" : old));
     } catch {
-      fail("Reconnect to your workspace.");
+      if (current === sequence.current) fail(lost);
     }
   };
   useEffect(() => {
     void refresh();
-    const t = setInterval(refresh, 3000);
-    return () => clearInterval(t);
+    const stop = repeat(refresh, 3000, Infinity);
+    return () => {
+      sequence.current++;
+      stop();
+    };
   }, [bot]);
   const act = async (input: object) => {
     lock(true);

@@ -9,9 +9,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
+import { partFor } from "./permission-store.ts";
 import { pool } from "./database.ts";
-import { annotated, describe, fitting, type Exchange } from "./briefing.ts";
+import {
+  annotated,
+  describe,
+  pastWithFiles,
+  type Exchange,
+} from "./briefing.ts";
 import { keyAuth, onPlan } from "./providers.ts";
+import { alreadyMade, stepped, type Step } from "./steps.ts";
 import type { Message, Picture } from "./inference.ts";
 
 // How much of a chat goes along with a reply, in characters. A plan's models
@@ -44,6 +51,9 @@ async function uploads(conversation: string, turns: string[]) {
      FROM uploads u WHERE u.conversation=$1 AND u.turn=ANY($2::uuid[]) ORDER BY u.created,u.id`,
     [conversation, turns],
   );
+  // Only looked up for a chat that has files.
+  if (rows.length && (await partFor(conversation, "files")) === "block")
+    return [];
   return rows.map((row) => ({
     ...row,
     picture: isPicture(row.name),
@@ -114,7 +124,13 @@ export async function conversationFor(
   conversation: string,
   auth: string,
   before: Exchange[],
-  now: { id: string; text: string },
+  // Notes are what the bot has to know right now. They go in front of the text.
+  now: {
+    id: string;
+    text: string;
+    notes?: (string | false)[];
+    onAttachment?: () => void;
+  },
 ): Promise<Message[]> {
   const space = room(auth);
   const sees = space.pictures > 0;
@@ -128,21 +144,8 @@ export async function conversationFor(
     ...earlier.flatMap((x) => (x.id ? [x.id] : [])),
   ]);
   const of = (turn?: string) => files.filter((f) => f.turn === turn);
-  const past = fitting(
-    earlier.map((x) => {
-      const own = of(x.id);
-      return own.length
-        ? {
-            ...x,
-            prompt:
-              x.prompt +
-              "\n\n" +
-              describe(own, sees, space.chat / 3, space.chat / 3),
-          }
-        : x;
-    }),
-    space.chat,
-  );
+  const { past, hasFiles } = pastWithFiles(earlier, of, sees, space.chat);
+  if (of(now.id).length || hasFiles) now.onAttachment?.();
   // The newest pictures only. Older ones were already talked about.
   const shown = new Map<string, Picture>();
   if (sees)
@@ -168,7 +171,7 @@ export async function conversationFor(
     message(
       now.id,
       [
-        lead + now.text,
+        [...(now.notes ?? []), lead + now.text].filter(Boolean).join("\n"),
         attached.length &&
           describe(
             attached.filter((f) => !missing.includes(f)),
@@ -204,7 +207,10 @@ export async function history(conversation: string, run: string, auth: string) {
     await pool.query(
       `SELECT r.id,r.created,r.status,EXISTS(SELECT FROM deliveries d WHERE d.run=r.id) AS scheduled,
          CASE WHEN r.returned THEN coalesce((SELECT value FROM events WHERE run=r.id AND kind='user' ORDER BY seq LIMIT 1),'') ELSE r.prompt END AS prompt,
-         coalesce((SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text'),'') AS reply
+         coalesce((SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text'),'') AS reply,
+         ARRAY(SELECT value FROM events WHERE run=r.id AND kind='step' AND r.status<>'done' ORDER BY seq) AS steps,
+         EXISTS(SELECT FROM drafts WHERE run=r.id) AS showed,
+         EXISTS(SELECT FROM drafts WHERE run=r.id AND state='sent') AS sent
        FROM (SELECT id,prompt,created,status,restricted AND ${returned} AS returned FROM runs r
          WHERE conversation=$1 AND id<>$2 AND side_id IS NULL AND round_id IS NULL
            AND (NOT restricted OR ${isHello} OR ${returned})
@@ -213,5 +219,10 @@ export async function history(conversation: string, run: string, auth: string) {
        ORDER BY r.created DESC`,
       [conversation, run, room(auth).exchanges],
     )
-  ).rows.filter((x) => x.reply.trim() || x.status !== "done") as Exchange[];
+  ).rows
+    .filter((x) => x.reply.trim() || x.showed || x.status !== "done")
+    .map(({ steps, ...x }): Exchange => ({
+      ...x,
+      made: alreadyMade(steps.reduce(stepped, [] as Step[])),
+    }));
 }

@@ -1,11 +1,29 @@
 // One pure mapping from stored run events to what a person sees. The roster,
 // title, inspector and thread all read from here, so they can't disagree.
+import { endings, type Reason } from "../controller/endings.ts";
+import { action, thinking, writing, type Step } from "../controller/steps.ts";
+export { action };
 export type Signal = "" | "review" | "working" | "computer";
-export type Presence = { signal: Signal; label: string; stale: boolean };
+export type Presence = {
+  signal: Signal;
+  label: string;
+  stale: boolean;
+  // Its last reply ended without an answer.
+  failed?: true;
+  // That was because Posse closed, and not because something went wrong.
+  cut?: true;
+  stopping?: true;
+};
 // What a bot's face shows beyond its mark.
 export type Feeling =
+  | "focused"
+  | "pondering"
+  | "searching"
+  | "reading"
+  | "coordinating"
   | "asleep"
   | "stuck"
+  | "interrupted"
   | "writing"
   // During a voice call.
   | "listening"
@@ -15,6 +33,7 @@ type Turn = {
   detail?: string;
   text?: string;
   computer?: string;
+  steps?: Step[];
 };
 
 export type Team = {
@@ -107,45 +126,38 @@ export function step(
   );
 }
 
-const endings: Record<string, string> = {
-  error: "Couldn’t reply",
-  interrupted: "Reply interrupted",
-  expired: "Review expired",
+// How the last reply in a closed chat ended. Replies from before reasons were
+// kept have none.
+export type Ended = {
+  status: string;
+  reason?: string | null;
+  run?: string;
+  seq?: number | null;
+  failure?: number | null;
+  silent?: boolean;
 };
-const quiet = (value: string) => value.replace(/…$/, "").trim();
-
-// Progress events may name a page title, form label or typed value. Keep the
-// kind of step and drop whatever it was applied to.
-export function action(detail = "", computer = false) {
-  const text = quiet(detail);
-  if (!computer) {
-    const tool = /^Reading ([\w-]{1,60})$/.exec(text);
-    if (tool) return "Reading " + tool[1].replace(/[_-]+/g, " ");
-    return text.length <= 72 ? text : "Working";
-  }
-  if (/^Filling /.test(text)) return "Filling in a field";
-  if (/^Checking controls/.test(text)) return "Checking the page";
-  const open = /^Opening (.+)$/.exec(text)?.[1];
-  if (open)
-    return /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(open)
-      ? "Opening " + open
-      : /^(?:the |a )?(?:browser|chrome|chromium|editor|mousepad|calculator|file manager|files|terminal)$/i.test(
-            open,
-          )
-        ? "Opening " + open
-        : "Opening a page";
-  return /^(?:Step \d+ of \d+|Using Calculator|Typing in a new editor tab|Preparing a local draft|Moving through the browser|Checking the active window|Reading the screen and preparing a reply|Connecting to the desktop|Starting computer)$/.test(
-    text,
-  )
-    ? text
-    : "Using the computer";
+const failed = (status = "") =>
+  ["error", "interrupted", "expired"].includes(status);
+export function ending({ status, reason }: Ended): {
+  label: string;
+  yours?: true;
+} {
+  if (status === "expired") return { label: "Review expired", yours: true };
+  return Object.hasOwn(endings, reason ?? "")
+    ? endings[reason as Reason]
+    : endings[status === "interrupted" ? "restart" : "unknown"];
 }
+// Anything else that ended is a failure, a stop or unknown. None is a success.
+export const finished = (status = "") =>
+  ["done", "saved", "written"].includes(status);
+const quiet = (value: string) => value.replace(/…$/, "").trim();
 
 export function presence({
   turn,
   team,
   status,
-  failed,
+  doing,
+  ended,
   approval,
   group,
   online = true,
@@ -154,10 +166,12 @@ export function presence({
   turn?: Turn;
   // The plan behind that turn. It can stall while the turn still coordinates.
   team?: Teamwork;
-  // Every other bot only reports the status of its current run.
+  // Every other bot only reports the status of its current run, and what kind
+  // of step it is on. An older controller leaves that out.
   status?: string;
+  doing?: string;
   // Its latest reply ended this way and nobody has opened the chat since.
-  failed?: string;
+  ended?: Ended;
   // It wants to change something and waits for an OK.
   approval?: boolean;
   group?: boolean;
@@ -170,7 +184,8 @@ export function presence({
     label,
     stale: !online,
   });
-  if (approval) return show("review", "Needs your OK");
+  if (approval || turn?.steps?.some((step) => step.state === "asks"))
+    return show("review", "Needs your OK");
   switch (state) {
     case "review":
       return show("review", "Review needed");
@@ -192,50 +207,133 @@ export function presence({
         action(turn?.detail, computer),
       );
     case "working":
-      return show("working", turn?.text ? "Writing a reply" : "Thinking");
+      return show("working", turn?.text ? writing : thinking);
     case "reviewing":
       return show("working", "Reviewing the call");
     case "approval":
-    case "running":
       return show("working", "Working");
+    case "running":
+      return show("working", doing || "Working");
   }
-  if (failed && Object.hasOwn(endings, failed))
-    return show("review", endings[failed]);
+  if (ended && failed(ended.status)) {
+    // An exclamation mark asks for something only the person can do.
+    const { label, yours } = ending(ended);
+    return {
+      ...show(yours ? "review" : "", label),
+      failed: true,
+      ...(ended.status === "interrupted" && !yours && { cut: true }),
+    };
+  }
+  if (ended?.failure && finished(ended.status))
+    return { ...show("", "Earlier reply failed"), failed: true };
+  if (ended?.status === "cancelled") return show("", "Stopped");
+  if (ended?.status === "denied") return show("", "Declined");
   return group ? show("working", "Working in a group") : show("", "");
 }
 
+// Keep the mark, but don't act out work that is waiting or unconfirmed.
+export const pauseMotion = (state: Presence) =>
+  state.stale ||
+  !!state.stopping ||
+  state.signal === "review" ||
+  state.label === "Waiting to start";
+
 const asking = new Set(["Review needed", "Needs your OK"]);
 // Read from the label, so the face never says something the words don't.
-export function feeling({ signal, label }: Presence): Feeling | undefined {
-  if (signal === "review" && !asking.has(label)) return "stuck";
+export function feeling({
+  signal,
+  label,
+  failed,
+  cut,
+}: Presence): Feeling | undefined {
+  if (cut) return "interrupted";
+  if (failed || (signal === "review" && !asking.has(label))) return "stuck";
   if (label === "Team paused") return "asleep";
-  if (label === "Writing a reply") return "writing";
+  if (signal !== "working" && signal !== "computer") return;
+  if (label === thinking) return "pondering";
+  if (label === writing || label === "Saving a file") return "writing";
+  if (/^Working (?:with |in a group)/.test(label)) return "coordinating";
+  if (/^(?:Reading |Looking back|Reviewing )/.test(label)) return "reading";
+  if (
+    signal === "computer" ||
+    /^(?:Searching |Checking |Looking up )/.test(label)
+  )
+    return "searching";
 }
 
-// Losing the connection says nothing about the work itself.
-export function describe({ label, stale }: Presence) {
-  return stale && label ? "Reconnecting · last seen " + lower(label) : label;
+// The open chat says in words how a reply ended, and its row says nothing. The
+// face still tells a failure from an interruption. A stop was asked for, so it
+// is neither and leaves no trace.
+export const feelingAfter = (status = ""): Feeling | undefined =>
+  status === "interrupted"
+    ? "interrupted"
+    : failed(status)
+      ? "stuck"
+      : undefined;
+
+// Losing the connection says nothing about the work itself. What ended before
+// that has still ended.
+export function describe({ label, stale, failed }: Presence) {
+  return stale && label && !failed
+    ? "Reconnecting · last seen " + lower(label)
+    : label;
 }
 const lower = (s: string) => s[0].toLowerCase() + s.slice(1);
 
-// Which bots have something new since the last look. The first look only
-// remembers, so opening Posse never repeats old news.
+// Which bots have something new since the last look, and which questions are no
+// longer open. The first look only remembers, so opening Posse never repeats
+// old news.
 export function fresh(
   before: Set<string> | undefined,
-  { updated = [], approvals = {} }: News,
+  { ended = {}, approvals = {} }: News,
   streamed: string[],
   muted: string[],
 ) {
-  const now = new Set([
-    // Chats with an open stream announce their own replies.
-    ...updated.filter((bot) => !streamed.includes(bot)),
-    ...Object.keys(approvals).map((bot) => "ok-" + bot),
-  ]);
+  const now = new Set<string>();
+  for (const [bot, { status, failure, silent }] of Object.entries(ended)) {
+    // The failure identity survives a later success within the same poll.
+    // Record both, but let the failure take precedence in that poll.
+    if (failure) now.add("bad-" + failure + ":" + bot);
+    if (silent) continue;
+    if (finished(status)) now.add(bot);
+    else if (failure) continue;
+    else if (failed(status)) now.add("bad-" + bot);
+    // Somebody asked for a stop. What was unread before it is still old news.
+    else
+      for (const tag of [bot, "bad-" + bot]) if (before?.has(tag)) now.add(tag);
+  }
+  // A question comes last, so its notification is the one that stays.
+  for (const bot of Object.keys(approvals)) now.add("ok-" + bot);
   const news = !before
     ? []
-    : [...now].filter(
-        (tag) => !before.has(tag) && !muted.includes(tag.replace(/^ok-/, "")),
-      );
-  return { now, news };
+    : [...now].filter((tag) => {
+        const { bot, event } = newsOf(tag);
+        return (
+          !before.has(tag) &&
+          !(
+            event === "done" &&
+            ended[bot]?.failure &&
+            !before.has("bad-" + ended[bot].failure + ":" + bot)
+          ) &&
+          !muted.includes(bot) &&
+          // Chats with an open stream announce their own replies.
+          (event === "approval" || !streamed.includes(bot))
+        );
+      });
+  const closed = [...(before ?? [])]
+    .filter((tag) => tag.startsWith("ok-") && !now.has(tag))
+    .map((tag) => tag.slice(3));
+  return { now, news, closed };
 }
-export type News = { updated?: string[]; approvals?: Record<string, string> };
+// Whom a piece of news is about, and what happened.
+export const newsOf = (tag: string) => {
+  const [, kind, bot] = /^(?:(ok-|bad-)(?:[0-9]+:)?)?(.*)$/s.exec(tag)!;
+  return {
+    bot,
+    event: kind === "ok-" ? "approval" : kind ? "error" : "done",
+  };
+};
+export type News = {
+  ended?: Record<string, Ended>;
+  approvals?: Record<string, string>;
+};

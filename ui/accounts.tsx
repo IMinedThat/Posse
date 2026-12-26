@@ -291,12 +291,42 @@ function Row({
 }
 export function PlanAccount({ brand, hook }: { brand: Plan; hook: Hook }) {
   const { state, busy, problem, act } = hook;
+  const [switching, confirmSwitch] = useState(false);
   const { name, icon: Icon } = brands[brand];
   if (!state) return null;
   const error = problem?.brand === brand ? problem.text : "";
   const signin = (more = {}) => void act(brand, "signin", more);
   const plan = state.claudePlan ? state.claudePlan + " plan" : "Claude plan";
   const off = !state.canLogin || busy;
+  const chat = brand === "chatgpt";
+  const switchPlan = switching ? (
+    <div className="settings-switch-plan">
+      <small role="status">
+        {chat
+          ? "This disconnects ChatGPT before opening OpenAI’s sign-in page. If you cancel there, you’ll need to reconnect."
+          : "This also changes the account in Claude Code on this Mac."}{" "}
+        All bots using {name} will use the new plan. Chats and memory stay in
+        this workspace and may be sent with future requests.
+      </small>
+      <button
+        disabled={off}
+        onClick={async () => {
+          confirmSwitch(false);
+          if (chat && !(await act(brand, "signout"))) return;
+          signin(chat ? {} : { another: true });
+        }}
+      >
+        {chat ? "Disconnect and sign in" : "Continue to Claude"}
+      </button>
+      <button disabled={busy} onClick={() => confirmSwitch(false)}>
+        Cancel
+      </button>
+    </div>
+  ) : (
+    <button disabled={off} onClick={() => confirmSwitch(true)}>
+      Switch account
+    </button>
+  );
   if (brand === "chatgpt")
     return (
       <Row
@@ -327,6 +357,10 @@ export function PlanAccount({ brand, hook }: { brand: Plan; hook: Hook }) {
                   : "Continue with ChatGPT"}
               </button>
             )}
+            {state.subscription &&
+              !state.signing &&
+              state.canLogin &&
+              switchPlan}
             {state.subscription && (
               <>
                 <button
@@ -395,15 +429,19 @@ export function PlanAccount({ brand, hook }: { brand: Plan; hook: Hook }) {
               Sign in with Claude
             </button>
           )}
-          {state.claudeFound && !state.claudeSigning && (
-            <button
-              disabled={off}
-              title="Claude Code on this Mac switches to that account too"
-              onClick={() => signin({ another: true })}
-            >
-              {state.claude ? "Switch account" : "Use another account"}
-            </button>
-          )}
+          {state.claudeFound &&
+            !state.claudeSigning &&
+            (state.claude ? (
+              switchPlan
+            ) : (
+              <button
+                disabled={off}
+                title="Claude Code on this Mac switches to that account too"
+                onClick={() => signin({ another: true })}
+              >
+                Use another account
+              </button>
+            ))}
         </>
       }
     >
@@ -588,7 +626,10 @@ export function AccountsPage({ bot }: { bot: string }) {
   const hook = useAccounts(bot);
   return (
     <div className="accounts">
-      <small>Connect once here, then use it with any of your bots.</small>
+      <small>
+        These connections serve all bots in this workspace. Switching a plan
+        keeps the same chats and memory.
+      </small>
       {hook.problem?.brand === "none" && (
         <small role="alert">{hook.problem.text}</small>
       )}

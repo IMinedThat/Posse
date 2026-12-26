@@ -5,22 +5,24 @@ import {
   endLogin,
   loginState,
 } from "./chatgpt-login.ts";
-import { PlanError } from "./claude.ts";
 import {
   codexModels,
   codexSignedIn,
   codexSignout,
   codexTurn,
 } from "./codex-login.ts";
+import { refusedWith, ReplyError } from "./endings.ts";
 import { Catalog, CatalogError } from "./providers.ts";
 import {
   openaiMessage,
+  replyTime,
   type Extras,
   type Message,
   type Usage,
 } from "./inference.ts";
 import { openPage } from "./pages.ts";
 import { use } from "./relay.ts";
+import { doingWith, type Step } from "./steps.ts";
 
 // A ChatGPT plan answers through OpenAI's own service for apps. A sign-in from
 // before that ran through Codex. It keeps working until the person continues
@@ -98,12 +100,14 @@ async function ask(path: string, signal: AbortSignal, body?: object) {
 type Problem = { code?: string; param?: string };
 function problem(error?: Problem | null, status?: number) {
   const code = error?.code ?? "";
-  if (code.endsWith("usage_limit_exceeded") || status === 429)
-    return new PlanError(
-      "You’ve reached a limit on your ChatGPT plan, or the one set for Posse. See Manage usage in Settings, under Accounts. This message was not retried.",
+  if (/(?:usage|rate)_limit_exceeded$/.test(code) || status === 429)
+    return new ReplyError(
+      "limit",
+      "You’ve reached a limit on your ChatGPT plan, or the one set for Posse. See Manage usage in Settings, under Accounts.",
     );
   if (code === "subscription_sharing_user_not_eligible")
-    return new PlanError(
+    return new ReplyError(
+      "signin",
       "OpenAI doesn’t let this ChatGPT account use its plan in other apps. Choose another connection.",
     );
   if (
@@ -111,7 +115,8 @@ function problem(error?: Problem | null, status?: number) {
     (code === "subscription_sharing_unsupported_capability" &&
       error?.param === "model")
   )
-    return new PlanError(
+    return new ReplyError(
+      "model",
       "Your ChatGPT plan doesn’t offer this model. Choose another from the model menu.",
     );
   // Chosen on purpose, so it is never dropped without a word.
@@ -119,26 +124,32 @@ function problem(error?: Problem | null, status?: number) {
     /access_program/.test(code) ||
     error?.param?.startsWith("access_programs")
   )
-    return new PlanError(
+    return new ReplyError(
+      "model",
       "OpenAI didn’t allow that Cyber access level with this model. Choose Standard or another model from the model menu.",
     );
   if (error?.param?.startsWith("input"))
-    return new PlanError(
+    return new ReplyError(
+      "model",
       "This model couldn’t open what you attached. Choose another model, or paste the text instead.",
     );
   if (status === 401)
-    return new PlanError(
+    return new ReplyError(
+      "signin",
       "ChatGPT didn’t accept the sign-in. Sign in again in Settings, under Accounts, then resend.",
     );
   if (status === 403)
-    return new PlanError(
+    return new ReplyError(
+      "signin",
       "OpenAI didn’t allow this request. Check Posse under Manage usage in Settings, Accounts.",
     );
-  if (status === 503 || /_unavailable$/.test(code))
-    return new PlanError(
-      "ChatGPT is busy right now. Try again shortly. This message was not retried.",
+  const { reason } = refusedWith(status);
+  if (reason === "busy" || /^server_error$|_unavailable$/.test(code))
+    return new ReplyError(
+      "busy",
+      "ChatGPT isn’t answering right now. Try again in a moment.",
     );
-  return Error("ChatGPT turn failed");
+  return new ReplyError(reason);
 }
 async function* events(body: ReadableStream<Uint8Array>) {
   const decoder = new TextDecoder();
@@ -153,6 +164,30 @@ async function* events(body: ReadableStream<Uint8Array>) {
           yield JSON.parse(line.slice(5));
         } catch {}
   }
+}
+// What a search of the plan's own was about. The kinds are described at
+// developers.openai.com/api/docs/guides/tools-web-search.
+function looked({
+  status,
+  action,
+}: {
+  status?: string;
+  action?: Record<string, any>;
+}): Partial<Step> {
+  const { type, query, queries = [query], pattern, url } = action ?? {};
+  const words = (type === "search" ? queries : [pattern, url])
+    .filter((x: unknown) => typeof x === "string" && x)
+    .join(" · ");
+  return {
+    title:
+      type === "open_page"
+        ? "Open a page"
+        : type === "find_in_page"
+          ? "Look in a page"
+          : "Search the web",
+    ...(words && { asked: [["", words]] }),
+    state: status === "failed" ? "failed" : "done",
+  };
 }
 // What a model or its workspace turned down, so it isn't offered again.
 const refused = new Map<string, Set<"web" | "tools" | "effort">>();
@@ -169,12 +204,16 @@ export async function chatgptTurn(
     effort,
     cyber,
     doing = () => {},
+    look,
     outside,
+    closed,
+    enough,
+    within = replyTime,
   }: Extras = {},
 ) {
   if (!standIn() && !(await loginState()).direct)
     return codexTurn(model, messages, signal, write);
-  const limit = AbortSignal.any([signal, AbortSignal.timeout(300000)]);
+  const limit = AbortSignal.any([signal, AbortSignal.timeout(within)]);
   const without = refused.get(model) ?? new Set();
   refused.set(model, without);
   const input: object[] = messages
@@ -196,7 +235,9 @@ export async function chatgptTurn(
   // the model asked for and found goes along with the next one.
   for (;;) {
     const offered = [
-      ...(web && !without.has("web") ? [{ type: "web_search" }] : []),
+      ...(web && !closed?.() && !without.has("web")
+        ? [{ type: "web_search" }]
+        : []),
       ...(tools.length && !without.has("tools")
         ? [
             {
@@ -261,17 +302,14 @@ export async function chatgptTurn(
         if (item?.type === "web_search_call") {
           outside?.();
           doing("Searching the web…");
+          look?.(item.id, { title: "Search the web" });
         }
-        if (item?.type === "function_call") {
-          const tool = tools.find((t) => t.name === item.name);
-          doing(
-            tool?.service
-              ? (tool.write ? "Using " : "Checking ") + tool.service + "…"
-              : (tool?.step ?? "Looking back in this chat…"),
-          );
-        }
-      } else if (type === "response.output_item.done") items.push(item);
-      else if (type === "response.output_text.delta") {
+        if (item?.type === "function_call")
+          doing(doingWith(tools.find((t) => t.name === item.name)));
+      } else if (type === "response.output_item.done") {
+        items.push(item);
+        if (item?.type === "web_search_call") look?.(item.id, looked(item));
+      } else if (type === "response.output_text.delta") {
         if (remarks.has(event.item_id)) aside += event.delta;
         else say(event.item_id, event.delta);
       } else if (type === "response.refusal.delta")
@@ -311,9 +349,11 @@ export async function chatgptTurn(
       continue;
     }
     if (finished && !text.trim() && aside.trim()) say("aside", aside);
-    if (finished && text.trim()) return total.input ? total : undefined;
+    if (finished && (text.trim() || enough?.()))
+      return total.input ? total : undefined;
     throw text
-      ? new PlanError(
+      ? new ReplyError(
+          "unknown",
           "ChatGPT stopped before finishing this reply. Ask it to continue.",
         )
       : problem();

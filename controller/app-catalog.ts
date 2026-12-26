@@ -14,6 +14,12 @@ const write = (...args: Parameters<typeof read>): AppAction => ({
   ...read(...args),
   write: true,
 });
+// The person reads an email first and sends it themselves. See drafts.ts.
+const shown = (draft: string, action: AppAction): AppAction => ({
+  ...action,
+  draft,
+});
+const kept = (action: AppAction): AppAction => ({ ...action, folder: true });
 const maybe = (label: string, more: Partial<Field> = {}): Field => ({
   label,
   optional: true,
@@ -37,9 +43,22 @@ const repo = { owner: "Repository owner", repo: "Repository" };
 const mail = {
   recipient_email: "To (one email address)",
   subject: "Subject",
-  body: "Message",
+  body: { label: "Message", as: "mail" } as Field,
 };
 const plain = { is_html: false, include_signature: false };
+// Whom an email on a card goes to. Nobody is in a box the service doesn't have.
+const people = (name: string, more: Partial<Field> = {}): Field => ({
+  label: `${name} (email addresses, separated by commas)`,
+  as: "emails",
+  ...more,
+});
+const copies = (name: string) => people(name, { optional: true });
+const gmailPeople = {
+  recipient_email: people("To", { rest: "extra_recipients" }),
+  cc: copies("Cc"),
+  bcc: copies("Bcc"),
+};
+const outlookCopies = { cc_emails: copies("Cc"), bcc_emails: copies("Bcc") };
 const cells = {
   spreadsheet_id: "Spreadsheet ID",
   range: "Sheet and A1 range, e.g. Sales!B2:C3",
@@ -50,6 +69,7 @@ const first: App[] = [
     id: "gmail",
     name: "Gmail",
     note: "Composio may request full mailbox access.",
+    owner: read("GMAIL_GET_PROFILE", "Get own address", {}, { user_id: "me" }),
     actions: [
       read(
         "GMAIL_FETCH_EMAILS",
@@ -73,17 +93,28 @@ const first: App[] = [
           person_fields: "names,emailAddresses",
         },
       ),
-      write("GMAIL_CREATE_EMAIL_DRAFT", "Save draft", mail, plain),
-      write("GMAIL_SEND_EMAIL", "Send email", mail, plain),
-      write(
-        "GMAIL_REPLY_TO_THREAD",
-        "Send reply with quoted thread",
-        {
-          thread_id: "Thread ID",
-          recipient_email: mail.recipient_email,
-          message_body: "Reply",
-        },
-        plain,
+      kept(write("GMAIL_CREATE_EMAIL_DRAFT", "Save draft", mail, plain)),
+      shown(
+        "SHOW_EMAIL_DRAFT",
+        write(
+          "GMAIL_SEND_EMAIL",
+          "Send email",
+          { ...gmailPeople, subject: mail.subject, body: mail.body },
+          plain,
+        ),
+      ),
+      shown(
+        "GMAIL_SHOW_REPLY_DRAFT",
+        write(
+          "GMAIL_REPLY_TO_THREAD",
+          "Send reply with quoted thread",
+          {
+            thread_id: "Thread ID",
+            ...gmailPeople,
+            message_body: { label: "Reply", as: "mail" },
+          },
+          plain,
+        ),
       ),
     ],
   },
@@ -394,6 +425,12 @@ const more: App[] = [
     name: "Outlook",
     shelf: "Mail and meetings",
     words: "microsoft email mail calendar hotmail office 365",
+    owner: read(
+      "OUTLOOK_GET_PROFILE",
+      "Get own address",
+      {},
+      { user_id: "me" },
+    ),
     actions: [
       read(
         "OUTLOOK_SEARCH_MESSAGES",
@@ -411,35 +448,48 @@ const more: App[] = [
         },
         { top: 25 },
       ),
-      write(
-        "OUTLOOK_CREATE_DRAFT",
-        "Save draft",
-        {
-          to: {
-            label: "To (one email address)",
-            as: "email",
-            into: "to_recipients.0",
+      kept(
+        write(
+          "OUTLOOK_CREATE_DRAFT",
+          "Save draft",
+          {
+            to: {
+              label: "To (one email address)",
+              as: "email",
+              into: "to_recipients.0",
+            },
+            subject: "Subject",
+            body: { label: "Message", as: "mail" },
           },
-          subject: "Subject",
-          body: "Message",
-        },
-        { is_html: false },
+          { is_html: false },
+        ),
       ),
-      write(
-        "OUTLOOK_SEND_EMAIL",
-        "Send email",
-        {
-          to: { label: "To (one email address)", as: "email" },
-          subject: "Subject",
-          body: "Message",
-        },
-        { is_html: false },
+      shown(
+        "SHOW_EMAIL_DRAFT",
+        write(
+          "OUTLOOK_SEND_EMAIL",
+          "Send email",
+          {
+            to: people("To", { joined: true }),
+            ...outlookCopies,
+            subject: "Subject",
+            body: { label: "Message", as: "mail" },
+          },
+          { is_html: false },
+        ),
       ),
-      write(
-        "OUTLOOK_REPLY_EMAIL",
-        "Send reply",
-        { message_id: "Message ID", comment: "Reply" },
-        { is_html: false },
+      shown(
+        "OUTLOOK_SHOW_REPLY_DRAFT",
+        write(
+          "OUTLOOK_REPLY_EMAIL",
+          "Send reply",
+          {
+            message_id: "Message ID",
+            ...outlookCopies,
+            comment: { label: "Reply", as: "mail" },
+          },
+          { is_html: false },
+        ),
       ),
       write(
         "OUTLOOK_CALENDAR_CREATE_EVENT",

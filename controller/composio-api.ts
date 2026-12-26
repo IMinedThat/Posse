@@ -1,8 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { ConnectionError, Unreachable } from "./native.ts";
+import { ConnectionError, NotApproved, Unreachable } from "./native.ts";
 import { pinned } from "./remote.ts";
 import {
   field,
+  isAddress,
+  known,
+  purpose,
   type AppAction,
   type AppAccount,
   type Field,
@@ -11,10 +14,15 @@ import {
 } from "./app-actions.ts";
 
 import type { Credential, Personal } from "./composio-login.ts";
+import { outgoing } from "./mail-format.ts";
+import { asLine, mostPeople, people } from "./recipients.ts";
 
 type Remote = { user: string; remote: string };
-// While someone signs in again, the new connection waits here.
-export type Linked = AppAccount & Remote & { next?: Remote };
+export type Linked = AppAccount &
+  Remote & {
+    // While someone signs in again, the new connection waits here.
+    next?: Remote;
+  };
 const session = "/tool_router/session";
 const checkId = (s: unknown): string => {
   if (typeof s !== "string" || !/^[-\w]{1,200}$/.test(s))
@@ -216,6 +224,26 @@ export async function personalAccounts(
   }
   throw new ConnectionError("Too many accounts. Use a dedicated project key.");
 }
+// Every service has its own word for the address of an account, and some wrap
+// their answer.
+export function ownAddress(answer: string) {
+  const look = (value: any, deep: number): string | undefined => {
+    if (!value || typeof value !== "object" || !deep) return undefined;
+    for (const name of ["emailAddress", "mail", "userPrincipalName"])
+      // Guests of a company have a sign-in name that isn't an address.
+      if (typeof value[name] === "string" && !value[name].includes("#EXT#"))
+        if (isAddress(value[name])) return value[name];
+    for (const inside of Object.values(value)) {
+      const found = look(inside, deep - 1);
+      if (found) return found;
+    }
+  };
+  try {
+    return look(JSON.parse(answer), 4);
+  } catch {
+    return undefined;
+  }
+}
 export async function active(key: Credential, a: Linked) {
   if (typeof key !== "string")
     return (
@@ -257,7 +285,10 @@ const dated = (text: string) => {
   return text;
 };
 // Turn one plain box into what the service expects.
-const convert: Record<NonNullable<Field["as"]>, (text: string) => unknown> = {
+const convert: Record<
+  Exclude<NonNullable<Field["as"]>, "mail" | "emails">,
+  (text: string) => unknown
+> = {
   number(text) {
     const value = Number(text);
     if (!/^-?\d+(\.\d+)?$/.test(text) || Math.abs(value) > 9007199254740991)
@@ -265,8 +296,7 @@ const convert: Record<NonNullable<Field["as"]>, (text: string) => unknown> = {
     return value;
   },
   email(text) {
-    if (!/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(text))
-      throw new ConnectionError("Use one email address.");
+    if (!isAddress(text)) throw new ConnectionError("Use one email address.");
     return text;
   },
   day: dated,
@@ -377,14 +407,49 @@ export function inputs(action: AppAction, args: Record<string, unknown>) {
   const values = given(action, args);
   const mail =
     values.recipient_email !== undefined ||
-    Object.keys(values).some((k) => field(action, k).as === "email");
-  if (values.recipient_email) convert.email(values.recipient_email);
+    Object.keys(values).some((k) =>
+      /^emails?$/.test(field(action, k).as ?? ""),
+    );
+  if (
+    values.recipient_email &&
+    field(action, "recipient_email").as !== "emails"
+  )
+    convert.email(values.recipient_email);
   if (mail && /[\r\n]/.test(values.subject ?? ""))
     throw new ConnectionError("Use a single-line subject.");
   const params: Record<string, unknown> = structuredClone(action.fixed);
+  const everyone = new Set<string>();
   for (const [key, value] of Object.entries(values)) {
-    const { as, into } = field(action, key);
-    place(params, into ?? key, as ? convert[as](value.trim()) : value);
+    const { as, into, rest, joined } = field(action, key);
+    if (as === "mail") {
+      // Just as its card shows it, with formatting or as plain text.
+      const { content, is_html } = outgoing(value);
+      place(params, into ?? key, content);
+      params.is_html = is_html;
+    } else if (as === "emails") {
+      const all = people(value);
+      // Nobody is left out, and nobody is in there who isn't an address.
+      for (const one of all) {
+        if (!isAddress(one))
+          throw new ConnectionError(
+            "Use whole email addresses, separated by commas.",
+          );
+        if (everyone.has(one.toLowerCase()))
+          throw new ConnectionError(
+            "Put each person on an email once, in To, Cc or Bcc.",
+          );
+        everyone.add(one.toLowerCase());
+      }
+      if (!all.length || everyone.size > mostPeople)
+        throw new ConnectionError(
+          `Send an email to 1 to ${mostPeople} people at once.`,
+        );
+      const [first, ...others] = all;
+      if (rest) {
+        place(params, into ?? key, first);
+        if (others.length) place(params, rest, others);
+      } else place(params, into ?? key, joined ? asLine(all) : all);
+    } else place(params, into ?? key, as ? convert[as](value.trim()) : value);
   }
   // An event that only has a start, such as a Zoom meeting, has no order.
   const start =
@@ -454,7 +519,7 @@ export function combined(actions: AppAction[]) {
         const fields = Object.keys(action.fields).map((k) =>
           field(action, k).optional ? k + "?" : k,
         );
-        return `${action.slug}: ${action.title}${action.write ? " (changes the account)" : ""}. Fields: ${fields.join(", ") || "none"}.`;
+        return `${known(action)}: ${purpose(action)}${action.write && !action.draft ? " (changes the account)" : ""}. Fields: ${fields.join(", ") || "none"}.`;
       })
       .join("\n"),
     parameters: {
@@ -462,7 +527,7 @@ export function combined(actions: AppAction[]) {
       additionalProperties: false,
       required: ["action"],
       properties: {
-        action: { type: "string", enum: actions.map((a) => a.slug) },
+        action: { type: "string", enum: actions.map(known) },
         ...Object.fromEntries(
           Object.entries(about).map(([k, labels]) => [
             k,
@@ -478,16 +543,16 @@ const patience = 180000;
 const unanswered = {
   declined: "Not approved. Do not retry this action.",
   late: "Not approved: nobody answered in time, so nothing was changed. Do not retry it now. Say they can ask again.",
+  over: "Not approved: the reply ended before anyone answered, so nothing was changed.",
 };
+type Answer = "yes" | keyof typeof unanswered;
 export class Approvals {
   pending = new Map<
     string,
-    {
-      bot: string;
-      review: Review;
-      finish: (answer: "yes" | keyof typeof unanswered) => void;
-    }
+    { bot: string; review: Review; finish: (answer: Answer) => void }
   >();
+  // How the last questions ended, for an answer that comes twice or too late.
+  private closed = new Map<string, { bot: string; answer: Answer }>();
   constructor(private time = patience) {}
   // Which bots are waiting, so their rows can say so from any chat.
   waiting() {
@@ -495,26 +560,33 @@ export class Approvals {
       [...this.pending.values()].map((p) => [p.bot, p.review.title]),
     );
   }
-  find(bot: string) {
-    return [...this.pending.values()].find((p) => p.bot === bot)?.review;
-  }
   decide(bot: string, id: string, allow: boolean) {
     const p = this.pending.get(id);
-    if (!p || p.bot !== bot)
-      throw new ConnectionError("This request has expired.");
-    p.finish(allow === true ? "yes" : "declined");
+    if (p?.bot === bot) return p.finish(allow === true ? "yes" : "declined");
+    const before = this.closed.get(id);
+    const answer = before?.bot === bot ? before.answer : undefined;
+    throw new ConnectionError(
+      answer === "yes"
+        ? "You already said yes to this. A second answer changes nothing."
+        : answer === "declined"
+          ? "This was already discarded, so nothing was changed."
+          : "This question was already closed. Your answer came too late and changed nothing.",
+    );
   }
   wait(bot: string, review: Review, signal: AbortSignal) {
     signal.throwIfAborted();
     return new Promise<void>((resolve, reject) => {
-      const cancel = () => finish("declined");
+      const cancel = () => finish("over");
       const timer = setTimeout(() => finish("late"), this.time);
-      const finish = (answer: "yes" | keyof typeof unanswered) => {
+      const finish = (answer: Answer) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", cancel);
         this.pending.delete(review.id);
+        this.closed.set(review.id, { bot, answer });
+        for (const id of [...this.closed.keys()].slice(0, -50))
+          this.closed.delete(id);
         if (answer === "yes") resolve();
-        else reject(new ConnectionError(unanswered[answer]));
+        else reject(new NotApproved(answer, unanswered[answer]));
       };
       this.pending.set(review.id, { bot, review, finish });
       signal.addEventListener("abort", cancel, { once: true });
@@ -531,6 +603,9 @@ export async function execute(
   approve: () => Promise<void>,
   signal: AbortSignal,
   call = request,
+  // The last moment to keep a change from going out.
+  sent = async () => {},
+  review = action.write && level === "ask",
 ) {
   if (level !== "full" && level !== "ask" && (level !== "read" || action.write))
     throw new ConnectionError("This action is disabled.");
@@ -540,7 +615,7 @@ export async function execute(
     throw new ConnectionError("Wrong account for this action.");
   const params = inputs(action, args);
   await check();
-  if (action.write && level === "ask") await approve();
+  if (review) await approve();
   signal.throwIfAborted();
   const id = checkId(
     (
@@ -562,13 +637,16 @@ export async function execute(
   );
   await check();
   signal.throwIfAborted();
+  if (action.write) await sent();
   let result;
   try {
     result = await call(
       key,
       session + "/" + id + "/execute",
       { tool_slug: action.slug, account: a.remote, arguments: params },
-      signal,
+      // Hanging up doesn't take back a change that is on its way. It would
+      // only hide what became of it.
+      action.write ? undefined : signal,
     );
   } catch (error) {
     if (action.write)

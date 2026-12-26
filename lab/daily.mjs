@@ -99,9 +99,7 @@ export async function daily({ page, click, request, path, start, stop }) {
   await field.fill("Do not transmit");
   await click("Send");
   await page
-    .getByText("Check the connection and model in Bot settings.", {
-      exact: false,
-    })
+    .getByText("This reply didn’t finish", { exact: false })
     .first()
     .waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
@@ -154,6 +152,7 @@ export async function daily({ page, click, request, path, start, stop }) {
   await click("Bot settings");
   await page.locator('[data-page="Model"]').click();
   await click("Usage");
+  await page.getByText("All retained runs of this bot").click();
   await page.getByText(/2 measured/).waitFor();
   await click("Close");
   await page

@@ -4,8 +4,13 @@ import { propose, nextWall, tooLate } from "../controller/actions.ts";
 import { when } from "../controller/when.ts";
 import { annotated } from "../controller/briefing.ts";
 import { apps } from "../controller/app-catalog.ts";
-import { strayed } from "../controller/app-actions.ts";
-import { asksToRemember, named, proposed } from "../controller/asking.ts";
+import { asksForMail, namesMail, strayed } from "../controller/app-actions.ts";
+import {
+  asksForFolder,
+  asksToRemember,
+  named,
+  proposed,
+} from "../controller/asking.ts";
 
 // Thursday, ten in the morning in Madrid.
 const now = new Date("2026-12-24T09:00:00Z");
@@ -204,6 +209,65 @@ test("only a request to remember offers to save something", () => {
   ])
     assert.ok(!asksToRemember(text), text);
 });
+test("a draft is a card, unless someone wants it in their mailbox", () => {
+  for (const text of [
+    "Save it as a draft in Gmail",
+    "Save this draft",
+    "Put it in my drafts",
+    "Leave that in my Gmail drafts please",
+    "Can you add it to the Drafts folder?",
+    "Move it into Outlook’s drafts",
+    "Guárdalo en borradores",
+    "Leg es in die Entwürfe",
+  ])
+    assert.ok(asksForFolder(text), text);
+  for (const text of [
+    "Draft an email to Ana",
+    "No, like make the draft",
+    "Show me the draft before you send it",
+    "Write a draft and let me review it",
+    "Make it pop up so I can review it before you send it",
+    "Save the date and email Ana",
+    "What drafts did you show me?",
+  ])
+    assert.ok(!asksForFolder(text), text);
+});
+// Whether its card says to review it is in mail-request.test.ts.
+test("asking for an email isn’t the same as naming one", () => {
+  for (const text of [
+    "Write to Ana that I’m late",
+    "Read Ana’s mail and answer it",
+    "Schick Ana eine Mail",
+    // The email itself is the request.
+    "new email to myself with a short text about bread",
+    "ok, a test mail to me",
+  ])
+    assert.ok(asksForMail(text), text);
+  for (const text of [
+    "What’s new in my mail?",
+    "Check my email",
+    "Tell me about Ana’s last mail",
+    "New email from Ana?",
+    "Is there a new email in my inbox?",
+  ])
+    assert.ok(!asksForMail(text), text);
+});
+test("a bot without a mailbox is reminded of the card once emails come up", () => {
+  for (const text of [
+    "New email to myself",
+    "Check my mail",
+    "E-Mail an Ana",
+    "Un correo para Ana",
+    "Écris un courriel à Ana",
+  ])
+    assert.ok(namesMail(text), text);
+  for (const text of [
+    "Draft me a short poem about rain",
+    "Write three lines for a birthday card",
+    "Send the summary to AI Scout",
+  ])
+    assert.ok(!namesMail(text), text);
+});
 test("a bot is only named by its whole name", () => {
   const bots = [{ name: "AI Scout" }, { name: "Ana" }, { name: "Writer" }];
   const found = (text: string) => named(text, bots).map((b) => b.name);
@@ -344,5 +408,36 @@ test("a chat keeps what became of an answer, and its day", () => {
     annotated([{ prompt: "Hi", reply: "", status: "error", created: now }], now)
       .lead,
     /failed, so the person got no answer/,
+  );
+  // What it had already done goes along, so trying again doesn't repeat it.
+  const failed = { prompt: "Mail Ana", reply: "", status: "error" };
+  assert.match(
+    annotated([{ ...failed, made: "Before that you made these changes: x." }])
+      .lead,
+    /^\[Posse: Your last reply failed.*Before that you made these changes: x\.\]\n$/,
+  );
+  assert.equal(
+    annotated([{ ...failed, status: "done", made: "Never said." }]).lead,
+    "",
+  );
+  // An email on its card isn't among the words of a reply, so the chat says it.
+  const { before: earlier, lead: next } = annotated([
+    { prompt: "Shorter", reply: "Ready.", status: "done", showed: true },
+    { prompt: "Mail Ana", reply: "", status: "done", showed: true },
+    { prompt: "Hi", reply: "Subject: Hi", status: "done", typed: true },
+    { prompt: "Hey", reply: "Hello", status: "done", showed: false },
+  ]);
+  const showed =
+    "[Posse: With your last reply you showed an email on a card.]\n";
+  assert.equal(next, showed);
+  assert.deepEqual(
+    earlier.map((x) => x.prompt),
+    [
+      showed + "Shorter",
+      // One that was typed out went the wrong way, and the bot hears that too.
+      "[Posse: The email in your last reply was only text, so the person couldn’t send it from there.]\nMail Ana",
+      "Hi",
+      "Hey",
+    ],
   );
 });

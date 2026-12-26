@@ -51,14 +51,14 @@
   position: relative;
   padding: 8px 7px 6px;
   margin: 4px auto 0;
-  width: 112px;
+  width: min(176px, 100%);
   border-radius: 14px;
   gap: 6px;
 }
 .chief-star {
   position: absolute;
   top: 49px;
-  right: 22px;
+  right: calc(50% - 34px);
   border-radius: 50%;
   background: #f0a03c;
   box-shadow: 0 0 0 2.5px var(--rail);
@@ -90,13 +90,24 @@
   margin: 8px 0 0;
 }
 [data-live] .row {
-  height: 54px;
+  height: auto;
+  min-height: 54px;
   margin-bottom: 4px;
-  padding: 9px;
+  padding: 8px 9px;
   border-radius: 12px;
   gap: 10px;
   line-height: 19px;
   font-weight: 500;
+}
+/* A name is never cut. A long one takes a second line, and the row grows. */
+.row-name,
+[data-live] .chief > span:not(.chief-star, .face) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 [data-live] .row small {
   font-weight: 400;
@@ -150,11 +161,8 @@
   height: 60px;
   justify-content: flex-end;
   border: none;
-  background: linear-gradient(
-    var(--canvas) 35%,
-    color-mix(in srgb, var(--canvas) 70%, transparent) 70%,
-    transparent
-  );
+  /* Solid behind the buttons. Words fade out before they reach them. */
+  background: linear-gradient(var(--canvas) 82%, transparent);
   gap: 8px;
 }
 [data-live] .direct header > button.chat-name {
@@ -739,12 +747,22 @@
     background: var(--control, #242424);
   }
   [data-live] .direct header > button.chat-name {
-    max-width: 42%;
-    left: 44%;
     font-size: 13px;
   }
   [data-live] .direct header [aria-label="Search this chat"] {
     display: none;
+  }
+}
+/* The name gets all the room the buttons beside it leave, in its middle. */
+@media (min-width: 641px) and (max-width: 900px) {
+  [data-live] .direct header > button.chat-name {
+    position: relative;
+    left: auto;
+    transform: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: none;
+    margin-inline: auto;
   }
 }
 /* A phone keeps the box for typing. The same choice is in the details. */
@@ -787,9 +805,21 @@
 .chat-name {
   --signal-edge: var(--paper);
 }
+/* A mark sits past the edge of the face, because a narrow one such as the
+   droplet would lose a third of itself behind it. The room beside it is always
+   there, so the name doesn't move when the work starts. */
+[data-live] .direct header > button.chat-name {
+  gap: 12px;
+}
 .chat-name .signal {
+  right: -9px;
+  bottom: -4px;
   scale: 0.8;
   transform-origin: 100% 100%;
+}
+[data-live] .row .face:where(:not(.members > *)) > .signal {
+  right: -6px;
+  bottom: -5px;
 }
 .profile-id .signal {
   right: 2px;
@@ -854,9 +884,6 @@
 }
 [data-live] .chief > span:not(.chief-star, .face) {
   max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 .more-unread:not([hidden]) {
   position: absolute;
@@ -905,6 +932,24 @@
 }
 [data-live] .direct .response {
   align-items: flex-end;
+}
+/* A streaming reply takes the place of the progress line. Keep the small
+   portrait in the free end of that line so its fade never scrolls the text. */
+[data-live] .direct .turn:has(> .response + .reply-face) {
+  position: relative;
+}
+[data-live] .direct .response + .reply-face {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 36px;
+  overflow: clip;
+}
+[data-live]
+  .direct
+  .response:is(:hover, :focus-within, [data-open])
+  + .reply-face[data-done] {
+  visibility: hidden;
 }
 .response-actions {
   flex: none;
@@ -1113,8 +1158,8 @@
   position: absolute;
   inset: 0;
 }
-/* A moving face says "working" by itself. Photos and still faces need the mark. */
-.face[data-mood]:not([data-still], [data-photo])
+/* The roster keeps a stable mark even while the eyes are moving. */
+.face[data-mood]:not([data-still], [data-photo], .roster .face)
   > .signal[data-signal="working"] {
   opacity: 0;
 }
@@ -1173,7 +1218,21 @@
     animation: search 2.7s ease-in-out 2;
   }
   .face[data-gesture="cheer"]:not([data-still]) > :is(svg, img) {
-    animation: hop 680ms ease-in-out;
+    animation:
+      hop 360ms ease-in-out,
+      pleased 5.4s ease-in-out;
+  }
+  .face[data-cheer]:not([data-still]) > .lids path {
+    animation: happy-look 5.4s ease-in-out;
+  }
+  .reply-face[data-done] {
+    animation: send-off 460ms ease-in forwards;
+  }
+  .reply-face[data-done] .face {
+    align-self: flex-start;
+  }
+  .reply-face[data-done] .face > :is(svg, img) {
+    animation: hop 260ms ease-out;
   }
   .face[data-gesture="wake"]:not([data-still]) > :is(svg, img) {
     animation: start 520ms ease-out;
@@ -1193,18 +1252,45 @@
   .thinking-dots i:nth-child(3) {
     animation-delay: 0.28s;
   }
-  [data-live] .row:is([data-status="working"], [data-status="computer"]) small {
-    color: transparent;
-    background: linear-gradient(
-        100deg,
-        var(--muted) 35%,
-        var(--ink-soft) 50%,
-        var(--muted) 65%
-      )
-      100% 0 / 260% 100%;
-    background-clip: text;
-    -webkit-background-clip: text;
-    animation: shimmer 2s linear infinite;
+  .face[data-ack] {
+    animation: acknowledge 240ms ease-in-out;
+  }
+  .face[data-symbol][data-busy] .symbol-eyes rect {
+    scale: var(--eye-size, 1 1);
+  }
+  .face[data-symbol][data-mood="reading"] .symbol-eyes {
+    scale: 1 0.75;
+  }
+  .face[data-symbol][data-mood="searching"] .symbol-eyes {
+    scale: 1.06 1.12;
+  }
+  .face[data-busy][data-photo]:not([data-still]) > img {
+    animation: lean-in 3.8s ease-in-out infinite;
+  }
+  .roster .face[data-busy] .signal i,
+  .face[data-still] .signal,
+  .face[data-still] .signal i {
+    animation: none;
+  }
+}
+@keyframes lean-in {
+  28% {
+    rotate: -4deg;
+    translate: 0 -3%;
+  }
+  54% {
+    rotate: 3deg;
+    translate: 0 1%;
+  }
+  76% {
+    rotate: 2deg;
+    translate: 0 -2%;
+  }
+}
+@keyframes acknowledge {
+  42% {
+    translate: 0 4%;
+    scale: 1.01 0.96;
   }
 }
 /* Asleep: a slow breath, with letters floating off. */
@@ -1273,18 +1359,63 @@
     opacity: 1;
   }
 }
-@keyframes hop {
-  18% {
-    translate: 0 3%;
-    scale: 1.045 0.95;
+@keyframes pleased {
+  0%,
+  90% {
+    rotate: 0deg;
+  }
+  7%,
+  35% {
+    rotate: -6deg;
   }
   46% {
-    translate: 0 -8%;
-    scale: 0.97 1.04;
+    rotate: 8deg;
+  }
+  57%,
+  76% {
+    rotate: -4deg;
+  }
+  100% {
+    rotate: var(--tilt, var(--home-tilt, -6deg));
+  }
+}
+@keyframes happy-look {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  7%,
+  35% {
+    translate: -2px -2px;
+  }
+  46% {
+    translate: 4px -5px;
+  }
+  57%,
+  75% {
+    translate: -3px -3px;
+  }
+}
+@keyframes send-off {
+  0%,
+  42% {
+    opacity: 1;
+    height: 36px;
   }
   72% {
-    translate: 0 1%;
-    scale: 1.02 0.98;
+    opacity: 0;
+    height: 30px;
+  }
+  100% {
+    opacity: 0;
+    height: 0;
+    margin-bottom: -4px;
+  }
+}
+@keyframes hop {
+  38% {
+    translate: 0 -4%;
+    scale: 0.99 1.02;
   }
 }
 @keyframes bounce {
@@ -1299,19 +1430,16 @@
     opacity: 1;
   }
 }
-/* The bot list folded down to faces. */
-[data-live] .new-chat > .fold {
+/* The bot list folded down to faces. sidebar.css has its other shapes. */
+[data-live] .new-chat > :is(.fold, .hide-list) {
   display: none;
 }
-@media (min-width: 901px) {
-  [data-live] .new-chat > .fold {
+@media (min-width: 641px) {
+  [data-live] .new-chat > :is(.fold, .hide-list) {
     display: flex;
   }
   main[data-live][data-rail]:is(.wide, :not(.wide)) {
     --roster: 88px;
-    .divider.left {
-      display: none;
-    }
     #create-chat {
       left: 12px;
     }
@@ -1324,6 +1452,7 @@
     }
     .new-chat {
       flex-direction: column;
+      margin-inline: auto;
     }
     .chief {
       width: 68px;
@@ -1334,7 +1463,11 @@
       top: 45px;
       right: 0;
     }
-    :is(.row > div, .chief > span:not(.face, .chief-star), .chief > small),
+    .chief[data-update]:after {
+      right: 5px;
+    }
+    :is(.row > div, .chief > :is(small, em)),
+    .chief > span:not(.face, .chief-star),
     .roster-section h4:has([aria-expanded="true"]),
     .account-link > span + span,
     .manage-section {
@@ -2858,7 +2991,7 @@ header .model[data-offline] {
     padding: 0 16px;
   }
   [data-live] > aside:first-child .bar > .mobile,
-  [data-live] .new-chat > :is(.fold, [aria-label="Find a bot"]) {
+  [data-live] .new-chat > :is(.fold, .hide-list, [aria-label="Find a bot"]) {
     display: none;
   }
   [data-live] .new-chat > [aria-label="Create"] {
@@ -2951,7 +3084,7 @@ header .model[data-offline] {
     bottom: calc(76px + env(safe-area-inset-bottom));
   }
   [data-live] .chief {
-    width: 140px;
+    width: min(220px, 100%);
     margin-top: 14px;
     gap: 8px;
     font-size: 14px;
@@ -2962,13 +3095,13 @@ header .model[data-offline] {
   }
   .chief-star {
     top: 75px;
-    right: 24px;
+    right: calc(50% - 46px);
     padding: 6px;
   }
   [data-live] .row {
-    height: 72px;
+    min-height: 72px;
     margin-bottom: 6px;
-    padding: 0 10px;
+    padding: 6px 10px;
     gap: 16px;
     border-radius: 18px;
     line-height: 22px;

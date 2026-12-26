@@ -1,8 +1,27 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { computerLease } from "./computer.ts";
+import { ended, ReplyError } from "./endings.ts";
 import type { Message } from "./inference.ts";
 
-export class ComputerError extends Error {}
+// The bot leaves this step to the person.
+const yours = (text: string) => new ReplyError("help", text);
+// What stopped it, in words that fit a computer.
+export function computerTrouble(e: unknown, late = false) {
+  const why = ended(e);
+  // It already says what is wrong.
+  if (why === e) return why;
+  if (late)
+    return new ReplyError(
+      "time",
+      "This took too long, so I stopped. Check the computer before retrying.",
+    );
+  return why.reason === "unknown"
+    ? new ReplyError(
+        "unconfirmed",
+        "I stopped because I couldn’t verify the active window. Check the computer before retrying.",
+      )
+    : why;
+}
 // Whatever answers the bot, asked without tools or anything from its chats.
 export type Ask = (messages: Message[], signal: AbortSignal) => Promise<string>;
 type View = {
@@ -27,7 +46,7 @@ export function destinations(input: string) {
   return (input.match(/https?:\/\/[^\s<>"'\x60]+/gi) ?? []).map((raw) => {
     const url = new URL(raw.replace(/[.,;)]+$/, ""));
     if (url.username || url.password)
-      throw new ComputerError("Enter credentials yourself using Take control.");
+      throw yours("Enter credentials yourself using Take control.");
     return url.href;
   });
 }
@@ -97,7 +116,7 @@ export function workflow(input: string) {
     actions.push(...parts.slice(1));
   }
   if (actions.length > 5 || destinations(input).length > 5)
-    throw new ComputerError("Use up to five steps or pages at a time.");
+    throw yours("Use up to five steps or pages at a time.");
   return actions;
 }
 const joined = (list: string[]) =>
@@ -141,7 +160,7 @@ export async function operate(
     return view;
   }
   const manual = () =>
-    new ComputerError(
+    yours(
       "I couldn’t safely match that action to the screen. Take control to finish it, or specify an exact link or app.",
     );
   const answers: string[] = [];
@@ -223,11 +242,11 @@ export async function operate(
         ?.toLowerCase();
       let confirmation = "";
       if (fill && personal(fill[1]))
-        throw new ComputerError(
+        throw yours(
           "I don’t type passwords, codes or card details. Take control to enter them yourself.",
         );
       if (urls.length > 5)
-        throw new ComputerError("Please open up to five pages at a time.");
+        throw yours("Please open up to five pages at a time.");
       if (literal && app && apps[app] === "mousepad" && !tool.shared) {
         await draft(literal);
         confirmation = "I typed the text in a new, unsaved editor tab.";
@@ -375,13 +394,10 @@ export async function operate(
   } catch (error) {
     if (lease.signal.aborted) throw error;
     // Say what is wrong, and what was already done on the way there.
-    throw new ComputerError(
-      (error instanceof ComputerError
-        ? error.message
-        : signal.aborted
-          ? "This took too long, so I stopped. Check the computer before retrying."
-          : "I stopped because I couldn’t verify the active window. Check the computer before retrying.") +
-        (done.length ? " Before that I " + joined(done) + "." : ""),
+    const why = computerTrouble(error, signal.aborted);
+    throw new ReplyError(
+      why.reason,
+      why.message + (done.length ? " Before that I " + joined(done) + "." : ""),
     );
   }
   const confirmation = answers.join("\n");

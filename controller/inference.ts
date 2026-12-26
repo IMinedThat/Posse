@@ -6,14 +6,42 @@ export type Message = { role: string; content: string; images?: Picture[] };
 // Something a model may use while it answers.
 export type Tool = {
   write?: boolean;
+  // It can put an email on a card, where the person sends it. By itself that
+  // changes nothing.
+  shows?: boolean;
   name: string;
   description: string;
   parameters: Record<string, any>;
   // Whose it is, as the person knows it.
   service: string;
-  // What it is doing, for one of Posse's own.
+  // What the chat says meanwhile, unless the service says enough.
   step?: string;
-  run: (args: Record<string, unknown>, signal: AbortSignal) => Promise<string>;
+  // What one use of it does, for the chat's history.
+  about: (
+    args: Record<string, unknown>,
+  ) => Pick<Step, "title" | "asked" | "write" | "called">;
+  run: (
+    args: Record<string, unknown>,
+    signal: AbortSignal,
+    going?: Going,
+  ) => Promise<string>;
+};
+// One use of a tool while it goes on.
+export type Going = {
+  // Which step of the reply it is.
+  n: number;
+  // Shows the person what is about to happen and waits for their answer, which
+  // is a yes or a NotApproved.
+  asks: (
+    question: Pick<Step, "ask" | "why">,
+    answer: Promise<void>,
+  ) => Promise<void>;
+  // Called right before a change goes out. It refuses once the reply has ended.
+  // From then on nobody can take the change back.
+  sent: () => Promise<void>;
+  // Leaves it with the person, who decides whenever they like. The step stays
+  // open after the reply.
+  leaves: (question: Partial<Step>) => Promise<void>;
 };
 export type Extras = {
   tools?: Tool[];
@@ -28,15 +56,29 @@ export type Extras = {
   // OpenAI's Trusted Access for Cyber. OpenAI decides who may use a level.
   cyber?: string;
   doing?: (what: string) => void;
+  // What is new about a search or page of the plan's own, by its own id.
+  look?: (id: string, news: Partial<Step>) => void;
   // It is about to read something from outside, such as a page.
   outside?: () => void;
+  // True once nothing may leave through the plan's own search anymore, because
+  // private details are in this reply.
+  closed?: () => boolean;
+  // Whether something it showed already answers the person, such as an email on
+  // its card. Then a reply without words is a whole one.
+  enough?: () => boolean;
+  // How long the reply may take. Only checks change it.
+  within?: number;
 };
+// A whole reply gets five minutes.
+export const replyTime = 300000;
 export type Usage = {
   input: number;
   output: number;
   cached: number;
   truncated?: boolean;
 };
+import { refusedWith } from "./endings.ts";
+import type { Step } from "./steps.ts";
 import { headers, keyAuth, type Provider } from "./providers.ts";
 import { standInParts } from "./stand-in.ts";
 export type Source = { provider?: Provider; apiKey: string; model: string };
@@ -98,7 +140,7 @@ export async function* generate(
           }),
         },
       );
-      if (!response.ok) throw Error("Provider rejected request");
+      if (!response.ok) throw refusedWith(response.status);
       const body = (await response.json()) as {
         candidates?: {
           finishReason: string;
@@ -146,7 +188,7 @@ export async function* generate(
           })),
         }),
       });
-      if (!response.ok) throw Error("Provider rejected request");
+      if (!response.ok) throw refusedWith(response.status);
       const body = (await response.json()) as {
         stop_reason: string;
         content: { type: string; text: string }[];
@@ -185,7 +227,7 @@ export async function* generate(
         tools: [],
       }),
     });
-    if (!response.ok) throw Error("Provider rejected request");
+    if (!response.ok) throw refusedWith(response.status);
     const body = (await response.json()) as {
       status: string;
       output: { type: string; content?: { type: string; text: string }[] }[];
@@ -209,8 +251,8 @@ export async function* generate(
     return;
   }
   if (process.env.TEST_WORKSPACE === "1") {
-    yield* standInParts(messages, signal);
-    meter({ input: 40, output: 20, cached: 0 });
+    const truncated = yield* standInParts(messages, signal);
+    meter({ input: 40, output: 20, cached: 0, truncated });
     return;
   }
   const linux = process.env.PERSONAL_AI_DATABASE === "container";

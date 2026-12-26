@@ -14,6 +14,12 @@ export function asksToRemember(message: string) {
     s,
   );
 }
+// A draft is an email on its card. Someone who wants it in the Drafts folder of
+// their mailbox says so.
+export const asksForFolder = (message: string) =>
+  /\b(?:save|store)\b.{0,60}\bdrafts?\b|\b(?:add|keep|leave|move|put)\b.{0,60}\b(?:in|into|to)\b.{0,20}\bdrafts\b|\bdrafts folder\b|\b(?:in|into|to) (?:(?:my|the|its|gmail(?:['’]s)?|outlook(?:['’]s)?) )*drafts\b|\b(?:borradores|entwürfen?|brouillons|bozze|rascunhos)\b/i.test(
+    message,
+  );
 // The bots a message names, whole words only. "Scout" is also AI Scout.
 export function named<T extends { name: string }>(message: string, bots: T[]) {
   const said =

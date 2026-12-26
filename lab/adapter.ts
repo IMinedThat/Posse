@@ -75,6 +75,8 @@ export function create(
     serial = 0,
     session = "",
     turn = "",
+    started = false,
+    stopping = false,
     finish: ((status: string) => void) | undefined;
   const waiting = new Map<number, (packet: Packet) => void>();
   const write = (msg: Packet) =>
@@ -93,6 +95,8 @@ export function create(
       write({ id, method, params });
     });
   }
+  const interrupt = () =>
+    call("turn/interrupt", { threadId: session, turnId: turn });
   proc.stdin.on("error", () => proc.kill());
   proc.on("error", () => {
     for (const respond of waiting.values())
@@ -150,7 +154,11 @@ export function create(
       u?.sessionUpdate === "tool_call"
     )
       emit({ kind: "tool", value: p.item?.tool ?? u.title });
-    if (method === "turn/started") turn = p.turn.id;
+    if (method === "turn/started") {
+      turn = p.turn.id;
+      started = true;
+      if (stopping) void interrupt().catch(() => {});
+    }
     if (method === "turn/completed" && p.turn.id === turn)
       finish?.(p.turn.status);
   });
@@ -182,6 +190,7 @@ export function create(
       if (busy || !session)
         throw Error("Expected one active turn per open session");
       busy = true;
+      started = stopping = false;
       try {
         let status;
         if (codex) {
@@ -217,9 +226,12 @@ export function create(
       }
     },
     async cancel() {
-      if (codex)
-        await call("turn/interrupt", { threadId: session, turnId: turn });
-      else write({ method: "session/cancel", params: { sessionId: session } });
+      if (!codex)
+        write({ method: "session/cancel", params: { sessionId: session } });
+      // Codex refuses this until it says the turn has started, which is a moment
+      // after it was asked to. Without a second try the turn would go on.
+      else if (busy && !started) stopping = true;
+      else await interrupt();
     },
     async close() {
       if (!proc.pid || proc.exitCode !== null || proc.signalCode) return;

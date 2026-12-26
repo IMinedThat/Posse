@@ -61,7 +61,7 @@ export async function threads(
   if (op === "read") {
     const rows = (
       await pool.query(
-        `SELECT r.id,r.status,r.prompt,r.model,r.selection,r.id=ANY(t.context_ids) AS anchor,(SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text') AS reply FROM runs r JOIN side_threads t ON t.conversation=r.conversation AND (r.side_id=t.id OR r.id=ANY(t.context_ids)) WHERE t.id=$1 AND r.conversation=$2 ORDER BY r.created`,
+        `SELECT r.id,r.status,r.prompt,r.model,r.selection,r.id=ANY(t.context_ids) AS anchor,(SELECT value FROM events WHERE run=r.id AND kind='error' ORDER BY seq DESC LIMIT 1) AS why,(SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text') AS reply FROM runs r JOIN side_threads t ON t.conversation=r.conversation AND (r.side_id=t.id OR r.id=ANY(t.context_ids)) WHERE t.id=$1 AND r.conversation=$2 ORDER BY r.created`,
         [thread, bot],
       )
     ).rows;

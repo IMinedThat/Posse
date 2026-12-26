@@ -1,8 +1,10 @@
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Plot } from "./plot.tsx";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { visit } from "./visit.ts";
+import { inTree } from "./names.ts";
+import { Mention, useFinder } from "./mentions.tsx";
 
 const opens = (href: string) =>
   /^https?:\/\//i.test(href) && URL.canParse(href);
@@ -13,11 +15,29 @@ function misleading(words: ReactNode, href: string) {
   return !!site && plain(site) !== plain(new URL(href).hostname);
 }
 export default function Formatted({ text }: { text: string }) {
+  const find = useFinder(text);
+  const plugins = useMemo(
+    () => [
+      remarkGfm,
+      () => (tree: Parameters<typeof inTree>[0]) => inTree(tree, find),
+    ],
+    [find],
+  );
   return (
     <div className="reply rich-text">
       <Markdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={plugins}
         components={{
+          // Only names of bots become one of these. See names.ts.
+          ...{
+            "bot-name": ({
+              bot,
+              children,
+            }: {
+              bot: string;
+              children: ReactNode;
+            }) => <Mention bot={bot}>{children}</Mention>,
+          },
           img: ({ alt }) => <span>{alt}</span>,
           a: ({ href, children }) =>
             href && opens(href) ? (

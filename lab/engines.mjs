@@ -148,9 +148,15 @@ export async function testEngines({ page, click, request, path, start, stop }) {
         fields.id = (
           await db.query("SELECT id FROM runs WHERE conversation='main'")
         ).rows[0].id;
+        // What came back is kept among the reply's details.
+        const panel = "#answer-" + fields.id;
         await page
-          .getByText("What it did", { exact: true })
-          .waitFor({ timeout: 60000 });
+          .locator(panel)
+          .waitFor({ state: "attached", timeout: 60000 });
+        assert.match(
+          await page.locator(panel + " .steps").textContent(),
+          /\d{4}-\d\d-\d\dT/,
+        );
       } else await post(route, fields, 202);
       const turn = await result(bot, fields.id);
       assert.ok(turn.restricted);
@@ -313,9 +319,7 @@ export async function testEngines({ page, click, request, path, start, stop }) {
     await page.locator(".composer textarea").fill("No remote inference");
     await click("Send");
     await page
-      .getByText("Check the connection and model in Bot settings.", {
-        exact: false,
-      })
+      .getByText("This reply didn’t finish", { exact: false })
       .first()
       .waitFor();
     assert.equal(await dialog.count(), 0);

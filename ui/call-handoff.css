@@ -1,0 +1,8 @@
+/* An email that was asked for on the call and waits on its card in the chat. */
+.call-jobs svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 -1px;
+  color: var(--bot-accent);
+}

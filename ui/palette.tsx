@@ -18,7 +18,11 @@ export function Palette({
   color,
   change,
   brief,
+  original,
 }: {
+  // The avatar's own color, offered as a first dot. It is chosen by its name
+  // and not by its value, so it follows the avatar to another shape.
+  original?: string;
   // One row: the named colors, then a dot for any other.
   brief?: boolean;
   color?: string | null;
@@ -58,6 +62,17 @@ export function Palette({
   return (
     <div className="palette" role="group" aria-label="Avatar color">
       <div>
+        {original && (
+          <button
+            type="button"
+            className="own-color"
+            title="Its own color"
+            aria-label="Its own color"
+            aria-pressed={!color}
+            style={{ background: original }}
+            onClick={() => change(null)}
+          />
+        )}
         {Object.entries(swatches).map(([name, value]) => (
           <button
             type="button"

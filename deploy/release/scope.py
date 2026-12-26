@@ -9,7 +9,7 @@ import subprocess
 from urllib.parse import unquote, urlsplit
 
 ROOT = set("""
-.dockerignore .gitignore CONTRIBUTING.md Dockerfile README.md SECURITY.md posse
+.dockerignore .gitignore CONTRIBUTING.md Dockerfile README.md ROADMAP.md SECURITY.md posse
 compose.yaml index.html package-lock.json package.json tsconfig.json vite.config.ts
 LICENSE NOTICE SOURCE-COMMIT
 """.split()) | {"Start Personal AI Desktop.command", "Start Personal AI.command"}

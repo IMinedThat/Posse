@@ -1,0 +1,115 @@
+.voice-picker .voices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 188px), 1fr));
+  gap: 7px;
+  background: none;
+  padding: 3px;
+  overscroll-behavior: contain;
+}
+.voice-picker .voices > div {
+  min-width: 0;
+  border: 1px solid var(--rim);
+  padding: 4px;
+  color: var(--ink-soft);
+}
+.voice-picker .voices > div[data-on] {
+  border-color: var(--bot-accent, #5285df);
+  background: color-mix(in srgb, var(--bot-accent, #5285df) 12%, transparent);
+}
+[data-live] .voice-picker .voices .hear:not(.close) {
+  width: 34px;
+  min-height: 34px;
+  height: 34px;
+  margin: 0 6px 0 2px;
+  border-radius: 50%;
+  color: var(--ink-soft);
+  background: var(--selected);
+}
+[data-live] .voice-picker .voices [data-playing] .hear:not(.close),
+[data-live] .voice-picker .voices .hear:not(.close):hover {
+  color: var(--paper);
+  background: var(--ink-soft);
+}
+[data-live] .voice-picker .voices .voice:not(.close) {
+  min-width: 0;
+  padding: 6px 4px;
+  align-items: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.voice-picker .voices .voice span {
+  min-width: 0;
+}
+.voice-picker .voices .voice small {
+  display: block;
+  white-space: normal;
+}
+.voice-picker .voices .voice svg {
+  flex: none;
+}
+.voice-picker :is(button, select, input):focus-visible {
+  outline: 2px solid var(--ink-soft);
+  outline-offset: 1px;
+}
+.voice-picker .voice-options {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 12px;
+}
+[data-live] .voice-picker .voice-options label {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  font-size: 13px;
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-live] .voice-picker .voice-options label select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.call .call-settings {
+  max-height: min(52vh, 550px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.call .call-settings .voices {
+  max-height: 190px;
+}
+
+.voice-picker {
+  container-type: inline-size;
+}
+@container (max-width: 395px) {
+  .voice-picker .voices {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+    max-height: min(46vh, 418px);
+  }
+  .voice-picker .voices > div {
+    position: relative;
+    align-items: stretch;
+  }
+  [data-live] .voice-picker .voices .hear:not(.close) {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    margin: 0;
+    z-index: 1;
+  }
+  [data-live] .voice-picker .voices .voice:not(.close) {
+    padding: 44px 5px 5px;
+    align-items: flex-start;
+  }
+  .voice-picker .voices .voice svg {
+    position: absolute;
+    top: 17px;
+    right: 12px;
+  }
+}
+.voice-picker .voice-example {
+  border-inline-start: 2px solid var(--bot-accent, #5285df);
+  padding-inline-start: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}

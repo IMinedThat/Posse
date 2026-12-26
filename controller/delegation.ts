@@ -23,6 +23,9 @@ export function delegation(
   input: string,
   source: string,
   bots: Bot[],
+  // This bot can write emails, so a name that is no bot's may be a person's:
+  // “Ask Ana to send me the invoice.”
+  mails = false,
 ): Delegation | undefined {
   let text = input.trim();
   if (!delegationLead(text)) return;
@@ -69,7 +72,10 @@ export function delegation(
   if (!current)
     return /^(?:delegate|assign)\b/i.test(text) ||
       text.startsWith("@") ||
-      /^[\p{Lu}][\p{L}-]*(?: [\p{Lu}][\p{L}-]*)? to /u.test(start)
+      // “Write to Ana” starts with a capital and has no name before its “to”.
+      (!mails &&
+        start !== text &&
+        /^[\p{Lu}][\p{L}-]*(?: [\p{Lu}][\p{L}-]*)? to /u.test(start))
       ? clarify
       : undefined;
   const steps: Assignment[] = [];

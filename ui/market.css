@@ -1,0 +1,249 @@
+/* Suggestions, one bot's things and setting up a server in Marketplace. */
+.connections :is(.suggestions, .bot-shelf section) > h4 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+[data-live] .connections :is(.suggestions, .bot-shelf section) > h4 > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+[data-live]
+  .connections
+  :is(.suggestions, .bot-shelf section)
+  > h4
+  > button:hover {
+  background: var(--paper);
+  color: var(--ink);
+}
+.connections :is(.suggestions, .bot-shelf) h4 svg {
+  width: 14px;
+  height: 14px;
+}
+.suggestions {
+  container-type: inline-size;
+  margin-bottom: 22px;
+}
+.suggestions ul,
+.shelf-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.suggestions ul {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+@container (max-width: 480px) {
+  .suggestions ul {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+[data-live] .connections .suggestions li > button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 12px;
+  text-align: left;
+  background: var(--paper);
+  border: 1px solid var(--rim);
+  border-radius: 14px;
+}
+[data-live] .connections .suggestions li > button:hover {
+  background: var(--selected);
+}
+.connections :is(.suggestions li, .shelf-open) > button > svg:first-child,
+.connections .suggestions li > button > svg:first-child,
+.connections .shelf-open > svg:first-child {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 6px;
+  border-radius: 9px;
+}
+.connections :is(.suggestions li, .shelf-list li) span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.connections :is(.suggestions, .shelf-list) b {
+  font-weight: 500;
+}
+.connections :is(.suggestions, .shelf-list) small {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.bot-shelf section {
+  margin: 22px 0;
+}
+.connections .shelf-bot:not(.search) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.shelf-bot select {
+  flex: 1;
+  min-width: 0;
+}
+.shelf-list > li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  border-top: 1px solid var(--hairline);
+}
+.shelf-list > li:first-child {
+  border-top: 0;
+}
+.shelf-list .shelf-text {
+  padding: 8px 0;
+}
+[data-live] .connections .shelf-list > li > button:not([role], .shelf-open) {
+  flex: none;
+  margin: 0;
+  font-size: 13px;
+}
+[data-live] .connections .shelf-open:not(.close) {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 6px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 10px;
+}
+[data-live] .connections .shelf-open:hover {
+  background: var(--paper);
+}
+.connections .shelf-open > svg:last-child:not(:first-child) {
+  flex: none;
+  width: 16px;
+  color: var(--muted);
+}
+[data-live] .connections .shelf-list button[role="switch"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.shelf-list [role="switch"] i {
+  width: 34px;
+  height: 20px;
+  padding: 2px;
+  border-radius: 20px;
+  background: #777;
+}
+.shelf-list [role="switch"] i::before {
+  display: block;
+  content: "";
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: white;
+}
+.shelf-list [role="switch"][aria-checked="true"] i {
+  background: var(--bot-accent, #4a83ea);
+}
+.shelf-list [role="switch"][aria-checked="true"] i::before {
+  transform: translateX(14px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shelf-list [role="switch"] i::before {
+    transition: transform 150ms ease-out;
+  }
+}
+.shelf-skill > details {
+  flex: 1;
+  min-width: 0;
+}
+.shelf-skill summary,
+.starters > summary {
+  cursor: pointer;
+  padding: 8px 6px;
+  border-radius: 10px;
+}
+.shelf-skill summary > span {
+  display: inline-grid;
+  width: calc(100% - 24px);
+  vertical-align: middle;
+}
+.shelf-skill p {
+  margin: 4px 0 12px;
+  padding: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.5;
+  border-radius: 10px;
+  background: var(--paper);
+}
+.connections :is(.bot-shelf, .skill-editor) .actions,
+.shelf-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.shelf-ask {
+  padding: 10px 0;
+}
+.shelf-ask small {
+  flex-basis: 100%;
+}
+.skill-editor textarea {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  padding: 10px;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.5;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid var(--edge, #444);
+  border-radius: 9px;
+}
+[data-live] .connections button.inline:not(.close) {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.connections small[data-problem] {
+  color: var(--problem, #ffb89d);
+}
+.connections .address {
+  margin: -6px 0 12px;
+}
+.connections .address b {
+  font-weight: 500;
+  color: var(--ink);
+}

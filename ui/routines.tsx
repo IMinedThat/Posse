@@ -1,9 +1,19 @@
+import { plain } from "./plain.ts";
 import { delivery, type PendingMessage } from "../mobile/expo/outbox.ts";
-import { cadence } from "../controller/cadence.ts";
+import {
+  EventFields,
+  RunHistory,
+  timing,
+  type Source,
+} from "./routine-review.tsx";
+import type { Trigger, Kind } from "../controller/routine-triggers.ts";
 import { states, Recent, type Task } from "./tasks.tsx";
+import { repeat } from "./repeat.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Bell, Clock3, Plus, X } from "lucide-react";
-export type Schedule = {
+export type Schedule = Trigger & {
+  event_binding?: string;
+  reminder?: boolean;
   helpers?: string[];
   mail_digest?: boolean;
   changes_only?: boolean;
@@ -75,12 +85,10 @@ function useData(bot: string) {
   };
   useEffect(() => {
     void refresh();
-    const t = setInterval(() => {
-      if (!document.hidden) void refresh();
-    }, 5000);
+    const stop = repeat(refresh, 5000, Infinity);
     return () => {
       revision.current++;
-      clearInterval(t);
+      stop();
     };
   }, [bot]);
   return { data, error, refresh };
@@ -110,7 +118,7 @@ export function Activity({
     try {
       await api(bot, {
         ...r,
-        op: r.enabled ? "save" : "resume",
+        op: r.enabled ? "pause" : "resume",
         enabled: !r.enabled,
       });
       await refresh();
@@ -131,25 +139,35 @@ export function Activity({
         (!data.routines.length ? null : (
           <div className="activity-list">
             {data.routines.slice(0, all ? undefined : 3).map((r) => (
-              <div key={r.id} className="schedule-line">
-                <button
-                  className="entry"
-                  title={r.name + " · " + r.zone}
-                  onClick={() => edit(r)}
-                >
-                  <Clock3 />
-                  <span>
-                    {r.name}
-                    <small>{cadence(r)}</small>
-                    {r.quiet && <small>Last check · {r.quiet}</small>}
-                  </span>
-                </button>
-                <button
-                  role="switch"
-                  aria-label={"Enable " + r.name}
-                  aria-checked={r.enabled}
-                  disabled={!!pending}
-                  onClick={() => void toggle(r)}
+              <div key={r.id}>
+                <div className="schedule-line">
+                  <button
+                    className="entry"
+                    title={r.name + " · " + r.zone}
+                    onClick={() => edit(r)}
+                  >
+                    <Clock3 />
+                    <span>
+                      {r.name}
+                      <small>{timing(r)}</small>
+                      {r.quiet && <small>Last check · {plain(r.quiet)}</small>}
+                    </span>
+                  </button>
+                  <button
+                    role="switch"
+                    aria-label={"Enable " + r.name}
+                    aria-checked={r.enabled}
+                    disabled={!!pending}
+                    onClick={() => void toggle(r)}
+                  />
+                </div>
+                <RunHistory
+                  bot={bot}
+                  id={r.id}
+                  jump={(id) => {
+                    reveal();
+                    jump({ id, conversation: bot } as Task);
+                  }}
                 />
               </div>
             ))}
@@ -233,12 +251,16 @@ export function Editor({
   const [error, fail] = useState(""),
     [busy, lock] = useState(false),
     [confirm, ask] = useState(false);
+  const [sources, links] = useState<Source[]>([]);
   const [models, options] = useState<{ id: string; label: string }[]>([]);
   useEffect(() => {
     let active = true;
     api(bot, { op: "list" })
       .then((r) => {
-        if (active) options(r.models ?? []);
+        if (active) {
+          options(r.models ?? []);
+          links(r.sources ?? []);
+        }
       })
       .catch(() => {});
     return () => {
@@ -331,204 +353,263 @@ export function Editor({
         </small>
       )}
       {!item && (
-        <div className="run-presets">
-          {[
-            ["In an hour", false],
-            ["Tomorrow at 9", false],
-            ["Daily at 8", true],
-          ].map(([label, daily], i) => (
-            <button
-              type="button"
-              key={String(label)}
-              onClick={() => {
-                const date = new Date();
-                if (!i) date.setTime(date.getTime() + 3600000);
-                else {
-                  if (i === 1 || date.getHours() >= 8)
-                    date.setDate(date.getDate() + 1);
-                  date.setHours(i === 1 ? 9 : 8, 0, 0, 0);
-                }
-                const wall = new Date(
-                  date.getTime() - date.getTimezoneOffset() * 60000,
-                )
-                  .toISOString()
-                  .slice(0, 16);
-                set({ ...r, wall, daily: !!daily });
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-      <label>
-        Repeat
-        <select
-          value={r.minutes ? "interval" : r.daily ? "daily" : "once"}
-          onChange={(e) =>
-            set({
-              ...r,
-              exceptions: [],
-              changes_only: false,
-              days: null,
-              minutes: e.target.value === "interval" ? 60 : null,
-              daily: e.target.value !== "once",
-            })
-          }
-        >
-          <option value="once">Once</option>
-          <option value="daily">
-            {r.days?.length ? "Selected days" : "Every day"}
-          </option>
-          <option value="interval">Interval</option>
-        </select>
-      </label>
-      <label>
-        Next run
-        <input
-          required
-          type="datetime-local"
-          value={r.wall}
-          onChange={(e) => set({ ...r, wall: e.target.value })}
-        />
-      </label>
-      <small>
-        {r.zone} · Runs in this chat with the bot’s current settings. Missed
-        runs catch up once when online.
-      </small>
-      <details>
-        <summary>Run options</summary>
-        {r.minutes != null && (
-          <label>
-            Interval in minutes
-            <input
-              type="number"
-              min={1}
-              max={10080}
-              required
-              value={r.minutes || ""}
-              onChange={(e) => set({ ...r, minutes: Number(e.target.value) })}
-            />
-          </label>
-        )}
-        {r.daily && (
-          <label>
-            Through (optional)
-            <input
-              type="date"
-              min={r.wall.slice(0, 10)}
-              value={r.until_day ?? ""}
-              onChange={(e) => set({ ...r, until_day: e.target.value || null })}
-            />
-          </label>
-        )}
         <label>
-          Time zone
-          <input
-            required
-            value={r.zone}
-            onChange={(e) => set({ ...r, zone: e.target.value })}
-            placeholder="America/New_York"
-          />
-        </label>
-        <label hidden={!models.length}>
-          Model
+          Start
           <select
-            value={r.local_model ?? ""}
-            onChange={(e) => set({ ...r, local_model: e.target.value || null })}
+            value={r.on_event ?? ""}
+            onChange={(e) => {
+              const kind = e.target.value as Kind | "";
+              set({
+                ...r,
+                on_event: kind || null,
+                event_binding: sources.find((s) => s.kind === kind)?.binding,
+                condition: null,
+                fallback: false,
+                fallback_prompt: null,
+                wall: kind ? new Date().toISOString().slice(0, 16) : "",
+                daily: false,
+                days: null,
+                minutes: null,
+                changes_only: false,
+                until_day: null,
+                local_model: null,
+                exceptions: [],
+              });
+            }}
           >
-            <option value="">What this bot uses</option>
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
+            <option value="">On a schedule</option>
+            {sources.map((s) => (
+              <option key={s.kind} value={s.kind}>
+                {s.kind === "mail"
+                  ? "Forwarded mail · " + s.sender
+                  : "Signed webhook"}
               </option>
             ))}
           </select>
+          {!sources.length && (
+            <small>
+              Set up signed mail or webhooks in Inbox to start on arrival.
+            </small>
+          )}
         </label>
-        {r.daily && (
+      )}
+      {r.on_event ? (
+        <EventFields r={r} set={set} />
+      ) : (
+        <>
+          {!item && (
+            <div className="run-presets">
+              {[
+                ["In an hour", false],
+                ["Tomorrow at 9", false],
+                ["Daily at 8", true],
+              ].map(([label, daily], i) => (
+                <button
+                  type="button"
+                  key={String(label)}
+                  onClick={() => {
+                    const date = new Date();
+                    if (!i) date.setTime(date.getTime() + 3600000);
+                    else {
+                      if (i === 1 || date.getHours() >= 8)
+                        date.setDate(date.getDate() + 1);
+                      date.setHours(i === 1 ? 9 : 8, 0, 0, 0);
+                    }
+                    const wall = new Date(
+                      date.getTime() - date.getTimezoneOffset() * 60000,
+                    )
+                      .toISOString()
+                      .slice(0, 16);
+                    set({ ...r, wall, daily: !!daily });
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           <label>
-            <input
-              type="checkbox"
-              checked={!!r.changes_only}
-              onChange={(e) => set({ ...r, changes_only: e.target.checked })}
-            />
-            Only when there are new completed messages in this chat
-          </label>
-        )}
-        <small>
-          Checks exclude side chats, group messages and routine replies. No
-          external accounts are checked.
-        </small>
-        {r.quiet && <small>Last check · {r.quiet}</small>}
-      </details>
-      {r.daily && (
-        <details>
-          <summary>Skip dates ({r.exceptions?.length ?? 0})</summary>
-          {(r.exceptions ?? []).map((day) => (
-            <button
-              type="button"
-              key={day}
-              onClick={() =>
+            Repeat
+            <select
+              value={r.minutes ? "interval" : r.daily ? "daily" : "once"}
+              onChange={(e) =>
                 set({
                   ...r,
-                  exceptions: r.exceptions?.filter((d) => d !== day),
+                  exceptions: [],
+                  changes_only: false,
+                  days: null,
+                  minutes: e.target.value === "interval" ? 60 : null,
+                  daily: e.target.value !== "once",
                 })
               }
             >
-              Include {day} again
-            </button>
-          ))}
+              <option value="once">Once</option>
+              <option value="daily">
+                {r.days?.length ? "Selected days" : "Every day"}
+              </option>
+              <option value="interval">Interval</option>
+            </select>
+          </label>
           <label>
-            Skip a later date
+            Next run
             <input
-              type="date"
-              disabled={(r.exceptions?.length ?? 0) >= 32}
-              value=""
-              onChange={(e) => {
-                const day = e.target.value;
-                if (day > r.wall.slice(0, 10))
-                  set({
-                    ...r,
-                    exceptions: [
-                      ...new Set([...(r.exceptions ?? []), day]),
-                    ].sort(),
-                  });
-              }}
+              required
+              type="datetime-local"
+              value={r.wall}
+              onChange={(e) => set({ ...r, wall: e.target.value })}
             />
           </label>
           <small>
-            To skip the next run, ask in chat. When clocks jump ahead, missing
-            times run at the first valid minute. Repeated times run once at the
-            later instant.
+            {r.zone} · Runs in this chat with the bot’s current settings. Missed
+            runs catch up once when online.
           </small>
-        </details>
-      )}
-      {item && (
-        <details>
-          <summary>Calendar link{r.published ? " · Active" : ""}</summary>
-          <small>
-            Anyone with the link and access to this host can see the saved
-            routine’s upcoming times for 32 days. No names or prompts. Changes
-            here apply immediately. Revoking stops future reads. Calendar apps
-            may keep copies.
-          </small>
-          {calendarLink && (
-            <input
-              aria-label="Private calendar link"
-              readOnly
-              value={calendarLink}
-              onFocus={(e) => e.target.select()}
-            />
+          <details>
+            <summary>Run options</summary>
+            {r.minutes != null && (
+              <label>
+                Interval in minutes
+                <input
+                  type="number"
+                  min={1}
+                  max={10080}
+                  required
+                  value={r.minutes || ""}
+                  onChange={(e) =>
+                    set({ ...r, minutes: Number(e.target.value) })
+                  }
+                />
+              </label>
+            )}
+            {r.daily && (
+              <label>
+                Through (optional)
+                <input
+                  type="date"
+                  min={r.wall.slice(0, 10)}
+                  value={r.until_day ?? ""}
+                  onChange={(e) =>
+                    set({ ...r, until_day: e.target.value || null })
+                  }
+                />
+              </label>
+            )}
+            <label>
+              Time zone
+              <input
+                required
+                value={r.zone}
+                onChange={(e) => set({ ...r, zone: e.target.value })}
+                placeholder="America/New_York"
+              />
+            </label>
+            <label hidden={!models.length}>
+              Model
+              <select
+                value={r.local_model ?? ""}
+                onChange={(e) =>
+                  set({ ...r, local_model: e.target.value || null })
+                }
+              >
+                <option value="">What this bot uses</option>
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {r.daily && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={!!r.changes_only}
+                  onChange={(e) =>
+                    set({ ...r, changes_only: e.target.checked })
+                  }
+                />
+                Only when there are new completed messages in this chat
+              </label>
+            )}
+            <small>
+              Checks exclude side chats, group messages and routine replies. No
+              external accounts are checked.
+            </small>
+            {r.quiet && <small>Last check · {plain(r.quiet)}</small>}
+          </details>
+          {r.daily && (
+            <details>
+              <summary>Skip dates ({r.exceptions?.length ?? 0})</summary>
+              {(r.exceptions ?? []).map((day) => (
+                <button
+                  type="button"
+                  key={day}
+                  onClick={() =>
+                    set({
+                      ...r,
+                      exceptions: r.exceptions?.filter((d) => d !== day),
+                    })
+                  }
+                >
+                  Include {day} again
+                </button>
+              ))}
+              <label>
+                Skip a later date
+                <input
+                  type="date"
+                  disabled={(r.exceptions?.length ?? 0) >= 32}
+                  value=""
+                  onChange={(e) => {
+                    const day = e.target.value;
+                    if (day > r.wall.slice(0, 10))
+                      set({
+                        ...r,
+                        exceptions: [
+                          ...new Set([...(r.exceptions ?? []), day]),
+                        ].sort(),
+                      });
+                  }}
+                />
+              </label>
+              <small>
+                To skip the next run, ask in chat. When clocks jump ahead,
+                missing times run at the first valid minute. Repeated times run
+                once at the later instant.
+              </small>
+            </details>
           )}
-          <button type="button" disabled={busy} onClick={() => share(true)}>
-            {r.published ? "Replace link" : "Create calendar link"}
-          </button>
-          {r.published && (
-            <button type="button" disabled={busy} onClick={() => share(false)}>
-              Revoke link
-            </button>
+          {item && (
+            <details>
+              <summary>Calendar link{r.published ? " · Active" : ""}</summary>
+              <small>
+                Anyone with the link and access to this host can see the saved
+                routine’s upcoming times for 32 days. No names or prompts.
+                Changes here apply immediately. Revoking stops future reads.
+                Calendar apps may keep copies.
+              </small>
+              {calendarLink && (
+                <input
+                  aria-label="Private calendar link"
+                  readOnly
+                  value={calendarLink}
+                  onFocus={(e) => e.target.select()}
+                />
+              )}
+              <button type="button" disabled={busy} onClick={() => share(true)}>
+                {r.published ? "Replace link" : "Create calendar link"}
+              </button>
+              {r.published && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => share(false)}
+                >
+                  Revoke link
+                </button>
+              )}
+            </details>
           )}
-        </details>
+        </>
       )}
       {r.last_status && (
         <small>
@@ -550,58 +631,9 @@ export function Editor({
     </form>
   );
 }
+import { PairedDevices } from "./computer-devices.tsx";
 export function Devices({ bot }: { bot: string }) {
-  const { data, refresh, error } = useData(bot);
-  const [fileApproval, allow] = useState(false);
-  const [code, set] = useState(""),
-    [issue, fail] = useState("");
-  async function act(op: string, id?: string) {
-    try {
-      set((await api(bot, { op, id, fileApproval })).code ?? "");
-      allow(false);
-      fail("");
-      await refresh();
-    } catch {
-      fail("Couldn’t update pairing.");
-    }
-  }
-  return (
-    <details className="devices">
-      <summary>Paired devices</summary>
-      <small>
-        Allow a trusted device to read recent messages and chat with this bot
-        for 30 days. Open the same server through your private tunnel and enter
-        the code.
-      </small>
-      <label>
-        <input
-          type="checkbox"
-          checked={fileApproval}
-          onChange={(e) => allow(e.target.checked)}
-        />{" "}
-        Allow this new device to review and save replies as text files in
-        Library
-      </label>
-      <button onClick={() => void act("invite")}>Create pairing code</button>
-      {code && data?.devices.some((d) => !d.paired) && (
-        <>
-          <code>{code}</code>
-          <small>Single use · Valid for 5 minutes</small>
-        </>
-      )}
-      {data?.devices.map((d) => (
-        <div key={d.id}>
-          {d.file_approval && <small>File approvals enabled</small>}
-          <button onClick={() => void act("revoke", d.id)}>
-            {d.paired
-              ? "Revoke device " + d.id.slice(0, 6)
-              : "Cancel invitation"}
-          </button>
-        </div>
-      ))}
-      <small>{issue || error}</small>
-    </details>
-  );
+  return <PairedDevices key={bot} api={(body) => api(bot, body)} />;
 }
 type Feed = {
   review?: { id: string; ticket: number; body: string };
@@ -828,6 +860,7 @@ export function Companion() {
           autoComplete="off"
           type={token ? "text" : "password"}
           disabled={!!pending || busy}
+          aria-label={token ? "Message " + feed?.name : "Pairing code"}
           placeholder={token ? "Message " + feed?.name : "Pairing code"}
           value={text}
           onChange={(e) => type(e.target.value)}

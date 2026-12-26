@@ -4,15 +4,18 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { promisify } from "node:util";
 import { createInterface } from "node:readline";
 import { binary } from "./cli.ts";
+import { refusedWith, ReplyError } from "./endings.ts";
 import { Catalog, CatalogError } from "./providers.ts";
 import {
   claudePicture,
+  replyTime,
   type Extras,
   type Message,
   type Picture,
   type Usage,
 } from "./inference.ts";
 import { serve } from "./relay.ts";
+import { doingWith } from "./steps.ts";
 import { root } from "./workspace.ts";
 
 // A Claude plan is only reached through the person's own, unmodified Claude
@@ -130,17 +133,14 @@ export async function claudeSignin(another = false) {
   return 202;
 }
 
-// An explanation that is safe to show in the chat.
-// Something about the person’s plan that they can act on.
-export class PlanError extends Error {}
-
 type Started = {
   child: ReturnType<typeof launch>["child"];
   exit: Promise<number | null>;
 };
-function launch(args: string[], timeout = 300000, connection?: object) {
+function launch(args: string[], timeout = replyTime, connection?: object) {
   const program = binary("claude");
-  if (!program) throw new PlanError("Claude Code isn’t installed anymore.");
+  if (!program)
+    throw new ReplyError("signin", "Claude Code isn’t installed anymore.");
   // An empty folder, so no project around it is described to the model.
   const cwd = mkdtempSync(tmpdir() + "/posse-claude-");
   // The way back to Posse is in a private file, because other programs can
@@ -260,6 +260,11 @@ export function conversation(messages: Message[]) {
   };
 }
 
+// Claude Code's own ways to look something up, meanwhile and afterwards.
+const looks: Record<string, { step: string; title: string }> = {
+  WebSearch: { step: "Searching the web…", title: "Search the web" },
+  WebFetch: { step: "Opening the page…", title: "Open a page" },
+};
 export async function claudeTurn(
   model: string,
   messages: Message[],
@@ -267,7 +272,15 @@ export async function claudeTurn(
   write: (part: string) => void,
   extras: Extras = {},
 ) {
-  const { tools = [], doing = () => {}, outside } = extras;
+  const {
+    tools = [],
+    doing = () => {},
+    look,
+    outside,
+    closed,
+    enough,
+    within = replyTime,
+  } = extras;
   const { system, prompt, images } = conversation(messages);
   const args = answering(model, system, extras);
   const ready =
@@ -276,30 +289,37 @@ export async function claudeTurn(
       : undefined;
   if (ready) spare = undefined;
   else if (!(await claudeStatus()).claude || signal.aborted)
-    throw new PlanError(
+    throw new ReplyError(
+      "signin",
       "Claude isn’t connected. Connect it in Settings, under Accounts.",
     );
-  const relay = tools.length ? await serve(tools, signal) : undefined;
+  // Questions close when the time is up, even if the program is slow to go.
+  const late = AbortSignal.timeout(within);
+  const over = AbortSignal.any([signal, late]);
+  const relay = tools.length ? await serve(tools, over) : undefined;
   const { child, exit } =
     ready ??
     launch(
       args,
-      300000,
+      within,
       relay && {
         mcpServers: {
           posse: {
             type: "http",
             url: relay.url,
             headers: { Authorization: "Bearer " + relay.token },
+            // Claude Code gives a tool a minute. One may wait for the
+            // person's yes, so it gets as long as the reply.
+            timeout: replyTime,
           },
         },
       },
     );
   const stop = () => child.kill();
-  signal.addEventListener("abort", stop, { once: true });
-  if (signal.aborted) stop();
+  over.addEventListener("abort", stop, { once: true });
+  if (over.aborted) stop();
   void exit.then(() => {
-    signal.removeEventListener("abort", stop);
+    over.removeEventListener("abort", stop);
     relay?.close();
   });
   child.stdin.end(
@@ -315,11 +335,12 @@ export async function claudeTurn(
     resets = 0,
     limited = false,
     done = false,
-    denied = false,
-    missing = false,
+    // How the service turned the request down, if it did.
+    status = 0,
     // Another message after a search starts a new paragraph.
     fresh = false,
     usage: Usage | undefined;
+  const looking = new Set<string>();
   for await (const row of rows(child.stdout)) {
     const event = row.parent_tool_use_id ? undefined : row.event;
     const part = event?.delta;
@@ -328,18 +349,36 @@ export async function claudeTurn(
       event?.type === "content_block_start" &&
       /tool_use$/.test(event.content_block?.type)
     ) {
-      const { name } = event.content_block;
-      const tool = tools.find((t) => "mcp__posse__" + t.name === name);
-      if (/^Web(?:Search|Fetch)$/.test(name)) outside?.();
-      doing(
-        name === "WebSearch"
-          ? "Searching the web…"
-          : name === "WebFetch"
-            ? "Opening the page…"
-            : tool?.service
-              ? (tool.write ? "Using " : "Checking ") + tool.service + "…"
-              : (tool?.step ?? "Looking back in this chat…"),
-      );
+      const { id, name } = event.content_block;
+      const own = Object.hasOwn(looks, name) ? looks[name] : undefined;
+      // Claude Code was told at the start what it may use, and nothing can take
+      // that back. It says what it is about to do before it has written the
+      // question, so ending it here means nothing goes out.
+      if (own && closed?.()) {
+        child.kill("SIGKILL");
+        throw new ReplyError(
+          "help",
+          "Private details from your vault are in this reply, so Posse stopped it before a web search. Ask for the search in a new message.",
+        );
+      }
+      if (own) {
+        outside?.();
+        doing(own.step);
+        look?.(id, { title: own.title });
+        looking.add(id);
+      } else
+        doing(doingWith(tools.find((t) => "mcp__posse__" + t.name === name)));
+    }
+    // What it was about comes with the whole message, and then what came back.
+    const content = row.parent_tool_use_id ? undefined : row.message?.content;
+    for (const block of Array.isArray(content) ? content : []) {
+      const about = block.input?.query ?? block.input?.url;
+      if (block.type === "tool_use" && looking.has(block.id) && about)
+        look?.(block.id, { asked: [["", String(about)]] });
+      if (block.type === "tool_result" && looking.has(block.tool_use_id))
+        look?.(block.tool_use_id, {
+          state: block.is_error ? "failed" : "done",
+        });
     }
     if (row.type === "stream_event" && part?.type === "text_delta") {
       if (fresh && text && !/\n\s*$/.test(text)) part.text = "\n\n" + part.text;
@@ -352,10 +391,9 @@ export async function claudeTurn(
       resets = Number(row.rate_limit_info?.resetsAt) || 0;
     }
     if (row.type !== "result") continue;
-    denied = [401, 403].includes(row.api_error_status);
-    missing = row.api_error_status === 404;
+    status = Number(row.api_error_status) || 0;
     done = row.subtype === "success" && !row.is_error;
-    if (done && !text && typeof row.result === "string") {
+    if (done && !text && row.result && typeof row.result === "string") {
       text = row.result;
       write(text);
     }
@@ -370,9 +408,11 @@ export async function claudeTurn(
         cached: u.cache_read_input_tokens ?? 0,
       };
   }
-  if ((await exit) === 0 && done && text.trim()) return usage;
-  if (limited)
-    throw new PlanError(
+  if ((await exit) === 0 && done && (text.trim() || enough?.())) return usage;
+  const { reason } = refusedWith(status);
+  if (limited || reason === "limit")
+    throw new ReplyError(
+      "limit",
       "You’ve reached your Claude plan’s limit." +
         (resets
           ? " It resets " +
@@ -382,18 +422,19 @@ export async function claudeTurn(
               minute: "2-digit",
             }) +
             "."
-          : " Try again later.") +
-        " This message was not retried.",
+          : " Try again later."),
     );
-  if (missing)
-    throw new PlanError(
+  if (reason === "model")
+    throw new ReplyError(
+      reason,
       "Claude doesn’t offer this model to you. Choose another from the model menu.",
     );
-  if (denied)
-    throw new PlanError(
+  if (reason === "signin")
+    throw new ReplyError(
+      reason,
       "Claude didn’t accept this Mac’s sign-in. Sign in to Claude Code again, then resend.",
     );
-  throw Error("Claude turn failed");
+  throw new ReplyError(late.aborted && !signal.aborted ? "time" : reason);
 }
 
 type Listed = {

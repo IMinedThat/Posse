@@ -1,12 +1,25 @@
 import { eyeColor } from "./contrast.ts";
 import type { Feeling, Signal } from "./presence.ts";
-import { act, ease, type Mood, rest } from "./motion.ts";
+import {
+  act,
+  ease,
+  approach,
+  expressionAt,
+  type Mood,
+  rest,
+  settling,
+} from "./motion.ts";
 import { Check, Monitor } from "lucide-react";
-import { BloubBot, type BotExpression, type ShapeId } from "@meowsora/bloub";
+import {
+  BloubBot,
+  BODY_RADIUS,
+  type BotLayerContext,
+  type BotExpression,
+  type ShapeId,
+} from "@meowsora/bloub";
 import {
   type ComponentType,
   type CSSProperties,
-  type RefObject,
   createContext,
   memo,
   useContext,
@@ -17,6 +30,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import "./faces.css";
 
 export const colors = [
   "#ff792f",
@@ -113,24 +127,61 @@ const observer = new IntersectionObserver((entries) => {
   schedule();
   sampleSymbols();
 });
-// Let CSS interpolate between sparse samples of the same poses Bloub uses.
+// Symbols strike the same poses as the faces Bloub draws, as often as those do.
 // Idle and offscreen symbols don't keep a clock running.
 const moving = new Map<
   HTMLElement,
-  { mood: Mood; since: number; id: number }
+  { mood: Mood; since: number; id: number; inline: boolean; start?: number }
 >();
 let sample: ReturnType<typeof setTimeout> | undefined;
-function sampleSymbols() {
+let drawing = 0,
+  sampled = 0,
+  joined = 0;
+function rouse() {
   clearTimeout(sample);
+  cancelAnimationFrame(drawing);
   sample = undefined;
-  const now = performance.now() / 1000;
-  for (const [face, { mood, since, id }] of moving) {
+  drawing = 0;
+}
+// When faces of both kinds move, they share a frame. Taking turns would make the
+// window draw twice as often. The others set the pace, because they are drawn
+// just after a frame and not in one.
+function joinFrame() {
+  joined = performance.now();
+  if (sample !== undefined && joined - sampled > 10) sampleSymbols();
+}
+function sampleSymbols() {
+  rouse();
+  sampled = performance.now();
+  const now = sampled / 1000;
+  for (const [face, { mood, since, id, inline, start }] of moving) {
     if (!visible.has(face) || document.hidden) continue;
-    const pose = act(mood, id, now, now - since);
+    const pose = act(mood, id, now, now - since, inline);
+    if (start !== undefined) {
+      const beat = expressionAt(now - start, inline, id);
+      // Symbols have smaller patches of colour. Keep the eyes in view
+      // at the turn instead of sending them across the outline.
+      pose.tilt += beat.tilt;
+      pose.pitch -= beat.lift * 11;
+      face.style.setProperty(
+        "--eye-size",
+        beat.width.toFixed(2) +
+          " " +
+          beat.height.toFixed(2),
+      );
+    }
     face.style.setProperty("--task-x", (pose.yaw * 0.38).toFixed(2) + "px");
     face.style.setProperty("--task-y", (-pose.pitch * 0.44).toFixed(2) + "px");
     face.style.setProperty("--task-tilt", (pose.tilt * 0.7).toFixed(2) + "deg");
-    sample ??= setTimeout(sampleSymbols, 80);
+    // Until here the styles blended the last pose into this one.
+    if (start !== undefined && now - since > 0.32)
+      face.toggleAttribute("data-sampled", true);
+    sample ??= setTimeout(
+      () => {
+        drawing = requestAnimationFrame(sampleSymbols);
+      },
+      sampled - joined < 60 ? 45 : 26,
+    );
   }
 }
 function schedule() {
@@ -144,32 +195,6 @@ function reset() {
   pointer = undefined;
   sampleSymbols();
   schedule();
-  beat();
-}
-// Between moves a face is a still picture. A shared beat picks who blinks, so
-// a long roster rests completely in between instead of redrawing all the time.
-const blinkers = new Map<Element, () => void>();
-let pulse: ReturnType<typeof setTimeout> | undefined;
-function beat() {
-  clearTimeout(pulse);
-  pulse = undefined;
-  if (!blinkers.size || document.hidden) return;
-  pulse = setTimeout(
-    () => {
-      for (const [face, blink] of blinkers)
-        if (visible.has(face) && Math.random() < 0.6) blink();
-      beat();
-    },
-    2000 + Math.random() * 1600,
-  );
-}
-function blinks(face: Element, blink: () => void) {
-  blinkers.set(face, blink);
-  if (!pulse) beat();
-  return () => {
-    blinkers.delete(face);
-    if (!blinkers.size) beat();
-  };
 }
 const within = (x: number) => Math.max(-1, Math.min(1, x));
 function measure() {
@@ -181,7 +206,7 @@ function measure() {
     target.on = false;
     if (
       face.closest("[inert]") ||
-      face.matches('[data-mood="asleep"], [data-mood="thinking"]')
+      face.matches('[data-busy], [data-mood="asleep"], [data-mood="thinking"]')
     )
       continue;
     if (face.closest("button:focus-visible")) {
@@ -301,7 +326,27 @@ const plain = (id: string, w: number, h: number): BotExpression => ({
 });
 const calm = plain("calm", 0.22, 0.48);
 const awake = plain("awake", 0.26, 0.54);
+// Someone points at it: the eyes open a little while the head comes up.
+const attentive = plain("attentive", 0.24, 0.52);
 const startled = plain("startled", 0.31, 0.6);
+// Widen the eyes for a search and narrow them to follow a line of text.
+const workEyes: Partial<Record<Mood, BotExpression>> = {
+  searching: plain("searching", 0.3, 0.6),
+  reading: plain("reading", 0.26, 0.38),
+  writing: plain("writing", 0.23, 0.43),
+  pondering: {
+    ...awake,
+    id: "pondering",
+    eyes: [
+      { w: 0.26, h: 0.48, open: 1 },
+      { w: 0.28, h: 0.59, open: 1 },
+    ],
+  },
+};
+// Both eyes half shut and level: cut off, and waiting.
+const waiting = plain("waiting", 0.27, 0.2);
+// Lets go of the work without a smile.
+const lowered = plain("lowered", 0.24, 0.24);
 // One eye narrows, which reads as doubt even at list size.
 const puzzled: BotExpression = {
   ...calm,
@@ -323,7 +368,7 @@ const shut: BotExpression = {
 
 // Blends the pose for a mood toward the pointer. The head tilt goes to the
 // drawing as a style, because it turns the whole silhouette.
-function attention(seed: number) {
+function attention(seed: number, inline: boolean) {
   // Keep the eyes below the narrow tips of the triangle and droplet.
   const home = {
     ...rest,
@@ -337,19 +382,24 @@ function attention(seed: number) {
     mix: 1,
     spin: 0,
     wander: 0,
+    blink: 0,
   });
   const target: Target = { x: 0, y: 0, on: false };
   const self = {
     target,
     mood: "" as Mood,
+    busy: false,
+    beat: expressionAt(0, inline),
     face: null as HTMLElement | null,
   };
   let nx = 0,
     ny = 0,
     near = 0,
+    speed = 0,
     tilt = NaN,
     mood: Mood = "",
     began = -1,
+    started: number | undefined,
     previous = 0,
     pose = home,
     held = home;
@@ -358,26 +408,42 @@ function attention(seed: number) {
   const part = (seconds: number, from: number, length: number) =>
     Math.max(0, Math.min(1, (seconds - from) / length));
   const gaze = (seconds: number) => {
+    joinFrame();
     // Use elapsed time so pointer response survives frame drops and playback
-    // clock resets. A glance lands faster than a return to rest.
+    // clock resets.
     const dt = Math.max(0, Math.min(0.1, seconds - previous));
     if (seconds < previous || mood !== self.mood) {
       mood = self.mood;
       held = pose;
       began = seconds;
     }
+    if (!self.busy || seconds < previous) started = undefined;
+    if (self.busy) {
+      started ??= seconds;
+      self.beat = expressionAt(seconds - started, inline, seed);
+    }
     previous = seconds;
-    const following = target.on && mood !== "asleep";
-    near = toward(
-      near,
-      following ? 1 : 0,
-      1 - Math.exp(-dt / (following ? 0.068 : 0.105)),
-    );
+    const following = target.on && mood !== "asleep" && !self.busy;
+    // Nobody was there a moment ago, so there is no old glance to leave from.
+    if (following && near < 0.01) {
+      nx = target.x;
+      ny = target.y;
+    }
+    ({ near, speed } = approach({ near, speed }, following, dt));
     if (following) {
       nx = toward(nx, target.x, 1 - Math.exp(-dt / 0.055));
       ny = toward(ny, target.y, 1 - Math.exp(-dt / 0.055));
     }
-    const task = mood ? act(mood, seed, seconds, seconds - began) : home;
+    const task = mood
+      ? act(mood, seed, seconds, seconds - began, inline)
+      : home;
+    if (self.busy && task !== home && task !== rest) {
+      // Centre the eyes for their trip around the silhouette.
+      const turn = Math.min(1, Math.abs(self.beat.lift) * 2);
+      task.yaw *= 1 - turn;
+      task.pitch *= 1 - turn;
+      task.tilt += self.beat.tilt;
+    }
     const settled = part(seconds, began, 0.32);
     const blend = (key: "yaw" | "pitch" | "tilt") =>
       toward(held[key], task[key], ease(settled));
@@ -391,53 +457,76 @@ function attention(seed: number) {
       mix: 1,
       spin: 0,
       wander: 0,
+      blink: 0,
     };
   };
   return Object.assign(self, { gaze, frozen });
 }
-const closed = (face: BotExpression): BotExpression => ({
-  ...face,
-  id: face.id + "-closed",
-  eyes: [
-    { ...face.eyes[0], open: 0 },
-    { ...face.eyes[1], open: 0 },
-  ],
-});
-// Whether a face has nothing left to move, given what should start it again.
-// Then its drawing stops, apart from a blink.
+// Use the renderer's projected eye positions, changing the actual
+// radii so short eyes become dots. Clip both passes of the roll to the body.
+function workingLayer(
+  { frame, uid, ink }: BotLayerContext,
+  beat: ReturnType<typeof expressionAt>,
+) {
+  const { bodyPath, eyes } = frame();
+  const clip = "work-" + uid;
+  const passes = [beat.lift];
+  if (Math.abs(beat.lift) > 0.6)
+    passes.push(beat.lift - 2 * Math.sign(beat.lift));
+  return (
+    <>
+      <path d={bodyPath} fill={ink()} />
+      <clipPath id={clip}>
+        <path d={bodyPath} />
+      </clipPath>
+      <g
+        clipPath={`url(#${clip})`}
+        fill={eyeColor(ink())}
+        className="work-eyes"
+      >
+        {passes.map((offset, index) => (
+          <g key={index} transform={`translate(0 ${offset * BODY_RADIUS})`}>
+            {eyes.map((eye) => {
+              const w = eye.w * beat.width,
+                h = eye.h * beat.height;
+              return (
+                <rect
+                  key={eye.side}
+                  x={-w / 2}
+                  y={-h / 2}
+                  width={w}
+                  height={h}
+                  rx={Math.min(w, h) / 2}
+                  transform={eye.matrix}
+                  opacity={eye.alpha}
+                />
+              );
+            })}
+          </g>
+        ))}
+      </g>
+    </>
+  );
+}
+// A settled face stays still until its pose or activity changes.
 function useSettled(
-  ref: RefObject<HTMLElement | null>,
   moving: boolean,
   look: object,
   asleep: boolean,
+  after: number,
 ) {
-  const scene = useMemo(() => ({}), [moving, look, asleep]);
+  const scene = useMemo(() => ({}), [moving, look, asleep, after]);
   const [settled, settle] = useState<object>();
-  const [shutting, shutEyes] = useState(false);
   const quiet = !moving && settled === scene;
   useEffect(() => {
     if (moving) return;
-    const timer = setTimeout(settle, 800, scene);
+    const timer = setTimeout(settle, after, scene);
     return () => clearTimeout(timer);
-  }, [scene, moving]);
-  useEffect(() => {
-    if (!quiet || asleep || !ref.current) return;
-    const timers = new Set<ReturnType<typeof setTimeout>>();
-    const stop = blinks(ref.current, () => {
-      const start = Math.random() * 180;
-      timers.add(setTimeout(shutEyes, start, true));
-      timers.add(setTimeout(shutEyes, start + 200, false));
-    });
-    return () => {
-      stop();
-      timers.forEach(clearTimeout);
-      shutEyes(false);
-    };
-  }, [quiet, asleep]);
-  return { quiet, blinking: quiet && shutting };
+  }, [scene, moving, after]);
+  return quiet;
 }
 // Short moves that play once over whatever the bot is doing.
-const gestures = { cheer: 1050, nod: 400, wake: 640, turn: 480 };
+const gestures = { cheer: 5400, nod: 400, wake: 640, turn: 480, settle: 560 };
 type Gesture = keyof typeof gestures;
 export type FaceProps = {
   photo?: string;
@@ -445,9 +534,12 @@ export type FaceProps = {
   id: number;
   unread?: boolean;
   animated?: boolean;
+  inline?: boolean;
   signal?: Signal;
   // The latest reply arrived in full, so leaving work is worth celebrating.
   succeeded?: boolean;
+  run?: string;
+  acknowledging?: boolean;
   thinking?: boolean;
   feeling?: Feeling;
   // Just created, so it introduces itself.
@@ -473,7 +565,7 @@ function Badge({ signal }: { signal: Signal | "done" }) {
 }
 // Closed eyes: raised for a smile, lowered in sleep.
 const lids = {
-  smile: "M35.5 48.5q4.5-8 9 0M51.5 48.5q4.5-8 9 0",
+  smile: "M35 49q4.75-10 9.5 0M51.5 49q4.75-10 9.5 0",
   sleep: "M35 51q4.5 5 9 0M52 51q4.5 5 9 0",
 };
 const Lids = ({
@@ -515,16 +607,21 @@ export const Face = memo(function Face({
   color,
   unread,
   animated = true,
+  inline = false,
   signal = "",
   succeeded,
+  run,
+  acknowledging,
   thinking,
   feeling,
   fresh,
 }: FaceProps) {
   const id = savedPortrait(storedId, useContext(AvatarStyle));
-  const still = useSyncExternalStore(subscribe, isReduced) || !animated;
+  const reducedMotion = useSyncExternalStore(subscribe, isReduced);
+  const still = reducedMotion || !animated;
   const ref = useRef<HTMLSpanElement>(null);
-  const look = useMemo(() => attention(id), [id, still]);
+  const look = useMemo(() => attention(id, inline), [id, still, inline]);
+  const symbolStart = useRef<number>(undefined);
   const priorUnread = useRef(unread);
   const [alert, flash] = useState(false);
   const busy = signal === "working" || signal === "computer";
@@ -534,16 +631,18 @@ export const Face = memo(function Face({
     : (feeling ??
       (busy ? "working" : idle && !still && !signal ? "asleep" : ""));
   const stuck = mood === "stuck";
+  const interrupted = mood === "interrupted";
   const asleep = mood === "asleep";
-  const now = { busy, signal, asleep, mood, id, color, fresh: false };
+  const now = { busy, signal, asleep, mood, id, color, run, fresh: false };
   const prior = useRef(now);
   const [gesture, play] = useState<Gesture | "">("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const cheer = gesture === "cheer";
   const [watched, watch] = useState(false);
   look.target.notice = watch;
-  const [finished, finish] = useState(false);
+  const [finished, finish] = useState<string>();
   look.mood = mood;
+  look.busy = busy;
   function perform(...[next, ...rest]: Gesture[]) {
     clearTimeout(timer.current);
     play(next ?? "");
@@ -554,26 +653,33 @@ export const Face = memo(function Face({
     const was = prior.current;
     prior.current = { ...now, fresh: !!fresh };
     const changed = was.id !== id;
-    const ended = !changed && was.busy && !signal && succeeded && !mood;
-    if (ended) finish(true);
-    else if (signal || changed) finish(false);
+    const over =
+      !changed && was.busy && !signal && !mood && !!run && was.run === run;
+    const ended = over && succeeded;
+    if (ended && unread) finish(run);
+    else if (signal || changed || !unread || run !== finished)
+      finish(undefined);
     // Cancel the entire sequence, including a queued smile, on interruption.
-    if (still || asleep || stuck || thinking) return perform();
+    if (still || asleep || stuck || interrupted || thinking) return perform();
     if (ended) return perform("cheer");
+    // It was stopped or declined, which is nobody's success.
+    if (over) return perform("settle");
     if (busy && was.signal === "review") return perform("nod");
     if (signal || mood) {
       if (signal !== was.signal || mood !== was.mood || changed) perform();
       return;
     }
-    if (fresh && !was.fresh) perform("turn", "cheer");
+    if (fresh && !was.fresh) perform("turn");
     else if (was.asleep) perform("wake");
     else if (changed) perform("turn");
     else if (was.color !== color) perform("nod");
-    else if (was.signal || was.mood) perform();
+    else if (was.signal || was.mood || was.run !== run) perform();
   }, [
     busy,
     signal,
     succeeded,
+    run,
+    unread,
     still,
     asleep,
     mood,
@@ -586,58 +692,76 @@ export const Face = memo(function Face({
   useEffect(() => {
     const newArrival = unread && priorUnread.current === false;
     priorUnread.current = unread;
-    if ((signal !== "review" && !newArrival) || still || stuck) return;
+    if ((signal !== "review" && !newArrival) || still || stuck || interrupted)
+      return;
     flash(true);
     const timer = setTimeout(() => flash(false), 1600);
     return () => {
       clearTimeout(timer);
       flash(false);
     };
-  }, [signal, still, unread, stuck]);
+  }, [signal, still, unread, stuck, interrupted]);
   useLayoutEffect(() => {
     const face = ref.current;
+    if (!busy || still) symbolStart.current = undefined;
     if (!face || still) return;
     schedule();
     if (
       !face.dataset.symbol ||
       !mood ||
-      !["working", "writing", "listening", "talking"].includes(mood)
+      !(busy || mood === "listening" || mood === "talking")
     )
       return;
-    moving.set(face, { id, mood, since: performance.now() / 1000 });
+    const since = performance.now() / 1000;
+    if (busy) symbolStart.current ??= since;
+    moving.set(face, { id, mood, since, inline, start: symbolStart.current });
     sampleSymbols();
     return () => {
       moving.delete(face);
-      for (const key of ["--task-x", "--task-y", "--task-tilt"])
+      face.removeAttribute("data-sampled");
+      for (const key of ["--task-x", "--task-y", "--task-tilt", "--eye-size"])
         face.style.removeProperty(key);
-      if (!moving.size) clearTimeout(sample);
+      if (!moving.size) rouse();
     };
-  }, [id, mood, still, photo]);
+  }, [id, mood, still, photo, busy, inline]);
   useLayoutEffect(() => {
     look.face = ref.current;
     ref.current?.style.removeProperty("--tilt");
     if (ref.current && !still) return track(ref.current, look.target);
   }, [still, look, id, photo]);
   const flat = !photo && !(id >= 10 && id <= 18);
-  const { quiet, blinking } = useSettled(
-    ref,
-    still || !flat || watched || alert || !!gesture || (!!mood && !asleep),
+  const quiet = useSettled(
+    still ||
+      !flat ||
+      watched ||
+      alert ||
+      !!gesture ||
+      (!!mood && !asleep && !settling[mood]),
     look,
     asleep,
+    settling[mood] ?? 800,
   );
   // The check stays until the reply is opened.
   const mark = (
     <>
-      <Badge signal={signal || (finished && unread ? "done" : "")} />
+      <Badge
+        signal={
+          signal ||
+          (finished && run === finished && unread && succeeded ? "done" : "")
+        }
+      />
       {asleep && <Snore />}
     </>
   );
   const state = {
     "aria-hidden": true,
     "data-still": still || undefined,
+    "data-busy": busy || undefined,
     "data-mood": mood || undefined,
+    "data-ack": (!reducedMotion && acknowledging) || undefined,
     "data-gesture": gesture || undefined,
     "data-cheer": cheer || undefined,
+    "data-corner": fillsCorner(id) || undefined,
   } as const;
   const eyes = cheer ? "smile" : asleep ? "sleep" : undefined;
   if (thinking && photo)
@@ -691,14 +815,19 @@ export const Face = memo(function Face({
       ? startled
       : stuck
         ? puzzled
-        : busy || signal || mood === "listening" || mood === "talking"
-          ? awake
-          : calm;
-  const shown = blinking ? closed(expression) : expression;
+        : interrupted
+          ? waiting
+          : gesture === "settle"
+            ? lowered
+            : busy || signal || mood === "listening" || mood === "talking"
+              ? (workEyes[mood] ?? awake)
+              : watched
+                ? attentive
+                : calm;
   const mono = id === circle;
   const pose = thinking
     ? "thinking"
-    : alert && !gesture && !asleep && !busy && !still && !stuck
+    : alert && !gesture && !asleep && !busy && !still && !stuck && !interrupted
       ? "wink"
       : "idle";
   return (
@@ -717,7 +846,14 @@ export const Face = memo(function Face({
         color={fill}
         paper={eyeColor(fill)}
         state={pose}
-        expression={id === droplet ? { ...shown, split: 23 } : shown}
+        expression={id === droplet ? { ...expression, split: 23 } : expression}
+        layer={
+          cheer
+            ? ({ frame, ink }) => <path d={frame().bodyPath} fill={ink()} />
+            : busy && !still && pose === "idle"
+              ? (context) => workingLayer(context, look.beat)
+              : undefined
+        }
         fps={30}
         paused={quiet}
         autoPause
@@ -788,7 +924,29 @@ export const portraitIds = [
   18,
   ...Object.keys(extraFlat).map(Number),
 ];
+// Silhouettes that reach the corner where the state's mark sits. There the mark
+// moves out a little, so it doesn't bite into them.
+const wide = new Set<ShapeId | undefined>([
+  "circle",
+  "droplet",
+  "ghost",
+  "squircle",
+  "square",
+  "hexagon",
+  "pentagon",
+  "diamond",
+]);
+function fillsCorner(id: number) {
+  if (id < 10 || id > 18) return wide.has(flatShape(id));
+  if (local && id < 13) return id === 11;
+  return [10, 11, 18].includes(symbolId(id));
+}
 const symbolName = (id: number) => local?.names[id - 10] ?? original(id).name;
+// Shapes go by a lowercase name in the drawing library and symbols by a title.
+export const portraitName = (id: number) => {
+  const name = flatShape(id) ?? symbolName(id);
+  return name[0].toUpperCase() + name.slice(1);
+};
 export function PortraitPicker({
   selected,
   update,
@@ -811,7 +969,8 @@ export function PortraitPicker({
         <button
           key={n}
           type="button"
-          aria-label={(flatShape(n) ?? symbolName(n)) + " avatar"}
+          aria-label={portraitName(n) + " avatar"}
+          title={portraitName(n)}
           aria-pressed={current === n}
           onClick={() => update(n)}
         >

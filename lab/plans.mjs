@@ -42,11 +42,26 @@ export async function fixture() {
     res.writeHead(200, { "content-type": "text/event-stream" });
     for (const step of await plan.answer(body)) {
       const id = randomUUID();
-      if (step.search)
-        send({
-          type: "response.output_item.added",
-          item: { id, type: "web_search_call" },
-        });
+      // The service gives up, for a reason of its own.
+      if (step.fail) {
+        send({ type: "response.failed", response: { error: step.fail } });
+        return void res.end();
+      }
+      // A search says what it looked for once it has looked, if at all.
+      if (step.search) {
+        const item = { id, type: "web_search_call" };
+        send({ type: "response.output_item.added", item });
+        await step.during;
+        if (step.search !== true)
+          send({
+            type: "response.output_item.done",
+            item: {
+              ...item,
+              status: "completed",
+              action: { type: "search", queries: [step.search] },
+            },
+          });
+      }
       // A pace in milliseconds writes the answer word by word.
       for (const delta of step.pace
         ? step.text.match(/\S+\s*/g)
@@ -238,6 +253,7 @@ export async function plans({ page, click, request, path, fixture }) {
       ];
     }
     return [
+      { search: "world news today" },
       { search: true },
       { use: toolNames(body).find((n) => /clock/i.test(n)) },
     ];
@@ -266,8 +282,10 @@ export async function plans({ page, click, request, path, fixture }) {
   assert.deepEqual(toolNames(first), [
     "web_search",
     "Clock_current_time",
+    "SHOW_EMAIL_DRAFT",
     "earlier_in_this_chat",
     "propose_schedule",
+    "pass_to_bot",
   ]);
   assert.match(first.instructions, /You are Chief of Staff/);
   assert.match(
@@ -281,13 +299,28 @@ export async function plans({ page, click, request, path, fixture }) {
     first.instructions,
     new RegExp(String(new Date().getFullYear())),
   );
-  await page.getByText("What it did").first().click();
-  await page
-    .locator(".tool-result p")
-    .first()
-    .getByText(/^Clock/)
-    .waitFor();
   await shot("answer");
+  // The message that waited can get the same answer.
+  const reply = page.locator(".response", { hasText: "the paper" }).first();
+  await reply.hover();
+  await reply.getByRole("button", { name: "More reply actions" }).click();
+  await page.getByRole("menuitem", { name: "Reply details" }).click();
+  const kept = page.locator(".answer-info:popover-open");
+  assert.deepEqual(
+    await kept
+      .locator(".step")
+      .evaluateAll((all) =>
+        all.map((step) => step.innerText.replaceAll(/\s+/g, " ").trim()),
+      ),
+    [
+      "Searched the web world news today",
+      "Searched the web",
+      "Current time Clock",
+    ],
+  );
+  await kept.getByText("GPT-6.2 Sol").waitFor();
+  await shot("answer-details");
+  await page.keyboard.press("Escape");
   plan.answer = () => [{ text: "Fine." }];
   await heard("And tomorrow?");
   await idle();
@@ -553,16 +586,17 @@ export async function plans({ page, click, request, path, fixture }) {
     post("/calls?conversation=main", { op, call, ...input }, status);
   await phone("start", {}, 201);
   plan.answer = (body) =>
-    said(body).includes("Someone asked") ||
-    /voice call, and your answer/.test(body.instructions)
-      ? [
-          {
-            text: "The train leaves at **9:40** ([rail](https://example.com)).",
-          },
-        ]
-      : said(body).includes("train")
-        ? [{ text: "Sure. LOOKUP: When does the next train to Rome leave?" }]
-        : [{ text: "Doing well, thanks." }];
+    JSON.stringify(body.input).includes("Your voice call with them is over")
+      ? [{ text: "We talked about your train to Rome." }]
+      : JSON.stringify(body.input).includes("read out to them on the call")
+        ? [
+            {
+              text: "The train leaves at **9:40** ([rail](https://example.com)).",
+            },
+          ]
+        : said(body).includes("train")
+          ? [{ text: "Sure. LOOKUP: When does the next train to Rome leave?" }]
+          : [{ text: "Doing well, thanks." }];
   assert.equal(
     (await phone("say", { text: "Hey, how are you today?" })).text,
     "Doing well, thanks.",
@@ -581,7 +615,8 @@ export async function plans({ page, click, request, path, fixture }) {
   assert.equal(news.text, "The train leaves at 9:40.");
   const looked = await heard("When does the next train to Rome leave?");
   assert.ok(toolNames(looked).includes("web_search"));
-  assert.match(looked.instructions, /read out to them/);
+  assert.match(JSON.stringify(looked.input), /read out to them on the call/);
+  // It is an ordinary reply in the bot’s own chat.
   await phone("end");
   await until(
     async () =>
@@ -589,6 +624,8 @@ export async function plans({ page, click, request, path, fixture }) {
         .rowCount,
     "the call was never reviewed",
   );
+  await heard("Go over our call");
+  await idle();
   console.log("A call talked through the plan and looked something up");
 
   // A key is billed, so nothing runs on it by itself.

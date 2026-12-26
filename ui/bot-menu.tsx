@@ -8,6 +8,8 @@ import {
 import {
   Pin,
   Mail,
+  Palette,
+  ImagePlus,
   Copy,
   Folder,
   ArrowUp,
@@ -80,17 +82,21 @@ export function Menu({
   anchor,
   root,
   pages,
+  off = [],
   action,
   close,
 }: {
   anchor: Anchor;
   root: string;
   pages: Record<string, Items>;
+  // These stay in their place and can't be chosen right now.
+  off?: string[];
   action: (item: string) => void;
   close: () => void;
 }) {
   const [page, go] = useState(root);
   const parent = useRef("");
+  const typed = useRef({ text: "", at: 0 });
   const menu = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = menu.current!;
@@ -119,11 +125,17 @@ export function Menu({
     const outside = (e: Event) => {
       if (!e.composedPath().includes(node)) dismiss();
     };
+    // A growing composer can scroll the chat. Dismiss on the reader's
+    // gesture instead, leaving the menu's own scrolling alone.
+    document.addEventListener("wheel", outside, true);
+    document.addEventListener("touchmove", outside, true);
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("focusin", outside, true);
     window.addEventListener("blur", dismiss);
     window.addEventListener("resize", dismiss);
     return () => {
+      document.removeEventListener("wheel", outside, true);
+      document.removeEventListener("touchmove", outside, true);
       document.removeEventListener("pointerdown", outside, true);
       document.removeEventListener("focusin", outside, true);
       window.removeEventListener("blur", dismiss);
@@ -185,7 +197,23 @@ export function Menu({
         if (e.key === "Escape" || e.key === "Tab") {
           e.preventDefault();
           e.currentTarget.hidePopover();
-          anchor.source.focus();
+          anchor.source.focus({ preventScroll: true });
+          return;
+        }
+        // Typing the start of an item goes to it, as in any Mac menu.
+        if (
+          e.key.length === 1 &&
+          !(e.metaKey || e.ctrlKey || e.altKey) &&
+          (e.key !== " " || e.timeStamp - typed.current.at < 700)
+        ) {
+          const again = e.timeStamp - typed.current.at < 700;
+          const text = (again ? typed.current.text : "") + e.key.toLowerCase();
+          typed.current = { text, at: e.timeStamp };
+          const found = buttons.find((b) =>
+            b.textContent!.toLowerCase().startsWith(text),
+          );
+          found?.focus();
+          e.preventDefault();
           return;
         }
         if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
@@ -207,6 +235,7 @@ export function Menu({
           key={label}
           role="menuitem"
           className={label === "Delete bot" ? "destructive" : ""}
+          disabled={off.includes(label)}
           aria-haspopup={pages[label] ? "menu" : undefined}
           onClick={() => navigate(label)}
         >
@@ -229,6 +258,7 @@ export function BotMenu({
   pinned,
   unread,
   featured,
+  off,
   ...props
 }: {
   anchor: Anchor;
@@ -236,6 +266,7 @@ export function BotMenu({
   pinned: boolean;
   unread: boolean;
   featured: boolean;
+  off?: string[];
   action: (item: string) => void;
   close: () => void;
 }) {
@@ -245,6 +276,8 @@ export function BotMenu({
         (label) => [label, extras[label]] as const,
       ),
       ["Edit bot", Pencil],
+      ["Avatar and color", Palette],
+      ["Chat appearance", ImagePlus],
       ["Organize", Folder],
       ["More", Ellipsis],
       featured ? ["Replace main bot…", Star] : ["Delete bot", Trash2],
@@ -277,5 +310,43 @@ export function BotMenu({
       ["Archive", Archive],
     ],
   };
-  return <Menu root="Bot actions" pages={pages} {...props} />;
+  return <Menu root="Bot actions" pages={pages} off={off} {...props} />;
+}
+
+// Preserve the browser's selection, link and editing menus. The trigger
+// remains the keyboard return point even for a click high in a long reply.
+export function messageContext(open: (a: Anchor) => void, selector: string) {
+  return {
+    onContextMenu(e: MouseEvent<HTMLElement>) {
+      if (
+        e.defaultPrevented ||
+        !window.getSelection()?.isCollapsed ||
+        (e.target as HTMLElement).closest(
+          "a, button, input, textarea, [contenteditable]",
+        )
+      )
+        return;
+      const source = e.currentTarget.querySelector<HTMLElement>(selector);
+      if (!source) return;
+      e.preventDefault();
+      open({ key: "message", source, x: e.clientX, y: e.clientY });
+    },
+    onKeyDown(e: KeyboardEvent<HTMLElement>) {
+      const source = e.target as HTMLElement;
+      if (
+        !source.matches(selector) ||
+        !(e.key === "ContextMenu" || (e.shiftKey && e.key === "F10"))
+      )
+        return;
+      e.preventDefault();
+      const rect = source.getBoundingClientRect();
+      open({
+        key: "message",
+        source,
+        x: rect.left,
+        y: rect.bottom,
+        above: rect.top,
+      });
+    },
+  };
 }

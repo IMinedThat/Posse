@@ -57,6 +57,8 @@ export async function testTeam({
     ])
       await call({ ...plan, steps: [a, { ...b, ...bad }] }, 400);
     await call({ ...plan, steps: [a, { ...b, bot: "invalid" }] }, 403);
+    assert.equal((await list()).remaining, null);
+    await db.query("UPDATE bots SET delegation_limit=10 WHERE id='chief'");
     assert.equal((await list()).remaining, 10);
     await page.reload();
     assert.equal(

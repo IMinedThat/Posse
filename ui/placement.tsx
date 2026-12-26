@@ -35,7 +35,10 @@ export function usePlacement(
         cleanup.current = () => {};
       };
       function escape(ev: KeyboardEvent) {
-        if (ev.key === "Escape") stop();
+        if (ev.key !== "Escape") return;
+        // It ends the drag and leaves whatever else is open.
+        ev.preventDefault();
+        stop();
       }
       function tick() {
         if (!node.isConnected) {

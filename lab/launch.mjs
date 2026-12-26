@@ -13,12 +13,12 @@ import { bot, query } from "./engine.mjs";
 const ask =
   "Find me a free hour on Tuesday, then email Ana to ask if it works for going over the kitchen quote.";
 const mail = {
-  recipient_email: "ana@example.test",
+  to: "ana@example.test",
   subject: "Kitchen quote on Tuesday?",
   body: "Hi Ana,\n\nCould we go over the kitchen quote on Tuesday from 10 to 11? If that doesn’t work, tell me a time that does.\n\nThanks!",
 };
 const result =
-  "Sent. I asked Ana about Tuesday from 10 to 11, which is free in your calendar. I haven’t added anything to it yet.";
+  "Send it when it looks right. I haven’t added anything to your calendar yet.";
 // What the stand-in model says first. A real one writes its own.
 const hello = "Hi Sam, Olive here. What can I take off your list today?";
 const team = [
@@ -120,7 +120,7 @@ export async function launch({ browser, request, path, fixture }) {
         {
           text: "You’re free from 10 to 11. Here’s the email to Ana. ",
           pace: 45,
-          use: tool("GMAIL_SEND_EMAIL", "gmail"),
+          use: "SHOW_EMAIL_DRAFT",
           args: mail,
         },
       ],
@@ -194,8 +194,10 @@ export async function launch({ browser, request, path, fixture }) {
   await field.pressSequentially(ask, { delay: 24 });
   await wait(500);
   await pointAt(page, "Send");
-  const card = page.getByRole("region", { name: "Approve change" });
+  const waiting = ".change:has(.change-answer)";
+  const card = page.locator(waiting);
   await card.waitFor();
+  await page.locator(".turn .reply").getByText(result).waitFor();
   mark("approve");
   await wait(600);
   const stills = [];
@@ -207,16 +209,13 @@ export async function launch({ browser, request, path, fixture }) {
       const still = await open({ width: 1280, height: 800 }, theme);
       await still.locator(".row", { hasText: "Olive Errands" }).click();
       await still.setViewportSize(size);
-      await still
-        .getByRole("region", { name: "Approve change" })
-        .getByText(mail.subject)
-        .waitFor();
+      await still.locator(waiting).getByText(mail.subject).waitFor();
       await still.waitForTimeout(500);
       await still.screenshot({
         path: `${out}/approve-${name}-${theme.toLowerCase()}.png`,
       });
       if (name === "desktop")
-        await still.locator(".app-review.here").screenshot({
+        await still.locator(waiting).screenshot({
           path: `${out}/card-${theme.toLowerCase()}.png`,
         });
       stills.push([still, name, theme]);
@@ -228,21 +227,15 @@ export async function launch({ browser, request, path, fixture }) {
     .evaluateAll((all) => all.map((svg) => svg.outerHTML));
   writeFileSync(out + "/faces.json", JSON.stringify(faces, null, 1));
   await wait(1200);
-  await pointAt(page, card.getByRole("button", { name: "Approve once" }));
+  await pointAt(page, card.getByRole("button", { name: "Send", exact: true }));
   mark("done");
-  await page
-    .locator(".turn .reply")
-    .getByText("added anything to it yet")
-    .waitFor();
+  await page.locator(".change").getByText("Sent · ").waitFor();
   await page.mouse.move(700, 480, { steps: 12 });
   await wait(2600);
   mark("end");
   await client.send("Page.stopScreencast");
   for (const [still, name, theme] of stills) {
-    await still
-      .locator(".turn .reply")
-      .getByText("added anything to it yet")
-      .waitFor();
+    await still.locator(".change").getByText("Sent · ").waitFor();
     await still.waitForTimeout(400);
     await still.screenshot({
       path: `${out}/done-${name}-${theme.toLowerCase()}.png`,

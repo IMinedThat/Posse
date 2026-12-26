@@ -1,0 +1,419 @@
+/* The bot list: how wide it is, what a row shows when someone points at it, the
+   card beside a face, and the card that changes a bot's look. Loaded after
+   desktop.css. The widths match bot-list-size.ts. */
+
+/* Between a phone and a full window the list can be sized, folded and hidden
+   too. The chat keeps at least 420 px there. */
+@media (min-width: 641px) and (max-width: 900px) {
+  main[data-live]:is(.wide, :not(.wide)) {
+    --roster: clamp(208px, var(--left-width, 220px), max(208px, 100vw - 421px));
+    grid-template-columns: var(--roster) minmax(0, 1fr);
+  }
+  .divider.left {
+    display: block;
+    position: fixed;
+    top: 38px;
+    bottom: 0;
+    left: calc(var(--roster) - 3px);
+    width: 6px;
+    cursor: col-resize;
+    /* The details lie over the chat here, and over this. */
+    z-index: 1;
+    touch-action: none;
+  }
+  .divider.left:is(:hover, :focus-visible, :active) {
+    background: linear-gradient(
+      to right,
+      transparent 2px,
+      #8889 2px 4px,
+      transparent 4px
+    );
+  }
+}
+.divider.left:focus-visible {
+  outline: 2px solid var(--focus, #539dfc);
+  outline-offset: -1px;
+}
+.show-list {
+  display: none;
+}
+@media (min-width: 641px) {
+  /* Out of sight, but still laid out as it was, so its scrolling and what was
+     typed there wait. Nothing in it can be reached, and its faces rest. */
+  main[data-live][data-list-hidden] {
+    --list: clamp(208px, var(--left-width, 280px), 400px);
+    --roster: 0px !important;
+    &[data-rail] {
+      --list: 88px;
+    }
+    > aside.bots {
+      width: var(--list);
+      margin-left: calc(-1 * var(--list));
+      visibility: hidden;
+    }
+    > .divider.left {
+      left: 0;
+    }
+    /* Room for the button that brings the list back. */
+    > section > header {
+      padding-left: 60px;
+    }
+  }
+  [data-live] .show-list {
+    position: fixed;
+    z-index: 2;
+    top: 12px;
+    left: 13px;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    color: var(--ink-soft);
+    background: var(--paper);
+    border-radius: 18px;
+    box-shadow: inset 0 0 0 0.5px var(--rim);
+  }
+  [data-live] .show-list:hover {
+    background: var(--selected);
+  }
+  .show-list[data-news]::after {
+    content: "";
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #5faeff;
+    box-shadow: 0 0 0 2px var(--canvas);
+  }
+  /* Clear of the window's own three buttons. */
+  .mac-titlebar [data-live] .show-list {
+    left: 84px;
+  }
+  .mac-titlebar main[data-live][data-list-hidden] > section > header {
+    padding-left: 130px;
+  }
+}
+
+/* The main bot's last words take the line that was always left free there. */
+[data-live] .chief {
+  width: min(236px, 100%);
+}
+[data-live] .chief:has(.latest) {
+  margin-bottom: 4px;
+}
+[data-live] .chief[data-update]:after {
+  right: calc(50% - 83px);
+}
+.chief .latest {
+  max-width: 100%;
+  height: 16px;
+  font-style: normal;
+  font-size: 12.5px;
+  line-height: 16px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-live] .chief .latest:not([data-state="in"]) {
+  opacity: 0;
+}
+
+/* Rows. */
+[data-live] :is(.row, .chief):focus-visible {
+  outline: 2px solid var(--focus, #539dfc);
+  outline-offset: -2px;
+}
+[data-live] .row:not(.active, [data-moving]):hover {
+  --signal-edge: var(--control, #242424);
+}
+@media (min-width: 641px) {
+  /* When it last said something, over the end of the name. */
+  main[data-live]:not([data-rail]) .row:is(:hover, :focus-visible) > div {
+    position: relative;
+  }
+  main[data-live]:not([data-rail]) .row:is(:hover, :focus-visible) time {
+    --under: var(--control, #242424);
+    display: block;
+    position: absolute;
+    top: 0;
+    right: 0;
+    margin: 0;
+    padding-left: 18px;
+    font-size: 11px;
+    line-height: 19px;
+    font-weight: 400;
+    background: linear-gradient(to right, transparent, var(--under) 14px);
+  }
+  main[data-live]:not([data-rail]) .row:focus-visible:not(:hover) time {
+    --under: var(--rail);
+  }
+  main[data-live]:not([data-rail]) .row.active:not(:hover) time {
+    --under: var(--selected);
+  }
+  /* A search field has no room beside faces only. */
+  main[data-live][data-rail] > aside.bots :is(.search, .find-chat) {
+    display: none;
+  }
+}
+
+/* Whose face it is, while the list shows nothing else. */
+.peek {
+  position: fixed;
+  z-index: 4;
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-width: min(260px, 100vw - 120px);
+  padding: 9px 13px 10px;
+  translate: 0 -50%;
+  pointer-events: none;
+  color: var(--ink-soft);
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  box-shadow:
+    0 6px 32px #0003,
+    0 1px 5px #0001;
+}
+.peek b {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.peek span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 17px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* A bot's avatar and color, from its menu. */
+[data-live] .bot-look {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(316px, 100vw - 12px);
+  max-height: calc(100dvh - 12px);
+  overflow: auto;
+  padding: 14px;
+  color: inherit;
+  background: var(--surface, #191919);
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  box-shadow:
+    0 6px 32px #0004,
+    0 1px 5px #0001;
+}
+.bot-look-now {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 4px 12px;
+}
+.bot-look-now .face {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.bot-look-now b {
+  min-width: 0;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-live] .bot-look .looks {
+  padding: 8px;
+}
+[data-live] .bot-look .looks .portraits {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 0;
+  max-width: none;
+}
+[data-live] .bot-look .looks .portraits button:not(.close) {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 42px;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+[data-live] .bot-look .looks .portraits .face {
+  width: 30px;
+  height: 30px;
+}
+[data-live] .bot-look .looks .palette {
+  margin-top: 8px;
+  padding: 8px 0 0;
+}
+[data-live] .bot-look .looks .palette > div {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 8px 0;
+  justify-items: center;
+}
+[data-live] .bot-look .looks .palette :is(button, input) {
+  width: 22px;
+  height: 22px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  box-shadow: inset 0 0 0 0.5px #8886;
+}
+[data-live] .bot-look .palette input[type="color"] {
+  appearance: none;
+  cursor: pointer;
+  background: conic-gradient(
+    #ff6458,
+    #ffbf33,
+    #39da99,
+    #4aa8fa,
+    #9571ff,
+    #ff477f,
+    #ff6458
+  );
+  &::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+  &::-webkit-color-swatch {
+    opacity: 0;
+    border: 0;
+  }
+  &[data-picked] {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+/* The avatar's own color: a dot with a hole, unlike the ones by name. */
+[data-live] .bot-look .palette .own-color {
+  -webkit-mask: radial-gradient(circle, transparent 4px, #000 4.6px);
+  mask: radial-gradient(circle, transparent 4px, #000 4.6px);
+  &[aria-pressed="true"] {
+    -webkit-mask: none;
+    mask: none;
+  }
+}
+.bot-look > small {
+  display: block;
+  margin: 10px 4px 0;
+  line-height: 17px;
+  color: var(--muted);
+}
+.bot-look > small[role="alert"] {
+  color: var(--problem, #ff8a7a);
+}
+.bot-look .actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+}
+[data-live] .bot-look .actions button {
+  height: 34px;
+  margin: 0;
+  padding: 0 15px;
+  justify-content: center;
+  border-radius: 17px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.bot-look .actions button:first-child {
+  margin-right: auto;
+}
+.bot-look .actions button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.bot-menu button:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chief .latest {
+    transition:
+      opacity 0.18s ease-out,
+      translate 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .chief .latest:not([data-state="in"]) {
+    translate: 0 -3px;
+  }
+  /* Its words were only just put in, so there is no earlier state to leave. */
+  .chief .latest[data-state="in"] {
+    animation: latest-in 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  [data-live] .row {
+    transition:
+      background-color 0.14s,
+      border-color 0.14s,
+      scale 0.12s ease-out;
+  }
+  [data-live] .row:active:not([data-moving]) {
+    scale: 0.985;
+  }
+  main[data-live]:not([data-rail]) .row:is(:hover, :focus-visible) time {
+    animation: appear 0.16s ease-out;
+  }
+  .peek {
+    animation: peek-in 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  [data-live] .bot-look:popover-open {
+    animation: open 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .bot-look .looks .portraits button:hover .face {
+    scale: 1.1;
+  }
+  /* The styles of a symbol do what motion.ts does for the other faces. The eyes
+     go on following the pointer at their usual pace. */
+  .roster
+    .face[data-symbol]:not([data-still], [data-mood], [data-gesture])
+    > svg {
+    transition: rotate 0.34s cubic-bezier(0.45, 0, 0.2, 1);
+  }
+  .roster
+    .face[data-symbol]:not(
+      [data-still],
+      [data-mood],
+      [data-gesture],
+      [data-look]
+    )
+    .symbol-eyes {
+    transition:
+      transform 0.4s cubic-bezier(0.45, 0, 0.2, 1),
+      rotate 0.4s cubic-bezier(0.45, 0, 0.2, 1),
+      scale 145ms ease-out,
+      opacity 110ms ease-out;
+  }
+}
+@keyframes latest-in {
+  from {
+    opacity: 0;
+    translate: 0 -3px;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes peek-in {
+  from {
+    opacity: 0;
+    translate: -6px -50%;
+  }
+}

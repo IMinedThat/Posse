@@ -1,3 +1,5 @@
+import { routineRequest } from "../controller/routine-triggers.ts";
+import { Review, timing, RunHistory } from "./routine-review.tsx";
 import { useState } from "react";
 import { api } from "./bots.tsx";
 import { cadence, clock, day, outcome } from "../controller/cadence.ts";
@@ -180,7 +182,7 @@ export function routineCommand(text: string) {
     /^(?:hey[, ]+)?(?:please )?(test|pause|resume|delete|skip|remove|stop) (?:my |the |that )?(?:routine|schedule|reminder)\b[: ]*(.*)$/i.exec(
       text.trim(),
     );
-  if (!match) return;
+  if (!match) return routineRequest(text);
   return {
     action: match[1].toLowerCase(),
     query: match[2]
@@ -193,7 +195,7 @@ const past: Record<string, string> = {
   delete: "deleted",
   resume: "resumed",
   skip: "skips its next run",
-  save: "paused",
+  pause: "paused",
 };
 export function ManageSchedule({
   bot,
@@ -204,6 +206,22 @@ export function ManageSchedule({
   source: string;
   close: (done?: { text: string; run?: string; previous?: Schedule }) => void;
 }) {
+  const command = routineCommand(source)!;
+  if (
+    command.action === "edit" ||
+    command.action === "merge" ||
+    command.action === "event"
+  ) {
+    const request = routineRequest(source)!;
+    return <Review {...{ bot, source, close, request }} />;
+  }
+  return <ChangeSchedule {...{ bot, source, close }} />;
+}
+function ChangeSchedule({
+  bot,
+  source,
+  close,
+}: Parameters<typeof ManageSchedule>[0]) {
   const [check, checked] = useState<{
     id: string;
     times: string[];
@@ -211,7 +229,9 @@ export function ManageSchedule({
     enabled: boolean;
   }>();
   const move = moveRequest(source);
-  const { action, query } = routineCommand(source)!;
+  const command = routineCommand(source)!;
+  const action = command.action,
+    query = "query" in command ? command.query : "";
   const [result, set] = useState<Schedule[]>(),
     [error, fail] = useState(""),
     [busy, lock] = useState(false);
@@ -256,7 +276,9 @@ export function ManageSchedule({
             ? "resume"
             : action === "skip"
               ? "skip"
-              : "save";
+              : move
+                ? "save"
+                : "pause";
       const preview = movePreview(r, move);
       if (move && !preview) throw Error();
       const receipt = await api("routines", bot, {
@@ -308,9 +330,7 @@ export function ManageSchedule({
           return (
             <div className="choice" key={r.id}>
               <b>{r.name}</b>
-              <small>
-                {cadence(r)} · {r.zone}
-              </small>
+              <small>{timing(r)}</small>
               {move && (
                 <small>
                   {after
@@ -323,7 +343,15 @@ export function ManageSchedule({
               )}
               <button
                 className="white"
-                disabled={busy || (!!move && !after)}
+                disabled={
+                  busy ||
+                  (!!move && !after) ||
+                  (!!r.on_event &&
+                    !r.fallback &&
+                    (!!move || action === "skip")) ||
+                  (action === "resume" && r.enabled) ||
+                  (["pause", "stop", "skip"].includes(action) && !r.enabled)
+                }
                 onClick={() => apply(r)}
               >
                 {action === "test" ? "Test routine" : "Confirm " + action}
@@ -370,14 +398,28 @@ export type ScheduleReceipt = {
 export function ScheduleNote({
   receipt: { bot, run, previous } = { bot: "", source: "", text: "" },
   text,
+  detail,
+  conversation,
   view,
   undone,
 }: {
   receipt?: ScheduleReceipt;
   text: string;
+  detail?: string;
+  conversation?: string;
   view: () => void;
   undone: () => void;
 }) {
+  let note;
+  try {
+    if (detail) note = JSON.parse(detail);
+  } catch {}
+  const label =
+    note?.op === "watching"
+      ? "Watching · " + note.name
+      : note?.op === "merged"
+        ? "Merged · " + note.name
+        : text;
   const [state, set] = useState(previous ? "ready" : "kept");
   useEffect(() => {
     if (state !== "ready") return;
@@ -391,7 +433,7 @@ export function ScheduleNote({
           ? "Schedule changed or time passed."
           : state === "undone"
             ? "Schedule change undone"
-            : text}
+            : label}
       </small>
       {previous && ["ready", "busy"].includes(state) && (
         <button
@@ -415,6 +457,19 @@ export function ScheduleNote({
         </button>
       )}
       <button onClick={view}>View in Activity</button>
+      {conversation && note?.id && note.op !== "deleted" && (
+        <RunHistory
+          bot={conversation}
+          id={note.id}
+          jump={(run) => {
+            const turn = document.getElementById("turn-" + run);
+            if (turn) {
+              turn.focus();
+              turn.scrollIntoView({ block: "center" });
+            } else view();
+          }}
+        />
+      )}
     </div>
   );
 }

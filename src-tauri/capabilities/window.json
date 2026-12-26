@@ -1,8 +1,8 @@
 {
   "identifier": "workspace-titlebar",
-  "description": "Allow dragging and zooming the Mac window from the local chat header, and naming a bot in a notification.",
+  "description": "Allow dragging and zooming the Mac window from the local chat header, naming a bot in a notification, and opening the point and chat layer.",
   "platforms": ["macOS"],
   "windows": ["workspace"],
   "remote": { "urls": ["http://127.0.0.1:4317/", "http://127.0.0.1:4328/"] },
-  "permissions": ["core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize", "allow-alerts", "allow-alert", "allow-quiet"]
+  "permissions": ["core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize", "allow-alerts", "allow-alert", "allow-quiet", "allow-point-access", "allow-point-settings", "allow-point-open", "allow-point-tell", "allow-point-close"]
 }

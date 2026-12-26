@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { tmpdir } from "node:os";
 import { config, localUrl } from "./connectors.ts";
-import { hermesDenial } from "./adapter.ts";
+import { create, hermesDenial } from "./adapter.ts";
 import { supported } from "./contracts.ts";
 import { fixture } from "./fixture.ts";
 const base = "http://127.0.0.1:8080/v1";
@@ -89,4 +92,58 @@ test("Hermes profiles use direct tool names without automatic extension installs
   assert.equal(profile.tools.tool_search.enabled, "off");
   assert.equal(profile.auxiliary.title_generation.enabled, false);
   assert.ok(profile.gateway.unmanaged_idle_exit_seconds > 0);
+});
+test("a stop reaches a turn that is only just starting", async () => {
+  // Stands in for the engine. Like the real one it names a turn first, starts it
+  // a moment later and turns down a stop that comes in between.
+  const dir = mkdtempSync(tmpdir() + "/engine-");
+  const { PATH, PERSONAL_AI_DATA } = process.env;
+  writeFileSync(
+    dir + "/codex",
+    `#!${process.execPath}
+let started = false;
+const say = (x) => console.log(JSON.stringify(x));
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method, params } = JSON.parse(line);
+  if (method === "initialize") say({ id, result: {} });
+  if (method === "thread/start") say({ id, result: { thread: { id: "t" } } });
+  if (method === "turn/start") {
+    say({ id, result: { turn: { id: "first" } } });
+    setTimeout(() => {
+      started = true;
+      say({ method: "turn/started", params: { turn: { id: "first" } } });
+    }, 200);
+  }
+  if (method === "turn/interrupt") {
+    if (!started || params.turnId !== "first") return say({ id, error: { message: "no active turn to interrupt" } });
+    say({ id, result: {} });
+    say({ method: "turn/completed", params: { turn: { id: "first", status: "interrupted" } } });
+  }
+});
+`,
+    { mode: 0o700 },
+  );
+  process.env.PATH = dir + ":" + PATH;
+  process.env.PERSONAL_AI_DATA = dir;
+  const signals: object[] = [];
+  const agent = create("codex", dir + "/home", base, undefined, (s) => {
+    signals.push(s);
+  });
+  try {
+    await agent.open();
+    const sent = agent.send("Count.").then(() => "ended");
+    await delay(50);
+    await agent.cancel().catch(() => {});
+    assert.equal(
+      await Promise.race([sent, delay(5000, "still going", { ref: false })]),
+      "ended",
+    );
+    assert.deepEqual(signals, [{ kind: "cancelled", value: "interrupted" }]);
+  } finally {
+    process.env.PATH = PATH;
+    if (PERSONAL_AI_DATA === undefined) delete process.env.PERSONAL_AI_DATA;
+    else process.env.PERSONAL_AI_DATA = PERSONAL_AI_DATA;
+    await agent.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

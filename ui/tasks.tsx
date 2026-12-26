@@ -8,6 +8,8 @@ import {
 } from "react";
 import { History, ListFilter, Pin, PinOff, Search, Square } from "lucide-react";
 import { type Roster, modelName } from "./bots.tsx";
+import { plain } from "./plain.ts";
+import type { Ended } from "./presence.ts";
 import { repeat } from "./repeat.ts";
 import { unless } from "./thread.ts";
 
@@ -33,18 +35,20 @@ type Page = { items: Task[]; more: boolean };
 type Cursor = { stamp: string; id: string };
 type Counts = {
   current: Record<string, string>;
+  activeRuns?: Record<string, string>;
   review: number;
   working: number;
   updates: number;
   updated?: string[];
-  // Newest replies that failed and haven't been opened. Absent on an older
-  // controller.
-  failed?: Record<string, string>;
+  // How the last reply in a chat ended, until the chat is opened. Absent on an
+  // older controller.
+  ended?: Record<string, Ended>;
   // Bots waiting for an OK, with what they want to do. Absent on an older
   // controller.
   approvals?: Record<string, string>;
-  // The last event these counts include.
-  through?: number;
+  // What each busy bot is doing, as its row can say it. Absent on an older
+  // controller.
+  doing?: Record<string, string>;
   // The last answer is kept while the controller is out of reach.
   stale?: boolean;
 };
@@ -55,7 +59,8 @@ export const states: Record<string, string> = {
   saved: "Saved",
   schedule: "Schedule",
   written: "File saved",
-  error: "Failed",
+  // The answer is missing. What it changed before that may well have worked.
+  error: "Unfinished",
   interrupted: "Interrupted",
   expired: "Expired",
   denied: "Denied",
@@ -81,15 +86,31 @@ async function request(body: object) {
 export function useTaskCounts(live: boolean, showing: boolean) {
   const [counts, set] = useState<Counts>();
   const latest = useRef(0);
+  // The last event the counts include. It moves with every word any bot
+  // writes, so it is kept apart from what redraws the window.
+  const through = useRef<number>(undefined);
+  const expiry = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const stale = () =>
+    set((old) => (old && !old.stale ? { ...old, stale: true } : old));
   // Only the newest request counts. An answer from before a chat was read would
   // bring its dot back.
   const refresh = useCallback(async () => {
     const turn = ++latest.current;
     try {
-      const next = await request({ op: "counts" });
-      if (turn === latest.current) set(unless(next));
+      const { through: last, ...next } = await request({ op: "counts" });
+      if (turn === latest.current) {
+        through.current = last;
+        clearTimeout(expiry.current);
+        set(unless(next));
+        if (
+          next.working ||
+          next.review ||
+          Object.keys(next.approvals ?? {}).length
+        )
+          expiry.current = setTimeout(stale, 5000);
+      }
     } catch {
-      if (turn === latest.current) set((old) => old && { ...old, stale: true });
+      if (turn === latest.current) stale();
     }
   }, []);
   // An older controller refuses this and keeps its dots until Mark page read.
@@ -102,16 +123,21 @@ export function useTaskCounts(live: boolean, showing: boolean) {
     },
     [refresh],
   );
+  // A question can close at any moment, and then nobody should see it anymore.
+  const asking = Object.keys(counts?.approvals ?? {}).length > 0;
   useEffect(() => {
     if (!live) return;
     void refresh();
-    const stop = repeat(refresh, showing ? 1500 : 4000, 12_000);
+    const stop = asking
+      ? repeat(refresh, 750, 750)
+      : repeat(refresh, showing ? 1500 : 4000, 12_000);
     return () => {
+      clearTimeout(expiry.current);
       latest.current++;
       stop();
     };
-  }, [live, showing, refresh]);
-  return { counts, read };
+  }, [live, showing, asking, refresh]);
+  return { counts, through, read };
 }
 export function HistoryButton({
   open,
@@ -120,6 +146,11 @@ export function HistoryButton({
   open: () => void;
   counts?: Counts;
 }) {
+  // A bot that waits for an OK is still running, but there is nothing to wait
+  // for except the person.
+  const asking = Object.keys(counts?.approvals ?? {}).length;
+  const review = (counts?.review ?? 0) + asking;
+  const working = (counts?.working ?? 0) - asking;
   return (
     <button
       aria-label="Search chats"
@@ -131,10 +162,10 @@ export function HistoryButton({
       <kbd>{navigator.platform.startsWith("Mac") ? "⌘K" : "Ctrl K"}</kbd>
       {counts && (
         <small aria-live="polite">
-          {counts.review
-            ? counts.review + " to review"
-            : counts.working
-              ? counts.working + " working"
+          {review
+            ? review + " to review"
+            : working > 0
+              ? working + " working"
               : counts.updates
                 ? counts.updates + " new"
                 : ""}
@@ -155,7 +186,8 @@ export function TaskInbox({
   initialBot: string;
   bots: Roster["bots"];
   Face: ComponentType<{ id: number; color?: string | null }>;
-  jump: (item: Task) => Promise<void>;
+  // Goes to the message, and to the words that were searched for.
+  jump: (item: Task, query: string) => Promise<void>;
 }) {
   const [query, type] = useState(initialQuery),
     [filter, pick] = useState("All"),
@@ -171,8 +203,9 @@ export function TaskInbox({
   const before = pages.at(-1);
   useEffect(() => {
     let active = true;
-    let timer: number;
+    let latest = 0;
     async function refresh() {
+      const turn = ++latest;
       try {
         const next = await request({
           op: "list",
@@ -182,19 +215,20 @@ export function TaskInbox({
           bot,
           before,
         });
-        if (active) {
+        if (active && turn === latest) {
           set(next);
           lost(false);
         }
       } catch {
-        if (active) lost(true);
+        if (active && turn === latest) lost(true);
       }
-      if (active) timer = window.setTimeout(refresh, 2000);
     }
-    timer = window.setTimeout(refresh, query ? 200 : 0);
+    const timer = window.setTimeout(refresh, query ? 200 : 0);
+    const stop = repeat(refresh, 2000, Infinity);
     return () => {
       active = false;
       clearTimeout(timer);
+      stop();
     };
   }, [query, filter, source, bot, before, revision]);
   useLayoutEffect(() => {
@@ -210,7 +244,7 @@ export function TaskInbox({
     fail("");
     try {
       await request(body);
-      if (item) await jump(item);
+      if (item) await jump(item, query.trim());
     } catch (e) {
       fail(e instanceof Error ? e.message : "Reconnect and try again.");
     } finally {
@@ -333,8 +367,8 @@ export function TaskInbox({
                     <b>{t.name}</b> {t.group_name || t.source}{" "}
                     {t.model && "· " + modelName(t.model)}
                   </span>
-                  <span>{t.prompt}</span>
-                  {t.reply && <small>{t.reply}</small>}
+                  <span>{plain(t.prompt)}</span>
+                  {t.reply && <small>{plain(t.reply)}</small>}
                   <small>
                     <strong>
                       {t.unread ? "● " : ""}
@@ -536,11 +570,13 @@ export function Recent({
             <button
               className="entry"
               key={t.id}
-              title={t.prompt + " · " + new Date(t.changed).toLocaleString()}
+              title={
+                plain(t.prompt) + " · " + new Date(t.changed).toLocaleString()
+              }
               onClick={() => jump(t)}
             >
               <History />
-              <span>{t.prompt.replace(/^\/(save|file) /, "")}</span>
+              <span>{plain(t.prompt.replace(/^\/(save|file) /, ""))}</span>
               {t.status !== "done" && (
                 <small>{states[t.status] ?? t.status}</small>
               )}

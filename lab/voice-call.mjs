@@ -128,8 +128,14 @@ export async function voiceCall({ page, path, request, leaving }) {
   const written = (pattern) =>
     words.getByText(pattern).first().waitFor({ timeout: 25000 });
 
+  // The first call says where the words go before the microphone opens.
+  const agree = async () => {
+    await status("Before you talk");
+    await button("Start call").click();
+  };
   async function leave() {
     await button("Start voice call").click();
+    await agree();
     // The call goes on in another chat, and the words reach the right bot.
     await status("Listening");
     const scout = page.locator('.row[title="AI Scout"]');
@@ -239,6 +245,7 @@ export async function voiceCall({ page, path, request, leaving }) {
   }
   const before = await turns.count();
   await button("Start voice call").click();
+  await agree();
   await status("Listening");
   await page.screenshot({ path: out + "listening.png" });
   // The voice takes its time, which leaves room to talk over it.
@@ -283,9 +290,7 @@ export async function voiceCall({ page, path, request, leaving }) {
   assert.equal(await turns.count(), before, "talk stays out of the chat");
 
   await button("Call settings").click();
-  await page.getByLabel("Speed", { exact: true }).selectOption("1.2");
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: out + "settings.png" });
+  await button("Retry voices").waitFor();
   // A voice of this Mac is turned into sound here and played by the page.
   const asked = [];
   await page.unroute("**/speech");
@@ -293,8 +298,10 @@ export async function voiceCall({ page, path, request, leaving }) {
     asked.push(route.request().postDataJSON());
     await route.continue();
   });
-  await button("Call settings").click();
-  await button("Call settings").click();
+  await button("Retry voices").click();
+  await page.getByLabel("Speed", { exact: true }).selectOption("1.2");
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: out + "settings.png" });
   const picker = page.getByLabel("Voice for this bot");
   await picker.getByRole("radio", { name: /^Daniel/ }).click();
   await page.waitForTimeout(400);
@@ -413,7 +420,7 @@ export async function voiceCall({ page, path, request, leaving }) {
   await card.getByText(/packing list for a weekend trip/i).waitFor();
   assert.equal(await card.count(), 1);
   await page
-    .getByText(/Still in progress when the call ended: short email/)
+    .getByText(/Still in progress when the call ended: email to your landlord/)
     .waitFor();
   await card.getByRole("button").click();
   await card
@@ -496,7 +503,7 @@ export async function voiceCall({ page, path, request, leaving }) {
   await status("Couldn’t start");
   await call.getByText(/Allow it in System Settings/).waitFor();
   await page.screenshot({ path: out + "refused.png" });
-  await button("Hang up").click();
+  await button("Close").click();
   await page.evaluate(() => (window.refuse = false));
 
   // Any bot can be called, even after the first one was put away.

@@ -256,7 +256,8 @@ async function transition(
     // A changed run, a finished review or a write already in progress invalidates the consent.
     const changed = await c.query(
       `WITH stopped AS (
-      UPDATE runs SET status=CASE WHEN status='review' THEN 'denied' ELSE 'cancelled' END
+      UPDATE runs SET status=CASE WHEN status='review' THEN 'denied' ELSE 'cancelled' END,
+        reason=CASE WHEN status<>'review' THEN 'stopped' END
       WHERE conversation=$1 AND id::text=$2 AND status IN ('queued','running','review') AND auth IN ${includedAuth} AND tool_request IS NULL AND (file_grant IS NULL OR status='review') RETURNING id,status)
       INSERT INTO events(run,kind,value) SELECT id,status,'Stopped when deleting bot' FROM stopped`,
       [ids[0], stop],

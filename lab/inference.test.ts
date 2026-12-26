@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generate, type Usage } from "../controller/inference.ts";
+import type { ReplyError } from "../controller/endings.ts";
 test("Responses request pins model and endpoint and returns measured usage", async (t) => {
   const input = [{ role: "user", content: "test" }],
     source = { apiKey: "synthetic", model: "test-model" };
@@ -53,22 +54,49 @@ test("Responses request pins model and endpoint and returns measured usage", asy
   assert.deepEqual(readings, [{ input: 15, output: 8, cached: 3 }]);
   assert.equal(call.mock.callCount(), 1);
 });
-test("provider failures are neither retried nor echoed", async (t) => {
+test("provider failures are neither retried nor echoed, and say why", async (t) => {
+  let status = 0;
   const call = t.mock.method(
     globalThis,
     "fetch",
-    async () => new Response("private response", { status: 401 }),
+    async () => new Response("private response", { status }),
   );
-  await assert.rejects(
-    collect(
-      generate([], "", new AbortController().signal, () => {}, {
-        model: "test",
-        apiKey: "synthetic",
-      }),
-    ),
-    /^Error: Provider rejected request$/,
-  );
-  assert.equal(call.mock.callCount(), 1);
+  const providers = [
+    ["api-key", "synthetic"],
+    ["anthropic", "sk-ant-test"],
+    ["gemini", "AIza" + "a".repeat(35)],
+  ] as const;
+  let asked = 0;
+  for (const [code, reason] of [
+    [401, "signin"],
+    [403, "signin"],
+    [404, "model"],
+    [402, "limit"],
+    [429, "limit"],
+    [500, "busy"],
+    [529, "busy"],
+    [400, "unknown"],
+  ] as const)
+    for (const [provider, apiKey] of providers) {
+      status = code;
+      await assert.rejects(
+        collect(
+          generate(
+            [{ role: "system", content: "" }],
+            "",
+            new AbortController().signal,
+            () => {},
+            { model: "test", apiKey, provider },
+          ),
+        ),
+        (e: ReplyError) => {
+          assert.equal(e.reason, reason, provider + " " + code);
+          assert.doesNotMatch(e.message, /private/);
+          return true;
+        },
+      );
+      assert.equal(call.mock.callCount(), ++asked);
+    }
 });
 async function collect(stream: AsyncIterable<string>) {
   const data = [];

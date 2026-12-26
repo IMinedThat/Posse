@@ -127,3 +127,115 @@ export async function mailDigest(
   );
   return true;
 }
+
+import {
+  matches,
+  eventPrompt,
+  fallbackNote,
+  type Kind,
+  type Condition,
+} from "./routine-triggers.ts";
+import { randomUUID } from "node:crypto";
+
+type EventRoutine = {
+  id: string;
+  conversation: string;
+  name: string;
+  prompt: string;
+  on_event: Kind;
+  condition: Condition | null;
+  event_binding: string;
+  fallback_prompt: string | null;
+  matched: boolean;
+  due: Date;
+  scheduled: boolean;
+};
+export async function sourceBinding(c: PoolClient, bot: string, kind: Kind) {
+  const source = (
+    await c.query(
+      "SELECT revision FROM sources WHERE conversation=$1 AND kind=$2 FOR SHARE",
+      [bot, kind],
+    )
+  ).rows[0];
+  return source && createHash("sha256").update(source.revision).digest("hex");
+}
+
+// The caller holds the routine and conversation locks. Drain arrivals before
+// deciding whether the clock should run. A busy chat keeps its place.
+export async function checkEvents(
+  c: PoolClient,
+  r: EventRoutine,
+  issue: string,
+  enqueue: (
+    c: PoolClient,
+    id: string,
+    text: string,
+    bot: string,
+  ) => Promise<number>,
+) {
+  const items = (
+    await c.query(
+      `SELECT i.* FROM routine_events e JOIN inbox i ON e.item=i.id
+ WHERE e.routine=$1 AND e.state='pending' AND i.conversation=$2
+ ORDER BY i.received,i.id LIMIT 50 FOR UPDATE OF e,i`,
+      [r.id, r.conversation],
+    )
+  ).rows;
+  async function deliver(prompt: string, kind: string) {
+    const run = randomUUID();
+    if ((await enqueue(c, run, "Routine · " + r.name, r.conversation)) !== 202)
+      return;
+    await c.query(
+      "UPDATE runs SET restricted=true,routine_input=$2 WHERE id=$1",
+      [run, prompt],
+    );
+    await c.query(
+      `INSERT INTO deliveries(routine,due,name,run,late,trigger_kind)
+ VALUES($1,coalesce($2::timestamptz,clock_timestamp()),$3,$4,coalesce($2::timestamptz<now()-interval '5 minutes',false),$5)`,
+      [r.id, kind === "fallback" ? r.due : null, r.name, run, kind],
+    );
+    return run;
+  }
+  for (const item of items) {
+    const reason =
+      issue ||
+      (item.kind !== r.on_event ||
+      !item.source_revision ||
+      createHash("sha256").update(item.source_revision).digest("hex") !==
+        r.event_binding
+        ? "account changed"
+        : item.decision !== "pending"
+          ? "already reviewed"
+          : !matches(r.condition, item.body)
+            ? "condition not met"
+            : "");
+    const run = reason
+      ? null
+      : await deliver(eventPrompt(r.prompt, r.on_event, [item]), r.on_event);
+    if (!reason && !run) return;
+    await c.query(
+      "UPDATE routine_events SET state=$3,reason=$4,run=$5,settled=now() WHERE routine=$1 AND item=$2",
+      [r.id, item.id, run ? "done" : "skipped", reason || null, run],
+    );
+    if (run) {
+      await c.query("UPDATE routines SET matched=true WHERE id=$1", [r.id]);
+      return;
+    }
+  }
+  if (!r.scheduled || items.length === 50) return;
+  const skip = issue || (r.matched ? "already ran" : "");
+  if (skip)
+    await c.query(
+      "INSERT INTO routine_checks(routine,due,outcome) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",
+      [r.id, r.due, skip],
+    );
+  else if (
+    !(await deliver(fallbackNote(r.fallback_prompt || r.prompt), "fallback"))
+  )
+    return;
+  await c.query(
+    `WITH next AS (SELECT following_wall(wall,zone,days,exceptions,NULL,NULL,now()) dt FROM routines WHERE id=$1)
+ UPDATE routines SET matched=false,revision=gen_random_uuid(),wall=dt,due=routine_instant(dt,zone) FROM next WHERE id=$1`,
+    [r.id],
+  );
+}

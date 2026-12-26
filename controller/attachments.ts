@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { pool, transaction } from "./database.ts";
+import { partFor } from "./permission-store.ts";
 import type { IncomingMessage } from "node:http";
 const max = 8 * 1024 * 1024;
 let extracting = false;
@@ -57,6 +58,14 @@ async function extract(raw: Buffer) {
 export async function upload(bot: string, req: IncomingMessage, name: string) {
   if (!name || name.length > 180 || /[\p{Cc}\p{Cf}\/\\]/u.test(name))
     return { status: 400 };
+  if ((await partFor(bot, "files")) === "block")
+    return {
+      status: 422,
+      body: {
+        error:
+          "Files are off for this bot. Turn them on in Settings, under Permissions.",
+      },
+    };
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const part of req) {

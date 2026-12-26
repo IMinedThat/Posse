@@ -1,0 +1,540 @@
+/* A change in a connected app, among the messages it belongs to. It is as wide
+   as a long message, and its words are as large. */
+.change {
+  align-self: flex-start;
+  width: max(min(80%, 600px), min(100%, 420px));
+  margin: 4px 0;
+  border: 1px solid var(--edge, #2e2e2e);
+  border-radius: 22px;
+  background: var(--composer);
+  overflow-wrap: anywhere;
+  --line: color-mix(in srgb, var(--ink, #eee) 8%, transparent);
+}
+.change-line,
+.change-line:hover {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 16px;
+  border-radius: inherit;
+  background: none;
+  font-size: inherit;
+  text-align: left;
+}
+.change[data-open] > .change-line,
+.change[data-open] > .change-top > .change-line {
+  padding-top: 14px;
+}
+.change-top {
+  display: flex;
+  align-items: center;
+  border-radius: inherit;
+}
+.change-top > .change-line {
+  flex: 1;
+  min-width: 0;
+}
+.change .change-undo {
+  flex: none;
+  padding: 6px 10px;
+  border-radius: 20px;
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+}
+.change .change-undo:disabled {
+  color: var(--muted);
+}
+.change-top > .change-undo {
+  margin-right: 8px;
+}
+.change-sheet small .change-undo {
+  padding: 0 0 0 10px;
+}
+.change .change-undo:enabled:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.change-line svg.connector-logo,
+.change-mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+/* An email looks the same with every mailbox. */
+.change-mark {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.change-mark svg {
+  width: 16px;
+  height: 16px;
+}
+/* Above a whole email this only says what it is and how it stands. */
+.change.mail[data-open] > .change-line,
+.change.mail[data-open] > .change-top > .change-line {
+  padding-bottom: 6px;
+  font-size: 13px;
+}
+.change.mail[data-trouble] > .change-line > span:not(.change-mark) {
+  color: var(--review-text);
+}
+/* Says that an email may be somebody else's idea, and why once it is pressed. */
+.change-line .mail-review {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin: -4px -8px -4px 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: none;
+  color: var(--review-text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+/* It goes below where there is no room beside how the email stands. */
+.change-line:has(> .mail-review) {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.change-line:has(> .mail-review) > span:not(.change-mark) {
+  flex-shrink: 0;
+  flex-basis: auto;
+}
+.change-line .mail-review:is(:hover, [aria-expanded="true"]) {
+  background: var(--line);
+}
+.mail-review svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.change .mail-review-why {
+  line-height: 1.45;
+}
+.change .mail-review-why[hidden] {
+  display: none;
+}
+.change-line b {
+  flex: none;
+  font-weight: 500;
+}
+.change-line > span:not(.change-mark) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.change-line .unfold {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.change-line[aria-expanded="true"] .unfold {
+  transform: rotate(90deg);
+}
+.change-sheet {
+  padding: 4px 16px 14px;
+}
+.change-sheet + .change-sheet {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.change-sheet strong {
+  display: block;
+  padding: 2px 0 6px;
+  font-weight: 600;
+}
+.change-sheet dl {
+  display: grid;
+  grid-template-columns: fit-content(50%) minmax(0, 1fr);
+  column-gap: 14px;
+  margin: 0;
+}
+.change-sheet dl > div {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  padding: 9px 0;
+}
+.change-sheet dl > div:not(:last-child),
+.change-sheet dl:has(+ .change-text) > div {
+  border-bottom: 1px solid var(--line);
+}
+.change-sheet .change-text + dl {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.change-sheet dt {
+  color: var(--muted);
+}
+.change-sheet dd {
+  min-width: 0;
+  margin: 0;
+}
+/* A few short names read best right before what they belong to. */
+.change.mail .change-sheet dl > div {
+  display: flex;
+  gap: 8px;
+}
+.change.mail .change-sheet dd {
+  flex: 1;
+}
+.change-text {
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.change-sheet dl + .change-text,
+.change-sheet strong + .change-text {
+  padding-top: 14px;
+}
+/* A long one fades out at the lower edge, until its end is in sight. Below the
+   last line there is room for that, which counts as the space around it. */
+.change:not(.mail) .change-text {
+  margin-bottom: -14px;
+}
+.change:not(.mail) .change-text::after {
+  content: "";
+  position: sticky;
+  bottom: 0;
+  display: block;
+  height: 24px;
+  background: linear-gradient(transparent, var(--composer) 85%);
+  pointer-events: none;
+}
+.change-text ~ * {
+  position: relative;
+}
+/* Someone who sends an email has seen all of it. */
+.change.mail .change-text {
+  max-height: none;
+}
+.change small {
+  display: block;
+  padding: 0 16px 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.change-sheet small {
+  padding: 12px 0 0;
+}
+.change small:is(.change-why, [role="alert"]) {
+  color: var(--review-text);
+}
+.change small input {
+  width: 100%;
+  margin-top: 6px;
+  padding: 0;
+}
+.change-answer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 10px 14px 14px;
+}
+.change-answer button {
+  padding: 6px 15px;
+  border-radius: 20px;
+}
+.change-answer button:not(.white) {
+  background: none;
+  color: var(--muted);
+}
+@media (hover: hover) {
+  .change-answer button:not(.white, .mail-rules-open):enabled:hover {
+    color: var(--ink);
+  }
+  .change:not(:hover, :focus-within)
+    .change-line[aria-expanded="false"]
+    .unfold {
+    opacity: 0;
+  }
+}
+/* An email that waits is a page to write on. Nothing in it is a box. A thin line
+   ends each part, gets darker under the pointer and takes color where they are. */
+.change.mail .change-sheet .mail-box {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1.45;
+  cursor: text;
+}
+.change.mail .change-sheet textarea.mail-box {
+  overflow: hidden;
+  resize: none;
+}
+.change.mail .mail-box::placeholder,
+.mail-box[data-empty]::before {
+  color: var(--muted);
+  font-weight: 400;
+}
+.change.mail .change-sheet:has(.mail-box) {
+  --part: var(--line);
+  padding-bottom: 0;
+}
+.change.mail
+  :is(.mail-subject, .change-sheet dl > div:has(.mail-box), .mail-page) {
+  box-shadow: 0 1px 0 var(--part);
+}
+.change.mail .change-sheet:has(.mail-box) dl > div {
+  align-items: baseline;
+  padding: 7px 0;
+  border: 0;
+}
+.change.mail .change-sheet:has(.mail-box) dl > div:not(:has(.mail-box)) {
+  box-shadow: 0 1px 0 var(--line);
+}
+.change.mail .change-sheet dt {
+  flex: none;
+  min-width: 38px;
+}
+@media (hover: hover) {
+  .change.mail
+    :is(.mail-subject, .change-sheet dl > div, .mail-page):has(
+      .mail-box:hover
+    ) {
+    --part: color-mix(in srgb, var(--ink, #eee) 32%, transparent);
+  }
+}
+.change.mail
+  :is(.mail-subject, .change-sheet dl > div, .mail-page):has(
+    .mail-box[aria-invalid]
+  ) {
+  --part: var(--review-text);
+}
+.change.mail
+  :is(.mail-subject, .change-sheet dl > div, .mail-page):has(.mail-box:focus) {
+  box-shadow: 0 2px 0 var(--focus, #85baff);
+}
+.mail-subject {
+  padding: 2px 0 8px;
+}
+.change.mail .change-sheet .mail-subject textarea {
+  font-size: 1.12em;
+  font-weight: 600;
+}
+.mail-more {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin: -3px -6px -3px 0;
+}
+.change .mail-more button {
+  padding: 3px 7px;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+}
+.change .mail-more button:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+.mail-sender {
+  color: var(--muted);
+}
+.change.mail .change-sheet .mail-page .mail-box {
+  min-height: 92px;
+  padding: 14px 0;
+}
+.mail-box[data-empty]::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+/* These lines are already divided the way the email divides them. */
+.change-text.mail-text {
+  white-space: normal;
+}
+.mail-text a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.mail-text li {
+  margin: 0;
+}
+/* Send is one press, and the arrow beside it holds rules about it. Together they
+   are one pill with a thin line inside, and each half answers for itself. */
+.change-yes {
+  display: flex;
+}
+.change-answer .change-yes > button {
+  position: relative;
+  transition: background 0.12s;
+}
+.change-answer .change-yes > button:first-of-type:not(:only-of-type) {
+  padding-right: 13px;
+  border-radius: 20px 0 0 20px;
+}
+.change-answer .change-yes > button.mail-rules-open {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  min-height: 0;
+  /* The round end looks wider than it is, so the arrow sits a little inside. */
+  padding: 0 2px 0 0;
+  border-radius: 0 20px 20px 0;
+  background: var(--action, #f6f6f6);
+  color: var(--on-action, #111);
+}
+.change-yes > .mail-rules-open svg {
+  width: 13px;
+  height: 13px;
+}
+.change-yes > .mail-rules-open::before {
+  content: "";
+  position: absolute;
+  inset: 22% auto 22% 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--on-action, #111) 26%, transparent);
+  transition: opacity 0.12s;
+}
+/* Once one half stands out, its own edge is the line. This goes by both halves
+   together, so nothing blinks on the way from one to the other. */
+.change-yes:has(
+    > button:enabled:active,
+    > .mail-rules-open[aria-expanded="true"]
+  )
+  > .mail-rules-open::before {
+  opacity: 0;
+}
+/* The arrow can be pressed a little outside too, but never on Send’s side. */
+.change-yes > .mail-rules-open::after {
+  content: "";
+  position: absolute;
+  inset: -6px -8px -6px 0;
+}
+@media (hover: hover) {
+  .change-answer .change-yes > button:enabled:hover {
+    background: color-mix(
+      in srgb,
+      var(--action, #f6f6f6) 87%,
+      var(--on-action, #111)
+    );
+  }
+  .change-yes:has(> button:enabled:hover) > .mail-rules-open::before {
+    opacity: 0;
+  }
+}
+.change-answer .change-yes > button:enabled:active,
+.change-answer .change-yes > .mail-rules-open[aria-expanded="true"] {
+  background: color-mix(
+    in srgb,
+    var(--action, #f6f6f6) 76%,
+    var(--on-action, #111)
+  );
+}
+/* All of the ring is in sight, also where the other half begins. */
+.change-answer .change-yes > button:focus-visible {
+  z-index: 1;
+  outline: 2px solid var(--focus, #85baff);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--composer);
+}
+/* The formatting is on the line of Discard and Send, and has its room there also
+   while nobody writes. So neither of them ever moves for it. */
+.mail-slot {
+  /* A line of its own where all of it doesn’t fit on one. */
+  flex: 1 1 max(200px, min(100%, (400px - 100%) * 999));
+  min-height: 30px;
+}
+.mail-tools {
+  position: relative;
+  display: flex;
+  gap: 2px;
+}
+.mail-tools[data-away] {
+  visibility: hidden;
+}
+.mail-tools button {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
+  padding: 0;
+  color: var(--muted);
+}
+.mail-tools button:hover,
+.mail-tools > button:is([aria-pressed="true"], [data-on]) {
+  color: var(--ink);
+}
+.mail-tools
+  > button:is([aria-pressed="true"], [data-on], [aria-expanded="true"]) {
+  border-radius: 8px;
+  background: var(--line);
+}
+.mail-tools svg {
+  width: 15px;
+  height: 15px;
+}
+/* In front of the toolbar, so it takes no room and hides no text. */
+.link-box {
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  width: min(100%, 420px);
+  padding: 3px;
+  border: 1px solid var(--edge, #2e2e2e);
+  border-radius: 13px;
+  background: var(--composer);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 25%);
+}
+.link-box input,
+.link-box input:focus {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 10px;
+  outline: 0;
+  background: color-mix(in srgb, var(--ink, #eee) 5%, transparent);
+  color: inherit;
+  font: inherit;
+}
+.link-box input:focus {
+  outline: 2px solid var(--focus, #85baff);
+}
+.link-box button {
+  width: auto;
+  padding: 0 10px;
+}
+.change .link-box small {
+  flex-basis: 100%;
+  padding: 2px 8px 4px;
+}
+.mail-links {
+  margin: 0;
+  padding: 10px 0 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--muted);
+}
+.change.mail small.mail-wrong {
+  padding: 4px 0 0;
+  color: var(--review-text);
+}

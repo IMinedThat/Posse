@@ -81,7 +81,7 @@ export async function testChoice({
       await page.getByText(/^Saved/).waitFor();
       await click("Close");
     };
-    await edit("Writer", "Draft concise, clear prose.", "cloud");
+    await edit("Writer", "Draft concise, clear prose.", "Cloud");
     const writer = await identity("chief");
     assert.equal(writer.avatar, 2);
     assert.equal(writer.instructions, "Draft concise, clear prose.");
@@ -115,7 +115,7 @@ export async function testChoice({
     await edit(
       "Researcher",
       "Analyze the supplied notes. Distinguish evidence from guesses.",
-      "octopus",
+      "Octopus",
     );
     console.log(
       "Keyboard editing, discovery, disabled engines, duplicate names and stale revisions passed",
@@ -199,7 +199,7 @@ export async function testChoice({
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
   );
   assert.equal(
-    await button("octopus avatar").getAttribute("aria-pressed"),
+    await button("Octopus avatar").getAttribute("aria-pressed"),
     "true",
   );
   await key("Escape");

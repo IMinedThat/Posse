@@ -104,7 +104,7 @@ allowed=scope["allowed"]
 check=TestCase()
 for name in ["docs/handoff.md","docs/spec.md","docs/new-plan.md",".env","AGENTS.md","private.txt"]:
     check.assertFalse(allowed(name))
-for name in ["README.md","docs/build-mac.md","docs/self-hosting.md","docs/images/posse.mp4","deploy/release/NOTICE.template"]:
+for name in ["README.md","ROADMAP.md","docs/build-mac.md","docs/self-hosting.md","docs/images/posse.mp4","deploy/release/NOTICE.template"]:
     check.assertTrue(allowed(name))
 
 with tempfile.TemporaryDirectory() as work:

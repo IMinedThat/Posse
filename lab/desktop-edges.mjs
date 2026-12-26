@@ -345,6 +345,7 @@ async function keyboard(page, click) {
   const menu = page.locator(".bot-menu:popover-open");
   await menu.waitFor();
   await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowRight");
   await page.getByRole("menuitem", { name: "Move up" }).waitFor();
   await page.keyboard.press("ArrowLeft");

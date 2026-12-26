@@ -1,4 +1,5 @@
-import { useState, useRef } from "react";
+import { useState, useRef, type ReactNode } from "react";
+import { brands, type Brand } from "./accounts.tsx";
 import { api, modelName } from "./bots.tsx";
 type InfoRow = {
   engine: string;
@@ -22,7 +23,16 @@ export function openAnswerInfo(id: string) {
   panel?.showPopover();
   panel?.focus({ preventScroll: true });
 }
-export function AnswerInfo({ bot, id }: { bot: string; id: string }) {
+export function AnswerInfo({
+  bot,
+  id,
+  children,
+}: {
+  bot: string;
+  id: string;
+  // What the bot did for it, if anything.
+  children?: ReactNode;
+}) {
   const [info, show] = useState<InfoRow>(),
     [error, fail] = useState(false);
   const attempt = useRef(0);
@@ -33,6 +43,8 @@ export function AnswerInfo({ bot, id }: { bot: string; id: string }) {
       id={"answer-" + id}
       className="answer-info"
       onToggle={(e) => {
+        // Unfolding one of its steps ends up here too.
+        if (e.target !== e.currentTarget) return;
         const n = ++attempt.current;
         show(undefined);
         fail(false);
@@ -44,6 +56,7 @@ export function AnswerInfo({ bot, id }: { bot: string; id: string }) {
             .catch(() => fail(true));
       }}
     >
+      {children}
       {info ? (
         <>
           <b>
@@ -52,20 +65,23 @@ export function AnswerInfo({ bot, id }: { bot: string; id: string }) {
               : "Workspace summary"}
           </b>
           <small>
-            {info.selection ??
-              (info.fixed_model ? "Routine override" : "Bot settings")}{" "}
-            · {info.auth === "none" ? "Local" : info.auth}
+            {[
+              // Only worth a word when it isn't the bot's usual model.
+              info.selection ??
+                (info.fixed_model ? "Chosen for this routine" : ""),
+              brands[info.auth as Brand]?.name ?? info.auth,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           </small>
           {info.input_tokens != null && (
             <small>
               {info.input_tokens} input · {info.output_tokens} output tokens
             </small>
           )}
-          {info.auth !== "none" && (
+          {info.auth !== "none" && info.estimated_usd != null && (
             <small>
-              {info.estimated_usd == null
-                ? "Cost unknown"
-                : "Estimated $" + Number(info.estimated_usd).toFixed(4)}
+              {"Estimated $" + Number(info.estimated_usd).toFixed(4)}
             </small>
           )}
           {info.facts.length > 0 && (

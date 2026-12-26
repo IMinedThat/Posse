@@ -753,26 +753,6 @@ h2 {
   color: var(--subtle, #aaa);
   overflow-wrap: anywhere;
 }
-.turn .tool-result {
-  max-width: min(100%, 560px);
-  font-size: 13px;
-  color: var(--subtle, #aaa);
-}
-.tool-result summary {
-  cursor: pointer;
-  width: fit-content;
-}
-.tool-result summary:hover { color: var(--ink, #eee); }
-.tool-result p {
-  margin-top: 8px;
-  max-height: 240px;
-  overflow: auto;
-  padding: 12px;
-  border-radius: 12px;
-  background: var(--hover, #ffffff09);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .turn .reply,
 .entry.reply {
   white-space: pre-wrap;

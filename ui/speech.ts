@@ -16,14 +16,16 @@ export async function speech(input: object, signal?: AbortSignal) {
       "X-Posse-Protocol": "3",
       authorization: "Bearer " + (sessionStorage.getItem("workspace") ?? ""),
     },
-    body: JSON.stringify({ ...input, language: navigator.language }),
+    body: JSON.stringify({ language: navigator.language, ...input }),
   });
   if (result.ok) return result;
   const { reason } = await result.json().catch(() => ({}));
   throw new SpeechFailure(reason ?? "unavailable");
 }
+const catalogues = new Map<string, Sources>();
 let known: Promise<Sources> | undefined;
 export function sources(again = false) {
+  if (again) catalogues.clear();
   if (!known || again)
     known = speech({ op: "list" })
       .then((r) => r.json())
@@ -43,10 +45,26 @@ export const voiceOf = (bot: string) => {
     return "";
   }
 };
+// A Mac voice can belong to a catalogue outside the system language.
+// Keep the default cache intact for accounts, calls and other bots.
+async function catalogue(choice: string) {
+  const language = choice.startsWith("mac:") && voiceOf("catalogue." + choice);
+  if (!language || language === navigator.language) return sources();
+  const known = catalogues.get(language);
+  if (known) return known;
+  try {
+    const response = await speech({ op: "list", language });
+    const result = (await response.json()) as Sources;
+    catalogues.set(language, result);
+    return result;
+  } catch {
+    return sources();
+  }
+}
 // The chosen voice by name, or whose it is when that can't be told.
 export async function voiceLabel(bot: string) {
   const picked = parse(voiceOf(bot));
-  const { mac, services } = await sources();
+  const { mac, services } = await catalogue(voiceOf(bot));
   if (!picked || picked.source === "mac")
     return (mac.find((v) => v.id === picked?.voice) ?? mac[0])?.name ?? "";
   return services.find((s) => s.id === picked.source)?.name ?? "";
@@ -169,7 +187,7 @@ export function say(all: string[], choice: string, speed: number, on: On) {
     });
   };
   void (async () => {
-    const { mac, services } = await sources();
+    const { mac, services } = await catalogue(choice);
     let picked = parse(choice);
     if (
       (picked?.source === "mac" && !mac.some((v) => v.id === picked!.voice)) ||

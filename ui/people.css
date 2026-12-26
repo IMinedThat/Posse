@@ -1,0 +1,101 @@
+/* A bot named in a message: its face and its name in its own color. */
+.bot-name {
+  color: var(--name-dark, inherit);
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+:root[data-appearance="light"] .bot-name {
+  color: var(--name-light, inherit);
+}
+/* The person's own bubble has a color of its own, so names keep its ink. */
+.mine .bot-name,
+:root[data-appearance="light"] .mine .bot-name {
+  color: inherit;
+}
+.bot-name:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.bot-name:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.bot-name .face {
+  display: inline-block;
+  width: 1.3em;
+  height: 1.3em;
+  margin-right: 0.25em;
+  vertical-align: -0.28em;
+}
+/* The face stands in for the sign. Copying and searching still find it. */
+.bot-name:has(.face) .at {
+  font-size: 0;
+}
+
+.bot-profile {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 210px;
+  max-width: min(300px, 100vw - 16px);
+  padding: 14px;
+  background: var(--paper);
+  color: var(--ink, #eee);
+  border: 1px solid var(--hairline);
+  border-radius: 17px;
+  outline: none;
+  box-shadow:
+    0 6px 32px #0003,
+    0 1px 5px #0001;
+}
+.bot-profile:popover-open {
+  display: grid;
+  gap: 12px;
+}
+.bot-profile > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.bot-profile .face {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.bot-profile > div > span {
+  min-width: 0;
+}
+.bot-profile b {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.bot-profile small {
+  display: block;
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.bot-profile button {
+  justify-content: center;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 550;
+  background: color-mix(in srgb, var(--ink, #eee) 9%, transparent);
+}
+.bot-profile button:hover {
+  background: color-mix(in srgb, var(--ink, #eee) 15%, transparent);
+}
+@media (pointer: coarse) {
+  .bot-profile button {
+    min-height: 44px;
+  }
+}

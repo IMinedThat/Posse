@@ -8,7 +8,7 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
     await row(id).click({ button: "right" });
     const item = (name) => page.getByRole("menuitem", { name, exact: true });
     await item("Edit bot").waitFor();
-    assert.equal(await page.getByRole("menuitem").count(), 4);
+    assert.equal(await page.getByRole("menuitem").count(), 6);
     if (/^Mark|Snooze|notifications|^Archive$/.test(label))
       await item("More").click();
     if (/main bot$|^(Pin|Unpin) bot/.test(label))
@@ -165,19 +165,24 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
   assert.equal((await list()).bots[0].avatar, screen);
   await click("Add");
   assert.deepEqual(
-    await page.locator(".add-sheet button:not([aria-label])").allTextContents(),
-    ["Attach files", "Teach a task"],
+    await page.locator(".add-sheet button:not([aria-label])").evaluateAll(nodes => nodes.map(n => n.innerText.split(/⌘|Ctrl/)[0].trim())),
+    ["Attach files", "Point and chat", "Teach a task"],
   );
   const add = page.locator(".add-sheet [role=dialog]");
   await add.screenshot({ path: ".lab/test-add.png" });
-  assert.ok((await add.boundingBox()).width <= 170);
+  assert.ok((await add.boundingBox()).width <= 242);
   assert.equal(await add.locator(".record-task circle").count(), 2);
   await click("Teach a task");
+  await page
+    .getByRole("button", { name: /^(Describe the steps|Write the steps instead)$/ })
+    .click();
   await page.getByLabel("Task name").fill("Export list");
+  await click("Edit as text");
   await page
     .getByLabel("Steps", { exact: true })
     .fill("Open the list and review it.");
   await click("Save task");
+  await click("Done");
   assert.match(path, /^\.lab\/test-[a-f0-9-]{36}\/$/);
   const directory = path + "Samples";
   mkdirSync(directory);
@@ -265,7 +270,7 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
   );
   await editor.fill("Use my task Export list");
   await click("Send");
-  await page.getByLabel("date", { exact: true }).fill("Friday");
+  await page.getByLabel("Date", { exact: true }).fill("Friday");
   await click("Preview in chat");
   await page
     .getByRole("dialog", { name: "Task inputs" })
@@ -369,10 +374,14 @@ export async function rosterTest({ page, request, click, stop, start, path }) {
   await page.locator('.chief[data-placement="scout"]').waitFor();
   await editor.fill("Watch me export a report, then do it every Friday.");
   await click("Send");
+  await page
+    .getByRole("button", { name: /^(Describe the steps|Write the steps instead)$/ })
+    .click();
   assert.equal(
     await page.getByLabel("Task name").inputValue(),
     "export a report",
   );
+  await click("Edit as text");
   await page
     .getByLabel("Steps", { exact: true })
     .fill("Review the sample report.");

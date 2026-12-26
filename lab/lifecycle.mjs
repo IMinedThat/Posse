@@ -90,8 +90,8 @@ export async function lifecycleTest({ page, request, path, start, crash }) {
     assert.deepEqual(
       await window
         .locator(".add-sheet button:not([aria-label])")
-        .allTextContents(),
-      ["Attach files", "Teach a task"],
+        .evaluateAll(nodes => nodes.map(n => n.innerText.split(/⌘|Ctrl/)[0].trim())),
+      ["Attach files", "Point and chat", "Teach a task"],
     );
     await window.keyboard.press("Escape");
     await window.locator(".add-sheet").waitFor({ state: "detached" });

@@ -6,7 +6,7 @@ import {
   verify,
 } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { PlanError } from "./claude.ts";
+import { ReplyError } from "./endings.ts";
 import { sealed } from "./sealed.ts";
 import { root } from "./workspace.ts";
 
@@ -44,7 +44,8 @@ function open() {
     .then((found) => (current = found ?? { host: "urn:uuid:" + randomUUID() }))
     .catch(() => {
       opening = undefined;
-      throw new PlanError(
+      throw new ReplyError(
+        "signin",
         "Your ChatGPT sign-in couldn’t be opened from the Mac keychain. Try again.",
       );
     });
@@ -252,7 +253,10 @@ export async function finishLogin(query: URLSearchParams) {
 }
 
 const signedOut = () =>
-  new PlanError("ChatGPT is signed out. Sign in again in Settings, under Accounts.");
+  new ReplyError(
+    "signin",
+    "ChatGPT is signed out. Sign in again in Settings, under Accounts.",
+  );
 let renewing: Promise<string> | undefined;
 // A refresh token works once, so only one renewal runs at a time.
 export async function accessToken(refused?: string) {
@@ -265,7 +269,8 @@ export async function accessToken(refused?: string) {
 }
 async function renew(pass: Pass) {
   const { client } = current!;
-  const later = new PlanError(
+  const later = new ReplyError(
+    "busy",
     "ChatGPT couldn’t renew your sign-in right now. Check your internet, then try again.",
   );
   const { status, data } = await web("/api/accounts/oauth/token", {

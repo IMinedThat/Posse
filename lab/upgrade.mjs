@@ -1,11 +1,19 @@
 import { beforeRosterUpgrade } from "../controller/snapshot.mjs";
 import { randomUUID, randomBytes } from "node:crypto";
 import { join, resolve } from "node:path";
-import { mkdirSync, readFileSync, rmSync, renameSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  writeFileSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  renameSync,
+} from "node:fs";
 import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
 import assert from "node:assert/strict";
-const root = resolve(".lab/test-" + randomUUID());
+const runId = randomUUID();
+const root = resolve(".lab/test-" + runId);
 mkdirSync(root, { mode: 0o700 });
 const settings = {
   host: "127.0.0.1",
@@ -55,7 +63,148 @@ async function checkResources(c) {
   for (const [name, ok] of Object.entries(result.rows[0]))
     assert.equal(ok, true, name);
 }
+// Start the real database bootstrap twice on each historical schema. No model,
+// browser or controller server is needed. Only this fixture knows the password.
+async function checkCards() {
+  writeFileSync(join(root, "password"), settings.password);
+  const reopen = () =>
+    execFileSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        'import {stop} from "./controller/database.ts"; await stop()',
+      ],
+      {
+        env: {
+          ...process.env,
+          TEST_WORKSPACE: "1",
+          TEST_RUN: runId,
+          PERSONAL_AI_DATA: resolve(".lab"),
+          COMPOSE_TRIAL: "0",
+        },
+        timeout: 20000,
+      },
+    );
+  for (const version of [0, 55, 56, 57, 58]) {
+    const account = randomUUID(),
+      run = randomUUID();
+    await exercise(true, async (c) => {
+      if (!version) return;
+      await c.query(
+        "BEGIN; CREATE TABLE migrations(version integer PRIMARY KEY)",
+      );
+      for (let n = 1; n <= version; n++) {
+        await c.query(migration(n));
+        await c.query("INSERT INTO migrations VALUES($1)", [n]);
+      }
+      await c.query(
+        "INSERT INTO runs(id,prompt,status,conversation) VALUES($1,'fixture','done','main')",
+        [run],
+      );
+      await c.query(
+        "INSERT INTO events(run,kind,value) VALUES($1,'text','kept')",
+        [run],
+      );
+      if (version >= 56) {
+        for (const [step, action] of [
+          "GMAIL_SEND_EMAIL",
+          "OUTLOOK_SEND_EMAIL",
+        ].entries()) {
+          const args = {
+            subject: "Résumé",
+            body: "First\nSecond",
+            [version === 56 && !step ? "recipient_email" : "to"]:
+              "a@example.test",
+          };
+          await c.query(
+            "INSERT INTO drafts(id,run,step,account,action,args) VALUES(gen_random_uuid(),$1,$2,$3,$4,$5)",
+            [
+              run,
+              step + 1,
+              version >= 57 && !step ? null : account,
+              version >= 57 ? "EMAIL" : action,
+              args,
+            ],
+          );
+        }
+      }
+      await c.query("COMMIT");
+    });
+    for (let pass = 0; pass < 2; pass++)
+      await exercise(false, async (c) => {
+        reopen();
+        assert.deepEqual(
+          (
+            await c.query(
+              "SELECT version FROM migrations WHERE version BETWEEN 56 AND 59 ORDER BY version",
+            )
+          ).rows.map((r) => r.version),
+          [56, 57, 58, 59],
+        );
+        if (version)
+          assert.equal(
+            (
+              await c.query(
+                "SELECT value FROM events WHERE run=$1 ORDER BY seq LIMIT 1",
+                [run],
+              )
+            ).rows[0].value,
+            "kept",
+          );
+        const { rows } = await c.query(
+          "SELECT run,step,account,action,args,state FROM drafts ORDER BY step",
+        );
+        assert.deepEqual(
+          rows,
+          version < 56
+            ? []
+            : [1, 2].map((step) => ({
+                run,
+                step,
+                account: version >= 57 && step === 1 ? null : account,
+                action: "EMAIL",
+                state: "open",
+                args: {
+                  subject: "Résumé",
+                  body: "First\nSecond",
+                  to: "a@example.test",
+                },
+              })),
+        );
+        if (!version || pass) return;
+        const other = new pg.Client(settings);
+        await other.connect();
+        try {
+          await c.query("BEGIN");
+          const insert =
+            "INSERT INTO events(run,kind,value) VALUES($1,'text',$2) RETURNING seq";
+          const gap = (await c.query(insert, [run, "undone"])).rows[0].seq;
+          await other.query("SET statement_timeout='3s'");
+          const next = other.query(insert, [run, "after"]);
+          await c.query("ROLLBACK");
+          assert.ok((await next).rows[0].seq > gap);
+          assert.deepEqual(
+            (
+              await other.query(
+                "SELECT value FROM events WHERE run=$1 ORDER BY seq",
+                [run],
+              )
+            ).rows.map((r) => r.value),
+            ["kept", "after"],
+          );
+        } finally {
+          await other.end();
+        }
+      });
+    rmSync(directory, { recursive: true, force: true });
+    console.log("Upgraded and reopened", version || "fresh");
+  }
+}
 try {
+  await checkCards();
   await exercise(true, async (c) => {
     for (let n = 1; n < 22; n++) await c.query(migration(n));
     await c.query("UPDATE bots SET memory='fixture' WHERE id='chief'");

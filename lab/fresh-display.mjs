@@ -47,28 +47,23 @@ export async function freshDisplay({ page, request, click, stop, start }) {
   await page.locator('[data-placement="' + id + '"]').click();
   await click("Add");
   await click("Teach a task");
-  await click("Demonstrate on computer");
-  await click("Take control");
-  await click("Record steps");
+  await click("Start recording");
   await page.locator(".computer img").click({ position: { x: 40, y: 40 } });
   await page.keyboard.press("z");
-  await page.getByText("Recording paused for privacy.").waitFor();
-  await click("Discard recording");
-  assert.equal(
-    await page.getByLabel("Steps", { exact: true }).inputValue(),
-    "",
-  );
-  await click("Demonstrate on computer");
-  await click("Reclaim control");
-  await click("Record steps");
+  await page.getByLabel("Recorded steps").waitFor();
+  await click("Cancel");
+  await click("Throw away");
+  await page.locator(".teach").waitFor({ state: "detached" });
+  await click("Add");
+  await click("Teach a task");
+  await click("Start recording");
   await page.locator(".computer img").click({ position: { x: 40, y: 40 } });
   await click("Tab");
   await page.waitForTimeout(600);
-  await click("Pause recording");
-  await click("Check first target");
-  await page.getByText(/first target has no recognized label/i).waitFor();
+  await click("Pause");
   await click("Finish");
   await page.getByRole("dialog", { name: "Teach a task" }).waitFor();
+  await click("Edit as text");
   const steps = await page.getByLabel("Steps", { exact: true }).inputValue();
   assert.match(steps, /Click at/);
   assert.match(steps, /Press Tab/);
@@ -77,6 +72,7 @@ export async function freshDisplay({ page, request, click, stop, start }) {
     .getByLabel("Steps", { exact: true })
     .fill(steps + "\nReview the report for {{date}}. Stop before export.");
   await click("Save task");
+  await click("Done");
   await page.locator(".skill > summary").click();
   const inputOps = [];
   page.on("request", (r) => {
@@ -86,25 +82,28 @@ export async function freshDisplay({ page, request, click, stop, start }) {
     }
   });
   await click("Test task");
-  await page.getByLabel("date", { exact: true }).fill("2026-12-04");
-  await click("Test on computer");
-  await click("Take control to test");
-  await page.getByText(/Step 1 of 3/).waitFor();
-  await page
-    .getByAltText("Task test preview")
-    .click({ position: { x: 40, y: 40 } });
-  await page.getByText("Unknown target. Review the step manually.").waitFor();
-  assert.ok(await page.getByRole("button", { name: "Next step" }).isDisabled());
-  assert.deepEqual(inputOps, ["checkStep"]);
+  await page.getByLabel("Date", { exact: true }).fill("2026-12-04");
+  await click("Walk through it");
+  await page.getByText("Step 1 of 3").waitFor();
+  // A click nobody named can't be compared with the screen, and is no dead end.
+  await page.getByText("Click without a name").waitFor();
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Check its name on the screen" })
+      .count(),
+    0,
+  );
+  await click("Needs work");
+  await click("Looks right");
+  await page.getByText("Review the report for 2026-12-04", { exact: false }).waitFor();
+  await click("Looks right");
+  assert.deepEqual(inputOps, []);
   await click("Correct steps");
+  await click("Edit as text");
   const field = page.getByLabel("Steps", { exact: true });
   assert.ok(!(await field.inputValue()).includes("2026-12-04"));
-  await page.getByText("Review unclear targets").click();
-  await click("Apply to draft");
-  assert.match(
-    await field.inputValue(),
-    /Stop before clicking an unverified target/,
-  );
+  await click("Have Navigator ask me instead");
+  assert.match(await field.inputValue(), /Stop and ask me what to click here/);
   const original = await (
     await request("/skills?conversation=" + id, { op: "list" })
   ).json();
@@ -113,21 +112,19 @@ export async function freshDisplay({ page, request, click, stop, start }) {
   await click("Save task");
   await page.locator(".skill > summary").click();
   await click("Test task");
-  await page.getByLabel("date", { exact: true }).fill("2026-12-06");
-  await click("Test on computer");
-  await click("Take control to test");
-  await page
-    .getByText(/Step 1 of 2 · Check the report for 2026-12-06/)
-    .waitFor();
-  await click("Next step");
-  await page.getByText("Stopped before an action that needs review.").waitFor();
-  assert.deepEqual(inputOps, ["checkStep"]);
+  await page.getByLabel("Date", { exact: true }).fill("2026-12-06");
+  await click("Walk through it");
+  await page.getByText("Step 1 of 2").waitFor();
+  await page.getByText("Check the report for 2026-12-06.").waitFor();
+  await click("Looks right");
+  await page.getByText(/can change or send something/).waitFor();
+  assert.deepEqual(inputOps, []);
   await click("End test");
   console.log(
-    "Read-only rehearsal stopped on an unknown target and before export after owner correction",
+    "Read-only walkthrough marked an unnamed click and warned before export after owner correction",
   );
   await click("Use in chat");
-  await page.getByLabel("date", { exact: true }).fill("2026-12-05");
+  await page.getByLabel("Date", { exact: true }).fill("2026-12-05");
   await click("Preview in chat");
   await page
     .getByRole("dialog", { name: "Task inputs" })

@@ -230,7 +230,8 @@ export async function callWork({ request, path }) {
       {
         prompt: "Write a short poem about the sea.",
         model: "gpt-test",
-        restricted: true,
+        // The bot does it in its own chat.
+        restricted: false,
       },
     ],
   );

@@ -1,15 +1,17 @@
+import { plain } from "./plain.ts";
 import { included } from "../controller/providers.ts";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { step, stuck, teamwork, type Team } from "./presence.ts";
-type Bot = { id: string; name: string; auth: string };
+import type { Roster } from "./bots.tsx";
+type Bot = Roster["bots"][number];
 export type TeamWork = {
   bots: Bot[];
   face: (bot: string) => ReactNode;
   act: (body: object) => Promise<boolean>;
   busy: boolean;
   error: string;
-  remaining: number;
+  remaining: number | null;
   jump: (bot: string, run: string) => void;
 };
 const named = (bots: Bot[]) => (id: string) =>
@@ -41,7 +43,7 @@ function Steps({
             {i < last && face(s.bot)}
             <b>{who}</b>
             <small data-problem={stuck(s.status) || undefined}>{status}</small>
-            {i < last && <span>{s.text}</span>}
+            {i < last && <span>{plain(s.text, 400)}</span>}
           </>
         );
         return (
@@ -62,7 +64,7 @@ function Steps({
             {open && stuck(s.status) && (
               <button
                 className="team-retry"
-                disabled={busy || !remaining}
+                disabled={busy || remaining === 0}
                 onClick={() =>
                   void act({ op: "retryTeam", id: team.id, run: s.run })
                 }
@@ -108,7 +110,7 @@ function Steps({
           </li>
         );
       })}
-      {open && !remaining && team.steps.some((s) => stuck(s.status)) && (
+      {open && remaining === 0 && team.steps.some((s) => stuck(s.status)) && (
         <li>
           <small>
             Today’s delegation allowance is used up. Try again after midnight
@@ -157,7 +159,7 @@ export function TeamProgress({ team, work }: { team: Team; work: TeamWork }) {
       <details className="team-progress">
         <summary>
           <div>
-            <span className="team-goal">{team.goal}</span>
+            <span className="team-goal">{plain(team.goal, 400)}</span>
             <small role="status">
               {state === "done" ? "Completed" : "Stopped"} · {count}
             </small>
@@ -172,7 +174,7 @@ export function TeamProgress({ team, work }: { team: Team; work: TeamWork }) {
       <span role="status">
         {state === "active" ? "In progress" : label} · {count}
       </span>
-      <small className="team-goal">{team.goal}</small>
+      <small className="team-goal">{plain(team.goal, 400)}</small>
       <Steps summary {...{ team, work }} />
       <Controls {...{ team, work }} />
     </div>
@@ -181,10 +183,20 @@ export function TeamProgress({ team, work }: { team: Team; work: TeamWork }) {
 
 // The same plan under the message that asked for it. A part that stalled opens
 // the list, because the reply can't arrive until someone decides.
-export function TeamNote({ team, work }: { team: Team; work: TeamWork }) {
+export function TeamNote({
+  team,
+  work,
+  covered,
+}: {
+  team: Team;
+  work: TeamWork;
+  covered?: boolean;
+}) {
   const { state, label, count } = teamwork(team, named(work.bots));
   const [open, expand] = useState(state === "attention");
   useEffect(() => expand(state === "attention"), [state]);
+  if (covered && !work.error && (state === "active" || state === "done"))
+    return null;
   return (
     <details
       className="team-note"

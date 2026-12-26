@@ -358,7 +358,7 @@ export async function windowTest({ page, click, request, stop, start }) {
       face.outerHTML.toLowerCase().includes("#39da99"),
     ),
   );
-  await click("octopus avatar");
+  await click("Octopus avatar");
   await page.getByPlaceholder("Bot name").fill("Reel Edit");
   await page.getByText("More options", { exact: true }).click();
   await page
@@ -436,7 +436,7 @@ export async function windowTest({ page, click, request, stop, start }) {
     "Help me plan my next short film.",
   );
   assert.equal(
-    await button("octopus avatar").getAttribute("aria-pressed"),
+    await button("Octopus avatar").getAttribute("aria-pressed"),
     "true",
   );
   await click("Close");
@@ -493,7 +493,7 @@ export async function windowTest({ page, click, request, stop, start }) {
   await click("Bot settings");
   await click("Change avatar");
   assert.equal(
-    await button("octopus avatar").getAttribute("aria-pressed"),
+    await button("Octopus avatar").getAttribute("aria-pressed"),
     "true",
   );
   assert.equal((await tools("scout")).length, 0);

@@ -110,7 +110,7 @@ export async function testWorkspace({
     const plan = page.locator(".team-progress");
     await plan.getByText(/Completed/).waitFor({ timeout: 60000 });
     const state = await list();
-    assert.equal(state.remaining, 9);
+    assert.equal(state.remaining, null);
     assert.equal(state.teams.length, 1);
     const taskList = async (source) =>
       (await (await request("/tasks", { op: "list", source })).json()).items;
@@ -142,7 +142,7 @@ export async function testWorkspace({
       { op: "delegate", id: randomUUID(), text: "/file forbidden" },
       400,
     );
-    await db.query("UPDATE delegation_usage SET used=10");
+    await db.query("UPDATE bots SET delegation_limit=1 WHERE id='chief'");
     await api(
       { op: "delegate", id: randomUUID(), text: "Budget exceeded" },
       429,

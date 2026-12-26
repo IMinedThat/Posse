@@ -1,0 +1,140 @@
+/* Settings, under Permissions. Most of it is drawn like the other pages of
+   Settings and like the same controls in Marketplace. */
+.permissions {
+  overflow-wrap: anywhere;
+}
+.preference-page .permission-rules:focus {
+  outline: 0;
+}
+[data-live] .preference-page .permission-rules:focus-visible {
+  outline: 2px solid var(--focus, #85baff);
+  outline-offset: 5px;
+  border-radius: 3px;
+}
+.permissions .mail-rules {
+  margin-top: 10px;
+}
+.permissions .preference-group.permission-app {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px;
+}
+[data-live] .permissions .permission-app > * + * {
+  border-top: 0 !important;
+}
+.permission-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.permission-name > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.permission-name small {
+  margin: 0;
+}
+[data-live] .permission-app > label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 14px;
+}
+[data-live] .permission-app > label select {
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+}
+.permissions .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.permission-lapsed {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.permissions summary {
+  cursor: pointer;
+  font-size: 13px;
+}
+.permissions > details {
+  margin-top: 14px;
+}
+.permission-review {
+  font-size: 14px;
+}
+.permission-review details {
+  margin: 14px 0;
+}
+.permission-review summary {
+  font-weight: 550;
+  padding: 6px 0;
+  color: var(--ink-soft);
+}
+.permission-review .permission-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+  flex-wrap: wrap;
+  padding: 13px 14px;
+}
+.permission-line > div {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.permission-review small {
+  display: block;
+  line-height: 1.45;
+}
+.permission-review .permission-line small {
+  margin: 4px 0 0;
+}
+.permission-review .permission-editor {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  background: var(--rail);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin: 6px 0;
+}
+.permission-review .permission-editor label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+}
+[data-live] .permission-review :is(select, input) {
+  max-width: 100%;
+  margin: 0;
+  min-width: 0;
+}
+[data-live] .permission-review .permission-line select {
+  width: auto;
+}
+.permission-review button {
+  justify-self: start;
+}
+.permission-review ol {
+  list-style: none;
+  padding: 0;
+}
+.permission-review li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.permission-review strong {
+  font-weight: 550;
+}
+.permission-review .setting-row {
+  flex-wrap: wrap;
+  gap: 8px;
+}

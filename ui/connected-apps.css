@@ -32,12 +32,56 @@
 .app-row small {
   margin-left: auto;
 }
+/* Names on the left, what they mean on the right. */
+.facts dl {
+  display: grid;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.facts dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 128px) minmax(0, 1fr);
+  gap: 2px 14px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line, #ffffff0d);
+}
+.facts dl > div:first-child {
+  border-top: 0;
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+}
+.facts dd small {
+  color: var(--muted);
+}
+.facts h4 {
+  margin: 6px 0 2px;
+  font-size: 13px;
+}
+.app-panel .grant-picker label {
+  margin-block: 4px;
+}
+.app-panel .mailbox {
+  margin: 0;
+  font-size: 14px;
+}
+.app-panel .mailbox b {
+  font-weight: 500;
+}
+@media (max-width: 480px) {
+  .facts dl > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .app-panel summary {
   cursor: pointer;
   margin: 8px 0;
 }
-.app-panel pre,
-.app-review pre {
+.app-panel pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 220px;
@@ -47,16 +91,12 @@
   background: var(--paper);
   margin: 3px 0;
 }
-.app-panel .actions,
-.app-review .actions {
+.app-panel .actions {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
 }
-.app-review pre {
-  font-family: inherit;
-  max-height: 34vh;
-}
+/* A bot in another chat waits for an answer. */
 .app-review {
   position: fixed;
   z-index: 30;
@@ -73,18 +113,6 @@
   border: 1px solid var(--edge, #444);
   border-radius: 18px;
   box-shadow: 0 8px 36px #0004;
-}
-/* In its own chat it takes its place above the message box, so the messages it
-   belongs to stay readable. */
-.app-review.here {
-  position: static;
-  z-index: auto;
-  flex: none;
-  align-self: center;
-  transform: none;
-  width: min(470px, calc(100% - 32px));
-  max-height: min(60vh, calc(100vh - 230px));
-  box-shadow: none;
 }
 .app-review small {
   color: var(--muted);

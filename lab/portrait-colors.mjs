@@ -167,13 +167,13 @@ async function checkMotion(page) {
       .evaluate((el) => getComputedStyle(el).opacity),
     "1",
   );
-  await show({ signal: "working", feeling: "writing" });
+  await show({ signal: "working", feeling: "writing", run: "one" });
   await page.waitForFunction(() =>
     document
       .querySelector("#shape-17 .face")
       .style.getPropertyValue("--task-x"),
   );
-  await show({ succeeded: true, unread: true });
+  await show({ succeeded: true, unread: true, run: "one" });
   assert.equal(await page.locator("[data-cheer]").count(), 10);
   await show({ signal: "review", feeling: "stuck" });
   assert.equal(await page.locator("[data-gesture], .lids").count(), 0);
@@ -195,7 +195,21 @@ async function checkMotion(page) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await show({ thinking: true, signal: "working" });
   await page.waitForSelector(".face[data-still]");
-  assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+  // A turn that had already begun may end. Nothing new may start after it.
+  const moving = () => page.evaluate(() => document.getAnimations().length);
+  await page.waitForFunction(() => !document.getAnimations().length, null, {
+    timeout: 1000,
+  });
+  for (const state of [
+    { feeling: "talking" },
+    { signal: "review", feeling: "stuck" },
+    { fresh: true },
+    { succeeded: true, unread: true, run: "two" },
+    { thinking: true, signal: "working" },
+  ]) {
+    await show(state);
+    assert.equal(await moving(), 0, JSON.stringify(state));
+  }
   await show({});
   assert.equal(
     await page
@@ -221,6 +235,12 @@ async function checkPicker(page, count, flat) {
   await buttons.first().waitFor();
   assert.equal(await buttons.count(), count);
   assert.ok([20, 23].includes(count));
+  // One way of writing them, whichever drawing they come from.
+  for (const label of await buttons.evaluateAll((els) =>
+    els.map((el) => el.getAttribute("aria-label")),
+  ))
+    assert.match(label, /^[A-Z][a-z]+ avatar$/);
+  const titled = (name) => name[0].toUpperCase() + name.slice(1) + " avatar";
   const selected = async (id, round, name) => {
     await page.evaluate(([id, round]) => window.picker(id, round), [id, round]);
     const button = page.locator('.portraits [aria-pressed="true"]');
@@ -229,9 +249,8 @@ async function checkPicker(page, count, flat) {
         document.querySelector("output")?.textContent === String(id) &&
         document
           .querySelector('.portraits [aria-pressed="true"]')
-          ?.getAttribute("aria-label") ===
-          name + " avatar",
-      [id, name],
+          ?.getAttribute("aria-label") === name,
+      [id, titled(name)],
       { timeout: 2000 },
     );
     assert.equal(await button.count(), 1);
@@ -251,7 +270,7 @@ async function checkPicker(page, count, flat) {
       [26, "droplet"],
     ]) {
       await page
-        .getByRole("button", { name: name + " avatar", exact: true })
+        .getByRole("button", { name: titled(name), exact: true })
         .click();
       assert.equal(await page.locator("output").textContent(), String(id));
       await selected(id, !round, name);
@@ -265,7 +284,7 @@ async function checkPicker(page, count, flat) {
   );
   for (const [i, shape] of flat.entries()) {
     const button = page.getByRole("button", {
-      name: shape + " avatar",
+      name: titled(shape),
       exact: true,
     });
     await button.click({ timeout: 2500 });

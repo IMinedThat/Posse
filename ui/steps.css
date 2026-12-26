@@ -1,0 +1,63 @@
+/* What a reply did, one line for each step, among its details. */
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+p.steps {
+  white-space: pre-wrap;
+}
+.step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 3px 0;
+  line-height: 18px;
+}
+summary.step {
+  cursor: pointer;
+  list-style: none;
+}
+summary.step::-webkit-details-marker {
+  display: none;
+}
+.step > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  color: var(--muted);
+}
+.step > span {
+  flex: 1;
+  min-width: 0;
+}
+.step q {
+  color: var(--muted);
+}
+.steps details[open] > summary > .unfold {
+  transform: rotate(90deg);
+}
+.steps dl,
+.steps details > p {
+  margin: 4px 0 8px 22px;
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+.steps dl {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: 0 14px;
+}
+.steps dd {
+  margin: 0;
+  color: var(--ink-soft);
+}
+/* The way there shows up when someone points at the message. */
+@media (hover: hover) {
+  .turn:not(:hover, :focus-within) .more {
+    opacity: 0;
+  }
+}

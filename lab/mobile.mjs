@@ -17,6 +17,10 @@ export async function testMobile({
   await context.grantPermissions(["notifications"], { origin });
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
+  if (process.argv.includes("--mock-screen")) {
+    assert.notEqual(process.env.CHECK_COMPUTERS, "1");
+    await (await import("./design-fixture.mjs")).mockComputer(page);
+  }
   await page.goto(pathToFileURL(path + "open.html").href);
   const button = (name) => page.getByRole("button", { name, exact: true });
   await page
@@ -61,7 +65,12 @@ export async function testMobile({
     "Chromium delivered synthetic push to the real registered service worker",
   );
   await button("Close").tap();
-  await button("Chief of Staff’s screen").tap();
+  if (await button("Chief of Staff’s screen").isVisible())
+    await button("Chief of Staff’s screen").tap();
+  else {
+    await button("More").tap();
+    await page.getByRole("menuitem", { name: "Watch screen" }).tap();
+  }
   await page.getByAltText("Live Linux desktop").waitFor();
   await page
     .getByRole("button", { name: /^(Take control|Reclaim control)$/ })

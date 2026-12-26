@@ -1,7 +1,13 @@
 import { roomResponder } from "../controller/router.ts";
 import { included } from "../controller/providers.ts";
 import { MessageField, ReplyBody } from "./chat.tsx";
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import {
   ArrowUp,
   ChevronLeft,
@@ -11,7 +17,9 @@ import {
   Copy,
   Trash2,
 } from "lucide-react";
+import { endings } from "../controller/endings.ts";
 import { modelName, modelOf, type Roster } from "./bots.tsx";
+import { ending } from "./presence.ts";
 import { repeat } from "./repeat.ts";
 import { unless } from "./thread.ts";
 type Bots = Roster["bots"];
@@ -23,6 +31,9 @@ type Answer = {
   speaker: string;
   model: string;
   status: string;
+  // How it ended. Absent on an older controller.
+  reason?: string | null;
+  why?: string | null;
   reply?: string;
 };
 type Round = {
@@ -35,11 +46,14 @@ const states: Record<string, string> = {
   queued: "Waiting",
   running: "Thinking",
   cancelled: "Stopped",
-  error: "Couldn’t reply",
   interrupted: "Interrupted",
 };
 const describe = (a: Answer) =>
-  a.status === "done" ? modelName(a.model) : (states[a.status] ?? a.status);
+  a.status === "done"
+    ? modelName(a.model)
+    : a.status === "error"
+      ? ending(a).label
+      : (states[a.status] ?? a.status);
 const running = (a: Answer) => ["running", "queued"].includes(a.status);
 async function request(data: object) {
   const r = await fetch("/rooms", {
@@ -60,16 +74,20 @@ async function request(data: object) {
   return r.json();
 }
 type Draft = { text: string; target: string };
-export function useRooms(live: boolean) {
+export function useRooms(live: boolean, last = "") {
   const [drafts, save] = useState<Record<string, Draft>>({});
   const [rooms, set] = useState<Room[]>([]),
-    [selected, select] = useState("");
+    [selected, select] = useState(last),
+    [loaded, load] = useState(false);
   const seq = useRef(0);
   async function refresh() {
     const n = ++seq.current;
     try {
       const rows = await request({ op: "list" });
-      if (n === seq.current) set(unless(rows));
+      if (n === seq.current) {
+        set(unless(rows));
+        load(true);
+      }
       return rows as Room[];
     } catch {}
   }
@@ -90,6 +108,8 @@ export function useRooms(live: boolean) {
     draft: drafts[selected] ?? { text: "", target: "" },
     edit: (value: Draft) => save((old) => ({ ...old, [selected]: value })),
     active: rooms.find((r) => r.id === selected),
+    // The group from last time, before it is known whether it still exists.
+    opening: live && !!selected && !loaded,
     enter,
     leave: () => select(""),
     refresh,
@@ -194,6 +214,7 @@ export function Discussion({
   leave,
   Face,
   refresh,
+  children,
 }: {
   room: Room;
   draft: Draft;
@@ -205,6 +226,7 @@ export function Discussion({
   leave: () => void;
   Face: ComponentType<{ id: number; color?: string | null }>;
   refresh: () => Promise<unknown>;
+  children?: ReactNode;
 }) {
   const [rows, set] = useState<Round[]>(),
     [error, fail] = useState(""),
@@ -244,9 +266,9 @@ export function Discussion({
   }
   useEffect(() => {
     void read();
-    const t = setInterval(read, working ? 500 : 2500);
+    const stop = repeat(read, working ? 500 : 2500, Infinity);
     return () => {
-      clearInterval(t);
+      stop();
       seq.current++;
     };
   }, [working]);
@@ -334,6 +356,7 @@ export function Discussion({
             </button>
           )}
         </header>
+        {children}
         <article
           ref={scroll}
           onScroll={(e) => {
@@ -411,7 +434,7 @@ export function Discussion({
                   </div>
                   {a.reply && <ReplyBody text={a.reply} />}
                   {a.status === "error" && (
-                    <small>Check this bot’s connection, then ask again.</small>
+                    <small>{a.why ?? endings.unknown.text}</small>
                   )}
                 </div>
               ))}

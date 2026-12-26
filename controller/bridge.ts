@@ -21,7 +21,8 @@ export async function bridge(
       : undefined;
   const key = saved?.key ?? randomUUID();
   let used = false,
-    completed = false;
+    completed = false,
+    problem: unknown;
   const server = createServer(async (req, res) => {
     const url = req.url?.split("?")[0];
     const chat = url === "/" + key + "/v1/chat/completions";
@@ -107,7 +108,8 @@ export async function bridge(
             'data: {"candidates":[{"index":0,"finishReason":"STOP"}]}\n\n',
           );
         res.end();
-      } catch {
+      } catch (e) {
+        problem = e;
         res.destroy();
       }
       return;
@@ -169,7 +171,8 @@ export async function bridge(
         response: { id, status: "completed", output: [item] },
       });
       res.end();
-    } catch {
+    } catch (e) {
+      problem = e;
       res.destroy();
     }
   });
@@ -195,6 +198,10 @@ export async function bridge(
     },
     get completed() {
       return completed;
+    },
+    // The engine only learns that no answer came. This is why.
+    get problem() {
+      return problem;
     },
     base: "http://127.0.0.1:" + addr.port + "/" + key + "/v1",
     close() {

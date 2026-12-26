@@ -1,8 +1,10 @@
+import { plain } from "./plain.ts";
 import { repeatedSchedule, type Proposal } from "../controller/actions.ts";
 import { useEffect, useState } from "react";
 import { api } from "./bots.tsx";
 import { repeat } from "./repeat.ts";
 import { unless } from "./thread.ts";
+const lost = "Couldn’t load queued replies.";
 type Followup = { id: string; prompt: string; blocked: boolean };
 export function Followups({
   bot,
@@ -44,9 +46,11 @@ export function Followups({
     const read = async () => {
       try {
         const result = await api("followups", bot, { op: "list" });
-        if (active) set(unless(result.items));
+        if (!active) return;
+        set(unless(result.items));
+        fail((old) => (old === lost ? "" : old));
       } catch {
-        if (active) fail("Couldn’t load queued replies.");
+        if (active) fail(lost);
       }
     };
     void read();
@@ -74,7 +78,7 @@ export function Followups({
       {hint && !busy && !items.length && (
         <div className="action-card">
           <small>You’ve asked {hint.uses} times. Save this as a task?</small>
-          <span>{hint.note}</span>
+          <span>{plain(hint.note)}</span>
           <button
             onClick={() => {
               teach(hint.note);

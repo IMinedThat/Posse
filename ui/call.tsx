@@ -2,36 +2,54 @@ import {
   cloneElement,
   type CSSProperties,
   type ReactElement,
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
 import {
   Captions,
+  Mail,
   Mic,
   MicOff,
   PhoneOff,
+  RotateCw,
   SlidersHorizontal,
+  X,
 } from "lucide-react";
 import type { FaceProps } from "./avatar.tsx";
 import { type Ear, hushes, listen, saidOver, speakable } from "./voice.ts";
-import { say, saveVoice as save, voiceOf } from "./speech.ts";
+import { say, saveVoice as save, sources, voiceOf } from "./speech.ts";
+import { CallNotice, CallWhere } from "./call-notice.tsx";
+import {
+  type CallRoute,
+  knows,
+  learn,
+  type Part,
+  parts,
+  readerOf,
+  routeKey,
+} from "./call-route.ts";
+import { callState, type Phase } from "./call-state.ts";
+import { folded, useEscape } from "./escape.ts";
 import { VoicePicker } from "./voice-picker.tsx";
+import "./call-handoff.css";
 
-type Phase =
-  "connecting" | "listening" | "hearing" | "thinking" | "speaking" | "failed";
+// Silence and steady speech often round to the same ring size.
+function meter(node: HTMLElement | null, level: number) {
+  if (!node) return;
+  const next = level.toFixed(2);
+  if (node.style.getPropertyValue("--level") !== next)
+    node.style.setProperty("--level", next);
+}
+
 const clock = (seconds: number) =>
   Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 
-const speeds = [
-  ["0.8", "Slower"],
-  ["1", "Normal"],
-  ["1.2", "Faster"],
-  ["1.5", "Fastest"],
-];
-
 const lost = "Connection lost. Trying again…";
+const unreachable = "Couldn’t reach Posse. Try again.";
 type Line = { seq: number; speaker: "person" | "bot"; value: string };
 type Job = {
   id: string;
@@ -39,7 +57,19 @@ type Job = {
   label: string;
   state: string;
   told: boolean;
+  // It is on a card in the chat, where they decide about it.
+  waits?: boolean;
+  // It needs a yes in the chat first, and the bot hasn't said so yet.
+  asks?: boolean;
+  news?: boolean;
 };
+// Their own words say more than a stand-in name.
+const worded = ({ label, prompt }: Job) =>
+  !/^(?:answer|task you gave me)$/.test(label)
+    ? label
+    : prompt.length > 60
+      ? prompt.slice(0, 60).replace(/\s+\S*$/, "") + "…"
+      : prompt;
 type Answer = { text?: string; line?: number; end?: boolean; job?: string };
 async function ask(bot: string, input: object, leaving = false) {
   const result = await fetch("/calls?conversation=" + encodeURIComponent(bot), {
@@ -71,6 +101,7 @@ export function Call({
   ready,
   send,
   back,
+  talking,
   end,
 }: {
   bot: string;
@@ -85,6 +116,8 @@ export function Call({
   ready: boolean;
   send: (text: string) => void;
   back: () => void;
+  // Whether the person agreed to the call, and it didn't fail to start.
+  talking: (yes: boolean) => void;
   end: (length: string) => void;
 }) {
   const [phase, enter] = useState<Phase>("connecting"),
@@ -93,7 +126,6 @@ export function Call({
     [seconds, tick] = useState(0),
     // A voice sample is playing, which isn't part of the talk.
     [sampling, sample] = useState(false),
-    [speed, hurry] = useState(() => voiceOf("speed") || "1"),
     [talkover, allow] = useState(() => voiceOf("talkover") !== "off"),
     [shown, show] = useState<"" | "words" | "settings">(""),
     [lines, write] = useState<Line[]>([]),
@@ -101,7 +133,19 @@ export function Call({
     // A request that waits for its form in the chat.
     [form, put] = useState(""),
     // The sentence being read aloud, and the line it belongs to.
-    [reading, read] = useState<{ line: number; at: number }>();
+    [reading, read] = useState<{ line: number; at: number }>(),
+    // Where the words go, and what is said about it before the first call.
+    [route, plan] = useState<CallRoute>(),
+    [notice, explain] = useState<{ key: string; rows: Part[] }>(),
+    // The microphone may open.
+    [agreed, agree] = useState(false),
+    [attempt, retry] = useState(0),
+    [voice, turnVoice] = useState(0),
+    [deaf, setDeaf] = useState(false),
+    [stopped, stop] = useState(false);
+  const group = useRef<HTMLDivElement>(null),
+    // Opens the microphone again after it went away.
+    reopen = useRef<() => Promise<void>>(undefined);
   const ear = useRef<Ear>(undefined),
     ring = useRef<HTMLElement>(null),
     scroll = useRef<HTMLDivElement>(null),
@@ -124,13 +168,55 @@ export function Call({
     latest = useRef({ interrupt, reply, refresh, hangUp, hush, seconds });
   latest.current = { interrupt, reply, refresh, hangUp, hush, seconds };
 
+  useEscape(!!shown && !!slot, () => {
+    if (!folded(group.current)) show("");
+  });
+  const pickedVoice = useCallback(() => turnVoice((n) => n + 1), []);
+  // Find out who hears what first. The microphone stays off until then.
   useEffect(() => {
+    let gone = false;
+    const refuse = (message: string) => {
+      fail(message);
+      enter("failed");
+    };
+    void Promise.all([ask(bot, { op: "route" }), sources()]).then(
+      ([{ status, body }, found]) => {
+        if (gone) return;
+        if (status !== 200) return refuse(unreachable);
+        if (!body.ready)
+          return refuse(
+            "Calls need ChatGPT or Claude. Connect one in Settings, under Accounts.",
+          );
+        const reader = readerOf(voiceOf(bot), found);
+        const key = routeKey(body, reader);
+        plan(body);
+        if (knows(key)) return agree(true);
+        explain({ key, rows: parts(body, name, reader) });
+        enter("asking");
+      },
+      () => gone || refuse(unreachable),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [bot, attempt]);
+  useEffect(() => {
+    if (phase === "asking") group.current?.focus();
+  }, [phase, slot]);
+  useEffect(() => {
+    if (!agreed) return;
     let gone = false;
     const id = (call.current = crypto.randomUUID());
     const said = () => voiced.current;
     const leave = () => void ask(bot, { op: "end", call: id, cut: true }, true);
-    listen(bot, {
-      level: (x) => ring.current?.style.setProperty("--level", x.toFixed(2)),
+    const hear = async () => {
+      const opened = await listen(bot, on);
+      if (gone) return opened.close();
+      ear.current = opened;
+      setDeaf(false);
+    };
+    const on: Parameters<typeof listen>[1] = {
+      level: (x) => meter(ring.current, x),
       hearing: (yes) => {
         if (yes) fail("");
         enter((now) =>
@@ -153,17 +239,24 @@ export function Call({
         fail(message);
         enter("listening");
       },
-    })
-      .then(async (opened) => {
-        if (gone) return opened.close();
-        ear.current = opened;
+      lost: () => {
+        ear.current?.close();
+        fail("The microphone was disconnected.");
+        setDeaf(true);
+        enter((now) => (now === "hearing" ? "listening" : now));
+      },
+    };
+    reopen.current = hear;
+    hear()
+      .then(async () => {
+        if (gone) return;
         const { status } = await ask(bot, { op: "start", call: id });
         if (gone) return void ask(bot, { op: "end", call: id }, true);
         if (status !== 201)
           throw Error(
             status === 409
               ? "Calls need ChatGPT or Claude. Connect one in Settings, under Accounts."
-              : "Couldn’t reach Posse. Try again.",
+              : unreachable,
           );
         addEventListener("pagehide", leave);
         enter("listening");
@@ -171,7 +264,8 @@ export function Call({
       .catch((error: Error) => {
         if (gone) return;
         ear.current?.close();
-        fail(error.message);
+        // The browser's own words for a lost connection say little.
+        fail(error instanceof TypeError ? unreachable : error.message);
         enter("failed");
       });
     return () => {
@@ -182,10 +276,19 @@ export function Call({
       if (!ear.current) return;
       void latest.current
         .hush()
-        .then(() => ask(bot, { op: "end", call: id }, true));
+        .then(() => ask(bot, { op: "end", call: id }, true))
+        .catch(() => {});
+      ear.current = undefined;
     };
-  }, [bot]);
-  const connected = phase !== "connecting" && phase !== "failed";
+  }, [bot, agreed]);
+  const connected = !["asking", "connecting", "failed"].includes(phase);
+  const onCall = agreed && phase !== "failed";
+  // The list changes together with this card.
+  useLayoutEffect(() => {
+    if (!onCall) return;
+    talking(true);
+    return () => talking(false);
+  }, [onCall]);
   useEffect(() => {
     if (!connected) return;
     const timer = setInterval(() => {
@@ -206,7 +309,12 @@ export function Call({
             ? "guarded"
             : "closed",
     );
-  }, [open, connected, muted, review, sampling, talkover]);
+  }, [open, connected, muted, review, sampling, talkover, deaf]);
+  useEffect(() => {
+    if (!stopped) return;
+    const calm = setTimeout(stop, 1200, false);
+    return () => clearTimeout(calm);
+  }, [stopped]);
   // The form opens as soon as its chat is there to show it.
   useEffect(() => {
     if (!form || !ready || held || phase !== "listening") return;
@@ -215,13 +323,13 @@ export function Call({
   }, [form, ready, held, phase]);
   // Finished work is mentioned once nobody is talking.
   const news = jobs.some(
-    (j) => !j.told && ["done", "failed"].includes(j.state),
+    (j) => j.news || (!j.told && ["done", "failed"].includes(j.state)),
   );
   useEffect(() => {
-    if (!news || phase !== "listening" || review) return;
+    if (sampling || !news || phase !== "listening" || review) return;
     const wait = setTimeout(() => fetchReply({ op: "news" }), 700);
     return () => clearTimeout(wait);
-  }, [news, phase, review]);
+  }, [news, phase, review, sampling]);
   useEffect(() => {
     scroll.current?.scrollTo({ top: scroll.current.scrollHeight });
   }, [shown, slot, lines.length]);
@@ -295,7 +403,7 @@ export function Call({
     voiced.current = parts.join(" ");
     if (!parts.length) return void setTimeout(finish, 1200);
     enter("speaking");
-    silence.current = say(parts, voiceOf(bot), Number(speed) || 1, {
+    silence.current = say(parts, voiceOf(bot), Number(voiceOf("speed")) || 1, {
       start: (at) => {
         current.at = at;
         current.chars = 0;
@@ -320,47 +428,64 @@ export function Call({
     read(undefined);
     const quiet = hush();
     work.current = work.current.then(() => quiet);
+    stop(true);
     enter("listening");
   }
-  const status =
-    phase === "failed"
-      ? "Couldn’t start"
-      : !slot && form
-        ? "Open the chat to continue"
-        : review
-          ? "Waiting for your OK"
-          : muted && open
-            ? "Muted"
-            : {
-                connecting: "Connecting…",
-                listening: "Listening",
-                hearing: "Listening",
-                thinking: "Thinking",
-                speaking: "Speaking",
-              }[phase];
-  const live = cloneElement(face, {
-    feeling:
-      phase === "failed"
-        ? "stuck"
-        : phase === "speaking"
-          ? "talking"
-          : phase === "connecting" || phase === "thinking" || muted
-            ? undefined
-            : "listening",
-    signal: phase === "thinking" && !review ? "working" : "",
+  function begin() {
+    if (notice) learn(notice.key);
+    group.current?.focus();
+    enter("connecting");
+    agree(true);
+  }
+  function again() {
+    group.current?.focus();
+    fail("");
+    setDeaf(false);
+    enter("connecting");
+    agree(false);
+    retry(attempt + 1);
+  }
+  function reconnect() {
+    fail("");
+    reopen.current?.().catch((error: Error) => fail(error.message));
+  }
+  const {
+    status,
+    look,
+    face: pose,
+  } = callState({
+    phase,
+    muted,
+    review,
+    away: !slot,
+    form: !!form,
+    deaf,
+    lost: problem === lost,
+    stopped,
   });
+  const live = cloneElement(face, pose);
   const words = (
     <>
       <strong>{name}</strong>
       <span>
-        <span role="status">{status}</span>
+        <span role="status">{sampling ? "Previewing voice" : status}</span>
         {connected && <time>{clock(seconds)}</time>}
       </span>
     </>
   );
   const controls = (
     <>
-      {connected && (
+      {connected && deaf && (
+        <button
+          type="button"
+          aria-label="Reconnect microphone"
+          title="Reconnect microphone"
+          onClick={reconnect}
+        >
+          <RotateCw />
+        </button>
+      )}
+      {connected && !deaf && (
         <button
           type="button"
           aria-label={muted ? "Unmute" : "Mute"}
@@ -371,18 +496,31 @@ export function Call({
           {muted ? <MicOff className="mic" /> : <Mic className="mic" />}
         </button>
       )}
-      <button
-        type="button"
-        className="hang-up"
-        aria-label="Hang up"
-        title="Hang up"
-        onClick={hangUp}
-      >
-        <PhoneOff />
-      </button>
+      {/* Nothing to hang up on when it never started. */}
+      {phase === "failed" || phase === "asking" ? (
+        <button
+          key="close"
+          type="button"
+          aria-label="Close"
+          title="Close"
+          onClick={hangUp}
+        >
+          <X />
+        </button>
+      ) : (
+        <button
+          key="hang-up"
+          type="button"
+          className="hang-up"
+          aria-label="Hang up"
+          title="Hang up"
+          onClick={hangUp}
+        >
+          <PhoneOff />
+        </button>
+      )}
     </>
   );
-  const look = muted && open ? "muted" : phase;
   if (!slot)
     return (
       <div
@@ -411,8 +549,8 @@ export function Call({
       </div>
     );
   const stoppable = phase === "speaking" || (phase === "thinking" && !review);
-  const working = jobs.filter((j) =>
-    ["waiting", "working", "after"].includes(j.state),
+  const working = jobs.filter(
+    (j) => j.waits || ["waiting", "working", "after"].includes(j.state),
   );
   const toggle = (
     page: "words" | "settings",
@@ -430,7 +568,18 @@ export function Call({
     </button>
   );
   return createPortal(
-    <div role="group" className="call" aria-label={"Voice call with " + name}>
+    <div
+      ref={group}
+      role="group"
+      className="call"
+      tabIndex={-1}
+      aria-label={"Voice call with " + name}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || phase !== "asking") return;
+        e.preventDefault();
+        hangUp();
+      }}
+    >
       {connected && shown === "words" && (
         <div
           className="call-words"
@@ -459,26 +608,10 @@ export function Call({
           <VoicePicker
             bot={bot}
             name={name}
-            speed={Number(speed) || 1}
+            canPreview={open && !review}
             sampling={sample}
+            changed={pickedVoice}
           />
-          <label>
-            Speed
-            <select
-              aria-label="Speed"
-              value={speed}
-              onChange={(e) => {
-                hurry(e.target.value);
-                save("speed", e.target.value);
-              }}
-            >
-              {speeds.map(([value, name]) => (
-                <option key={value} value={value}>
-                  {name}
-                </option>
-              ))}
-            </select>
-          </label>
           <label>
             <span>
               Interrupt by talking
@@ -493,6 +626,9 @@ export function Call({
               }}
             />
           </label>
+          {route && (
+            <CallWhere route={route} bot={bot} name={name} voice={voice} />
+          )}
         </div>
       )}
       <button
@@ -516,13 +652,23 @@ export function Call({
       </div>
       {connected && toggle("words", "Transcript", <Captions />)}
       {connected && toggle("settings", "Call settings", <SlidersHorizontal />)}
-      {controls}
+      {phase === "failed" && (
+        <button type="button" className="wide" onClick={again}>
+          Try again
+        </button>
+      )}
+      {phase !== "asking" && controls}
+      {phase === "asking" && notice && (
+        <CallNotice rows={notice.rows} start={begin} cancel={hangUp} />
+      )}
       {working.length > 0 && (
         <ul className="call-jobs" aria-label="Working on">
           {working.map((j) => (
             <li key={j.id} data-state={j.state}>
-              <i aria-hidden="true" />
-              <span>{j.label}</span>
+              {j.waits ? <Mail aria-hidden="true" /> : <i aria-hidden="true" />}
+              <span>{worded(j)}</span>
+              {j.asks && <small>needs your OK in the chat</small>}
+              {j.waits && <small>not sent yet, check it in the chat</small>}
               {j.state === "after" && <small>after the call</small>}
             </li>
           ))}
@@ -544,13 +690,17 @@ export function useVoiceTyping(bot: string, add: (text: string) => void) {
     if (!on) return;
     let gone = false;
     listen(bot, {
-      level: (x) => button.current?.style.setProperty("--level", x.toFixed(2)),
+      level: (x) => meter(button.current, x),
       hearing: () => {},
       writing: () => {},
       text: (words) => {
         if (words) write.current(words);
       },
       problem: fail,
+      lost: () => {
+        fail("The microphone was disconnected.");
+        set(false);
+      },
     }).then(
       (opened) => {
         if (gone) opened.close();

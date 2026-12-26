@@ -12,10 +12,11 @@ import {
 import { userInfo } from "node:os";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { conversation, PlanError } from "./claude.ts";
+import { conversation } from "./claude.ts";
+import { ReplyError } from "./endings.ts";
 import { Catalog, CatalogError } from "./providers.ts";
 import { root } from "./workspace.ts";
-import type { Message, Usage } from "./inference.ts";
+import { replyTime, type Message, type Usage } from "./inference.ts";
 
 // Until 2026-12-23 a ChatGPT plan was reached through OpenAI's own Codex, with
 // a login in the keychain. New sign-ins go to ChatGPT itself. An earlier one is
@@ -175,20 +176,31 @@ async function* rows(stream: NodeJS.ReadableStream) {
       yield JSON.parse(line);
     } catch {}
 }
-function problem(info: unknown) {
+// Some of its reasons come with details, as the only key of an object.
+function problem(why?: unknown) {
+  const info = why && typeof why === "object" ? Object.keys(why)[0] : why;
   if (info === "usageLimitExceeded" || info === "rateLimitExceeded")
-    return new PlanError(
-      "You’ve reached your ChatGPT plan’s limit. Try again later. This message was not retried.",
+    return new ReplyError(
+      "limit",
+      "You’ve reached your ChatGPT plan’s limit. Try again later.",
     );
   if (info === "unauthorized")
-    return new PlanError(
+    return new ReplyError(
+      "signin",
       "ChatGPT didn’t accept the sign-in. Sign in again in Settings, under Accounts, then resend.",
     );
   if (info === "modelNotFound")
-    return new PlanError(
+    return new ReplyError(
+      "model",
       "Your ChatGPT plan doesn’t offer this model. Choose another from the model menu.",
     );
-  return Error("ChatGPT turn failed");
+  return new ReplyError(
+    /^(?:serverOverloaded|internalServerError|httpConnectionFailed|responseStream(?:ConnectionFailed|Disconnected)|responseTooManyFailedAttempts)$/.test(
+      String(info),
+    )
+      ? "busy"
+      : "unknown",
+  );
 }
 export async function codexTurn(
   model: string,
@@ -198,11 +210,13 @@ export async function codexTurn(
 ) {
   const name = await account();
   if (!name || signal.aborted)
-    throw new PlanError(
+    throw new ReplyError(
+      "signin",
       "ChatGPT is signed out. Sign in again in Settings, under Accounts.",
     );
   const { system, prompt } = conversation(messages);
-  const { child, send } = serve(name, signal, 300000);
+  const late = AbortSignal.timeout(replyTime);
+  const { child, send } = serve(name, AbortSignal.any([signal, late]));
   let text = "",
     aside = "",
     usage: Usage | undefined;
@@ -214,7 +228,7 @@ export async function codexTurn(
       // Nothing here needs permission, so whatever asks is turned down.
       if (method && row.id !== undefined)
         send({ id: row.id, error: { code: -32601, message: "Unavailable" } });
-      else if (row.id !== undefined && row.error) throw problem(undefined);
+      else if (row.id !== undefined && row.error) throw problem();
       else if (row.id === 1) {
         send({ method: "initialized" });
         send({
@@ -268,11 +282,11 @@ export async function codexTurn(
         if (params.turn.status !== "completed")
           throw problem(params.turn.error?.codexErrorInfo);
         if (!text.trim() && aside.trim()) write((text = aside));
-        if (!text.trim()) throw problem(undefined);
+        if (!text.trim()) throw problem();
         return usage;
       }
     }
-    throw problem(undefined);
+    throw late.aborted ? new ReplyError("time") : problem();
   } finally {
     child.stdin.end();
     child.kill();

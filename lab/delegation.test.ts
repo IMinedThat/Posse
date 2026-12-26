@@ -65,6 +65,33 @@ test("discussion, examples and negated instructions stay ordinary chat", () => {
   ])
     assert.ok(parse(t) && "error" in parse(t)!, t);
 });
+test("a bot that writes emails hears about people who aren’t bots", () => {
+  const asked = (text: string, mails: boolean) =>
+    delegation(text, "main", bots, mails);
+  // Nobody is named here at all, whatever the bot can do.
+  for (const mails of [false, true])
+    for (const text of [
+      "Write to Ana and to Leo",
+      "Write to Ana and then to Leo",
+      "Draft to Leo and then write to Ana",
+      "Write an email to Ana and one to Leo",
+    ])
+      assert.equal(asked(text, mails), undefined, text);
+  for (const text of [
+    "Ask Ana to send me the invoice",
+    "Can you tell Ana Ruiz to come at eight?",
+    "Get Ana to call me",
+  ]) {
+    assert.equal(asked(text, true), undefined, text);
+    assert.ok("error" in asked(text, false)!, text);
+  }
+  // Bots still get their work, and a plain hand-over still needs a bot.
+  assert.deepEqual(asked("Ask Scout to write to Ana", true), {
+    steps: [{ bot: "scout", text: "write to Ana", after: [] }],
+  });
+  for (const text of ["@Ana help", "Delegate the invoice to Ana"])
+    assert.ok("error" in asked(text, true)!, text);
+});
 test("choose specialists for parallel work, then wait for both", () => {
   const team = [
     ...bots.slice(0, 3),
@@ -102,6 +129,7 @@ test("automatic routing skips private requests, quoted text and cloud coordinato
     "Compare names then write a confidential brief",
     "Compare https://example.com and write a summary",
     "Review my notes then write the reply yourself",
+    "Compare flights then write an email to Ana",
   ])
     assert.equal(delegation(text, "main", team), undefined);
   assert.equal(

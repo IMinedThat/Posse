@@ -18,9 +18,11 @@ export class Sentences {
     this.hearing = false;
   }
   // Returns a finished sentence once the speaker has paused.
-  push(samples: Float32Array): Float32Array | undefined {
+  push(
+    samples: Float32Array,
+    level = loudness(samples),
+  ): Float32Array | undefined {
     const seconds = samples.length / this.rate;
-    const level = loudness(samples);
     const speech = level > Math.max(0.011, this.floor * 3);
     if (!speech) this.floor += (level - this.floor) * 0.05;
     this.kept.push(samples);
@@ -70,7 +72,7 @@ export class Sentences {
 }
 export function loudness(samples: Float32Array) {
   let sum = 0;
-  for (const x of samples) sum += x * x;
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
   return Math.sqrt(sum / samples.length);
 }
 
@@ -235,6 +237,8 @@ export async function listen(
     // Whether these words, heard during a reply, came from the person.
     over?: (value: string, finished: boolean) => boolean;
     problem: (message: string) => void;
+    // The microphone went away, so nothing more will be heard.
+    lost: () => void;
   },
 ): Promise<Ear> {
   let stream: MediaStream;
@@ -308,7 +312,8 @@ export async function listen(
     if (mode === "closed") return;
     // The browser reuses this buffer.
     const samples = event.inputBuffer.getChannelData(0).slice();
-    const audio = sentences.push(samples);
+    const level = loudness(samples);
+    const audio = sentences.push(samples, level);
     if (mode === "guarded") {
       unchecked = sentences.hearing ? unchecked + samples.length : 0;
       if (audio) void check(audio, true);
@@ -316,15 +321,15 @@ export async function listen(
         void check(sentences.heard(), false);
       return;
     }
-    on.level(Math.min(1, loudness(samples) * 5));
+    on.level(Math.min(1, level * 5));
     if (sentences.hearing !== hearing) on.hearing((hearing = !hearing));
-    void done(audio);
+    if (audio) void done(audio);
   };
   source.connect(tap);
   // Safari only runs a processor that leads somewhere. Its output is silent.
   tap.connect(context.destination);
   stream.getAudioTracks()[0].onended = () => {
-    if (!closed) on.problem("The microphone was disconnected.");
+    if (!closed) on.lost();
   };
   return {
     mode(value) {

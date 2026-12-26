@@ -365,3 +365,77 @@ test("a review separates unanswered speech, missed requests and existing jobs", 
     /^The call cut off\.\n\nI couldn’t finish the itinerary/,
   );
 });
+
+test("checking the line is never owed, and an unanswered last question is", () => {
+  for (const value of [
+    "Hello?",
+    "Hello? Are you still there?",
+    "Can you hear me?",
+    "Sorry, did you hear that?",
+    "Is this on?",
+    "Did it cut out?",
+  ])
+    assert.equal(rules.checksLine(value), true, value);
+  for (const value of [
+    "Hello, where is Madrid?",
+    "Are you there tomorrow at five?",
+    "Can you hear me out on the budget?",
+    "Is this on sale?",
+    "Hello? Write a packing list.",
+  ])
+    assert.equal(rules.checksLine(value), false, value);
+  const person = (value: string, handled = false) => ({
+    speaker: "person",
+    value,
+    handled,
+  });
+  const bot = { speaker: "bot", value: "I lost my train.", handled: true };
+  assert.deepEqual(rules.followUps([person("Hello? Are you there?")], []), {
+    tasks: [],
+    missed: [],
+  });
+  const question = "Where is Madrid?";
+  assert.deepEqual(rules.followUps([person(question), bot], []), {
+    tasks: [],
+    missed: [question],
+  });
+  // Answered after all, or left behind for other things to talk about.
+  for (const lines of [
+    [person(question, true), bot],
+    [person(question), bot, person("Never mind, thanks.", true), bot],
+  ])
+    assert.deepEqual(rules.followUps(lines, []), { tasks: [], missed: [] });
+});
+test("any request gets a name, and can be called off", () => {
+  for (const [text, name] of [
+    ["When does the next train to Rome leave?", "answer"],
+    ["Check the calendar for Friday.", "answer"],
+    ["Write a packing list for Lisbon.", "packing list for Lisbon"],
+    ["Post in the team channel that Sam is late.", rules.errand],
+  ])
+    assert.equal(rules.calledIt(text), name, text);
+  for (const text of [
+    "Never mind that.",
+    "Actually, cancel it.",
+    "Stop looking.",
+    "Forget about it.",
+  ])
+    assert(rules.callsOff(text, true), text);
+  assert(rules.callsOff("Cancel that.", false));
+  // Later on, a bare “never mind” is about the talk.
+  assert(!rules.callsOff("Never mind.", false));
+  for (const text of ["No.", "I forget things a lot.", "Don't you think so?"])
+    assert(!rules.callsOff(text, true), text);
+});
+test("only a call with something in it is worth going over", () => {
+  assert(
+    !rules.saidMuch(["Hello? Are you still there?", "How's it going?", "Bye!"]),
+  );
+  assert(
+    rules.saidMuch([
+      "I'm thinking about moving to Lisbon.",
+      "The rent there worries me a bit.",
+      "Maybe I'll wait until spring then.",
+    ]),
+  );
+});

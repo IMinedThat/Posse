@@ -5,10 +5,11 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { keepPlace, lastPlace, type Place } from "./reopen.ts";
 
-// The line being read, kept as text rather than a scroll offset so it survives
-// a new wrap, a remount and a bot switch. `top` is where it sat in the pane.
-type Place = { turn: string; offset: number; top: number };
+// The line being read is kept as text rather than a scroll offset so it
+// survives a new wrap, a remount, a bot switch and a restart. `top` is where it
+// sat in the pane.
 
 function locate(place: Place) {
   const turn = document.getElementById(place.turn);
@@ -67,16 +68,19 @@ function read(pane: HTMLElement): Place | undefined {
 function restore(pane: HTMLElement, place: Place) {
   const target = locate(place);
   if (!target) return false;
-  pane.scrollTop +=
+  const off =
     target.getBoundingClientRect().top -
     pane.getBoundingClientRect().top -
     place.top;
+  // Setting the same position again would end a swipe that is still going.
+  if (Math.abs(off) >= 0.5) pane.scrollTop += off;
   return true;
 }
 
 const sizeOf = (box: HTMLElement) => box.scrollHeight + "/" + box.clientHeight;
 // What can scroll the thread by hand. Pressing Send or opening a card can't.
 const inputs = ["wheel", "touchmove", "pointerdown", "keydown"];
+const releases = ["pointerup", "pointercancel", "blur"];
 const scrolls = (e: Event, box: HTMLElement) =>
   e instanceof KeyboardEvent
     ? /^(Page|Home|End|Arrow| )/.test(e.key) &&
@@ -94,11 +98,38 @@ const scrolls = (e: Event, box: HTMLElement) =>
 export function useReading(
   end: RefObject<HTMLDivElement | null>,
   key: string,
-  { group, hold }: { group: boolean; hold: boolean },
+  {
+    group,
+    hold,
+    scope = "",
+    ready = true,
+  }: {
+    group: boolean;
+    hold: boolean;
+    // Names this workspace, once it is known. Lines are kept under it.
+    scope?: string;
+    // Everything that was said before is here, so what is missing is gone.
+    ready?: boolean;
+  },
 ) {
   const places = useRef(new Map<string, Place>());
+  function mark(chat: string, place?: Place) {
+    if (place) places.current.set(chat, place);
+    else places.current.delete(chat);
+    if (scope && chat) keepPlace(scope + chat, place);
+  }
+  // Known before the first paint, so the message being read is in the pane.
+  const recalled = useRef(new Set<string>());
+  if (scope && key && !recalled.current.has(key)) {
+    recalled.current.add(key);
+    const place = lastPlace(scope + key);
+    if (place && !places.current.has(key)) places.current.set(key, place);
+  }
+  const shown = useRef(key);
+  shown.current = key;
   // Waiting for messages before returning to a saved line.
   const settling = useRef(false);
+  const giveUp = useRef<() => void>(undefined);
   const held = useRef(hold);
   held.current = hold;
   const [reading, stay] = useState(false);
@@ -113,6 +144,8 @@ export function useReading(
   // The thread's size at that moment, and when the reader last scrolled it.
   const size = useRef("");
   const touched = useRef(-Infinity);
+  // The scrollbar is still being dragged.
+  const dragging = useRef(false);
   function move(box: HTMLElement, saved?: Place) {
     if (saved) {
       if (!restore(box, saved)) return false;
@@ -127,26 +160,32 @@ export function useReading(
     stay(!!saved);
     if (!saved || group || !box) return;
     settling.current = true;
-    let timer = 0;
     // Messages arrive from the stream after the pane mounts.
     const observer = new MutationObserver(place);
     function stop() {
       observer.disconnect();
-      clearTimeout(timer);
       settling.current = false;
+      giveUp.current = undefined;
     }
     function place() {
       if (move(box!, saved!)) stop();
     }
     observer.observe(box, { childList: true, subtree: true });
-    timer = window.setTimeout(() => {
+    giveUp.current = () => {
       stop();
-      places.current.delete(key);
+      mark(key);
       stay(false);
-    }, 4500);
+    };
     place();
     return stop;
   }, [key, group]);
+  // The message can be gone, for example after the chat was cleared. A slow
+  // start alone never loses the line.
+  useEffect(() => {
+    if (!ready || group) return;
+    const timer = setTimeout(() => giveUp.current?.(), 1500);
+    return () => clearTimeout(timer);
+  }, [key, group, ready]);
   // Streamed text, late formatting, cards, pane and window sizes all reflow
   // the thread. Handle them in one place, before the next paint.
   useLayoutEffect(() => {
@@ -165,11 +204,19 @@ export function useReading(
     sizes.observe(box);
     watch();
     const touch = (e: Event) => {
-      if (scrolls(e, box)) touched.current = performance.now();
+      if (!scrolls(e, box)) return;
+      touched.current = performance.now();
+      dragging.current = e.type === "pointerdown";
+    };
+    const release = () => {
+      if (dragging.current) touched.current = performance.now();
+      dragging.current = false;
     };
     for (const x of inputs) addEventListener(x, touch, { passive: true });
+    for (const x of releases) addEventListener(x, release, { passive: true });
     return () => {
       for (const x of inputs) removeEventListener(x, touch);
+      for (const x of releases) removeEventListener(x, release);
       added.disconnect();
       sizes.disconnect();
     };
@@ -198,6 +245,7 @@ export function useReading(
         !held.current &&
         !places.current.has(key) &&
         sizeOf(box) !== size.current &&
+        !dragging.current &&
         performance.now() - touched.current > 1000
       )
         return;
@@ -207,16 +255,19 @@ export function useReading(
         box.scrollHeight - scrollTop - box.clientHeight > (up ? 4 : 70)
           ? read(box)
           : undefined;
-      if (place) places.current.set(key, place);
-      else {
-        places.current.delete(key);
+      mark(key, place);
+      if (!place) {
         if (origin === key) leave(undefined);
       }
       stay(!!place);
       return !!place;
     },
     latest() {
-      places.current.delete(key);
+      mark(key);
+      // A message can be accepted after its chat was left. The one that is
+      // open now keeps its place.
+      if (shown.current !== key) return;
+      giveUp.current?.();
       leave(undefined);
       stay(false);
       const box = end.current?.parentElement;
@@ -225,7 +276,7 @@ export function useReading(
     forget: () => leave(undefined),
     // Keep the current line before a result or pin moves the reader.
     depart(target: string) {
-      if (target !== key) places.current.delete(target);
+      if (target !== key) mark(target);
       if (!origin) before.current = places.current.get(key);
       leave(origin ?? key);
       if (target !== key) return;
@@ -238,10 +289,10 @@ export function useReading(
       const box = end.current?.parentElement;
       leave(undefined);
       if (before.current && box) {
-        places.current.set(key, before.current);
+        mark(key, before.current);
         move(box, before.current);
       } else {
-        places.current.delete(key);
+        mark(key);
         stay(false);
       }
     },

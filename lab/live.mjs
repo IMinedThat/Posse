@@ -20,11 +20,28 @@ const path = ".lab/test-" + testRun + "/";
 const firstRun = process.argv.includes("--first-run");
 const managerTest = process.argv.includes("--manager");
 const standIn = managerTest || process.argv.includes("--library");
-const onPlan = process.argv.includes("--plans");
+const passing = process.argv.includes("--handoffs");
+const onPlan = passing || process.argv.includes("--plans");
 const pretend = process.argv.includes("--computer-use");
 const launch = process.argv.includes("--launch");
 const assisting = process.argv.includes("--assistant");
-const managed = launch || assisting || process.argv.includes("--managed-apps");
+const ending = ["outcomes", "endings", "steps"].find((name) =>
+  process.argv.includes("--" + name),
+);
+const mailing = [
+  "emails",
+  "first-email",
+  "email-editing",
+  "email-outcomes",
+  "email-review",
+  "email-rules",
+].find((name) => process.argv.includes("--" + name));
+const managed =
+  launch ||
+  assisting ||
+  ending ||
+  mailing ||
+  process.argv.includes("--managed-apps");
 // A computer without a model of its own, as nearly everyone's is.
 const noLocal = process.argv.includes("--no-local");
 const fixture = standIn
@@ -54,6 +71,9 @@ async function start(newInstall = firstRun || noLocal, extra = {}) {
         ...fixture?.env,
         POSSE_RECOVER: process.argv.includes("--personal") ? "1" : "0",
         TEST_WORKSPACE: "1",
+        ...(process.argv.includes("--reply-limit") && {
+          TEST_REPLY_LIMIT: "1",
+        }),
         ...(noLocal && { TEST_NO_LOCAL: "1" }),
         ...extra,
         TEST_FIRST_RUN: newInstall ? "1" : "0",
@@ -113,8 +133,16 @@ try {
       (await import("./stream-recovery.mjs")).interruptFirstStream,
     );
   await page.goto(pathToFileURL(path + "open.html").href);
-  const click = (name) =>
-    page.getByRole("button", { name, exact: true }).last().click();
+  const click = async (name) => {
+    // Settings is in the menu behind the person's own row.
+    const account = page.locator('.account-link[aria-haspopup="menu"]');
+    if (name === "Settings" && (await account.count())) {
+      await account.click();
+      await page.getByRole("menuitem", { name, exact: true }).click();
+      return;
+    }
+    await page.getByRole("button", { name, exact: true }).last().click();
+  };
   const wait = (text) => page.getByText(text, { exact: true }).last().waitFor();
   const send = async (text) => {
     await page.getByLabel("Message Chief of Staff").fill(text);
@@ -278,6 +306,10 @@ try {
       token: fixture?.token ?? randomUUID(),
       live: !managerTest,
     });
+  else if (passing)
+    await (
+      await import("./handoffs.mjs")
+    ).handoffs({ page, request, path, origin, fixture, start, stop });
   else if (onPlan)
     await (
       await import("./plans.mjs")
@@ -345,15 +377,49 @@ try {
     await (
       await import("./assistant.mjs")
     ).assistant({ page, click, request, path, fixture, start, stop });
+  else if (process.argv.includes("--counts-timing"))
+    await (
+      await import("./outcomes.mjs")
+    ).countsTiming({ page, request, path });
+  else if (ending)
+    await (
+      await import("./outcomes.mjs")
+    )
+      [ending]({ page, click, request, path, fixture, start, stop, crash })
+      .catch(async (error) => {
+        await page.screenshot({ path: ".lab/outcomes-failed.png" });
+        throw error;
+      });
+  else if (mailing)
+    await (
+      await import(
+        mailing === "email-rules"
+          ? "./mail-permissions.mjs"
+          : mailing === "email-outcomes"
+            ? "./email-outcomes.mjs"
+            : mailing === "email-editing"
+              ? "./email-editing.mjs"
+              : mailing === "email-review"
+                ? "./email-review.mjs"
+                : "./emails.mjs"
+      )
+    )
+      [mailing]({ page, request, path, origin, fixture, start, stop })
+      .catch(async (error) => {
+        await page.screenshot({ path: ".lab/emails-failed.png" });
+        throw error;
+      });
   else if (managed)
     await (
       await import("./managed-apps.mjs")
     )
-      .managedApps({ page, click, request, path, fixture })
+      .managedApps({ page, request, path, fixture, start, stop })
       .catch(async (error) => {
         await page.screenshot({ path: ".lab/managed-apps-failed.png" });
         throw error;
       });
+  else if (process.argv.includes("--switching"))
+    await (await import("./switching.mjs")).switching({ page, request, path });
   else if (process.argv.includes("--reliability"))
     await (
       await import("./reliability.mjs")
@@ -488,7 +554,7 @@ try {
     await page
       .locator(".turn")
       .filter({ hasText: body.text })
-      .getByText("Interrupted by restart. Review before resending.")
+      .getByText("Posse closed before this was finished.")
       .waitFor();
     assert.equal((await request("/saved", body)).status, 409);
     await page.reload();

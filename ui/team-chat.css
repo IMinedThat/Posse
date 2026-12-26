@@ -1,0 +1,278 @@
+/* One bot wrote to another: a quiet line in the middle of the chat. */
+.handoff {
+  align-self: center;
+  max-width: 100%;
+  min-width: 0;
+}
+[data-live] .direct .turn > .mine + .handoff {
+  margin-top: 12px;
+}
+[data-live] .handoff > button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+[data-live] .handoff > button:hover {
+  background: color-mix(in srgb, var(--ink, #eee) 6%, transparent);
+}
+.handoff > button > span {
+  flex: none;
+}
+.handoff > button > b {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--name-dark, var(--ink-soft));
+}
+:root[data-appearance="light"] :is(.handoff > button > b, .team-chat-who > b) {
+  color: var(--name-light, var(--ink));
+}
+.handoff .face,
+.team-chat-note .face {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+/* The words beside it already say so. */
+.handoff .signal,
+.team-chat .signal {
+  display: none;
+}
+.handoff:is([data-status="failed"], [data-status="interrupted"])
+  .handoff-state {
+  color: var(--review-text);
+}
+
+/* Their conversation lies over the chat it belongs to. */
+.team-chat {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  background: var(--canvas);
+}
+.team-chat-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  min-height: 60px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+.team-chat-bar > div {
+  flex: 1;
+  min-width: 0;
+}
+.team-chat-bar h2 {
+  display: flex;
+  gap: 0.3em;
+  margin: 0;
+  font-size: 14px;
+  line-height: 19px;
+  font-weight: 550;
+}
+/* A long name gives way, and never the other bot's. */
+.team-chat-bar h2 > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.team-chat-bar h2 > i {
+  flex: none;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--muted);
+}
+.team-chat-bar small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.team-chat-back,
+.team-chat-close {
+  flex: none;
+  justify-content: center;
+  height: 36px;
+  color: var(--ink-soft);
+  background: var(--paper);
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+}
+.team-chat-back {
+  width: 36px;
+  padding: 0;
+}
+.team-chat-close {
+  padding: 0 14px;
+  font-size: 13px;
+  font-weight: 550;
+}
+:is(.team-chat-back, .team-chat-close):hover {
+  background: var(--selected, #333);
+}
+.team-chat-faces {
+  display: flex;
+  flex: none;
+}
+.team-chat-faces .face {
+  width: 32px;
+  height: 32px;
+}
+.team-chat-faces .face + .face {
+  margin-left: -9px;
+  border-radius: 50%;
+  background: var(--canvas);
+  box-shadow: 0 0 0 2px var(--canvas);
+}
+.team-chat-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px max(16px, calc((100% - var(--thread-width, 940px)) / 2)) 24px;
+  font-size: 15px;
+  line-height: 1.48;
+}
+.team-chat-messages:focus-visible {
+  outline: 2px solid var(--ink, #fff);
+  outline-offset: -2px;
+}
+[data-live][data-size="Small"] .team-chat-messages {
+  font-size: 13px;
+}
+[data-live][data-size="Large"] .team-chat-messages {
+  font-size: 17px;
+}
+.team-chat-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  max-width: min(86%, 640px);
+}
+.team-chat-message[data-first]:not(:first-child) {
+  margin-top: 14px;
+}
+.team-chat-message[data-side="source"] {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+.team-chat-who {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  font-size: 13px;
+  line-height: 18px;
+}
+[data-side="source"] .team-chat-who {
+  flex-direction: row-reverse;
+}
+.team-chat-who .face {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.team-chat-who > b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  color: var(--name-dark, var(--ink-soft));
+}
+.team-chat-who time {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.team-chat-message .reply {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 19px;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 0.5px var(--rim);
+  overflow-wrap: anywhere;
+}
+.team-chat-message p.reply {
+  white-space: pre-wrap;
+}
+.team-chat-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: center;
+  justify-content: center;
+  gap: 8px;
+  max-width: 100%;
+  margin: 18px 0 0;
+  padding: 0;
+  background: none;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+.team-chat-note button {
+  padding: 5px 12px;
+  border-radius: 20px;
+  color: var(--ink-soft);
+  background: var(--paper);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .team-chat {
+    animation: reveal 0.16s ease-out;
+  }
+}
+@media (max-width: 640px) {
+  .team-chat-bar {
+    min-height: 68px;
+    padding-inline: 16px;
+    gap: 8px;
+  }
+  .team-chat-back,
+  .team-chat-close {
+    height: 44px;
+    border-radius: 22px;
+  }
+  .team-chat-back {
+    width: 44px;
+  }
+  .team-chat-faces .face {
+    width: 28px;
+    height: 28px;
+  }
+  /* The names of both don't fit beside each other. */
+  .team-chat-bar h2 {
+    display: block;
+    line-height: 17px;
+    font-size: 13.5px;
+  }
+  .team-chat-bar h2 > span {
+    display: block;
+  }
+  .team-chat-bar h2 > i {
+    display: none;
+  }
+  .team-chat-messages {
+    font-size: 17px;
+    line-height: 24px;
+  }
+  [data-live] .handoff > button {
+    min-height: 44px;
+  }
+}

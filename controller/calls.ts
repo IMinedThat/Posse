@@ -5,9 +5,21 @@ import { nextWall, propose, type Proposal } from "./actions.ts";
 import { preferences } from "./bots.ts";
 import * as rules from "./call-rules.ts";
 import { whereabouts } from "./briefing.ts";
+import {
+  handoffs,
+  kindOf,
+  needsOk,
+  recap,
+  recapPrompt,
+  type Next,
+} from "./call-handoffs.ts";
+import type { Wish } from "./call-mail.ts";
+import { callRoute } from "./call-route.ts";
 import { pool, transaction } from "./database.ts";
 import { delegation, delegationLead } from "./delegation.ts";
 import { manage, plain } from "./routines.ts";
+import { namesMail } from "./app-actions.ts";
+import { requestsMail } from "./mail-request.ts";
 import { included, onPlan } from "./providers.ts";
 import { cool, prepare, reply, talkModel, type Talker } from "./talk.ts";
 import { teamAction } from "./team.ts";
@@ -26,10 +38,15 @@ type Deps = {
   enqueue: Enqueue;
   enqueueTeam: Parameters<typeof teamAction>[2];
   interrupt: (id: string) => void;
+  // Ends a reply in the chat the way Stop does there.
+  stop?: (bot: string, id: string) => Promise<number>;
 };
 type Asking = (
   | { kind: "schedule"; proposal: Proposal; source: string }
   | { kind: "memory"; note: string; revision: number }
+  // Something for the chat that still lacks a detail, or that the bot asked
+  // about there. See call-handoffs.ts.
+  | { kind: "handoff"; task: string; wish: Wish; label?: string }
 ) & {
   // The talk went on, so a later yes is about something else.
   moved?: boolean;
@@ -43,6 +60,13 @@ type Job = {
   posted: boolean;
   told: boolean;
   aloud: boolean;
+  // It is done in the chat, and is one of these.
+  handoff: string | null;
+  // What came of it waits there for the person.
+  waits: boolean;
+  // The question on screen it told them about.
+  asked: string | null;
+  created: Date;
 };
 type Reply = {
   text: string;
@@ -55,10 +79,19 @@ const uuid = (s: unknown): s is string =>
   /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(s);
 const jobsOf = async (call: string, c: { query: PoolClient["query"] } = pool) =>
   (
-    await c.query("SELECT * FROM call_jobs WHERE call=$1 ORDER BY created", [
-      call,
-    ])
+    await c.query(
+      "SELECT j.*,EXISTS(SELECT FROM drafts d WHERE d.run=j.id AND d.state='open') AS waits FROM call_jobs j WHERE call=$1 AND handoff IS DISTINCT FROM $2 ORDER BY created",
+      [call, recap],
+    )
   ).rows as Job[];
+// Work that can't go on without a yes on screen, and what it is about.
+async function held(jobs: Job[]) {
+  for (const job of jobs)
+    if (job.handoff && job.state === "working") {
+      const step = await needsOk(job.id);
+      if (step) return { job, step };
+    }
+}
 async function write(
   call: string,
   speaker: "person" | "bot",
@@ -94,6 +127,11 @@ export async function calls(
   deps: Deps,
 ): Promise<{ status: number; body?: unknown }> {
   const { op, call, text } = input;
+  // Asked before the microphone opens, so there is no call yet.
+  if (op === "route") {
+    const owner = await speaker(bot);
+    return owner ? { status: 200, body: callRoute(owner) } : { status: 404 };
+  }
   if (!uuid(call)) return { status: 400 };
   if (op === "read") {
     const found = await pool.query(
@@ -110,7 +148,7 @@ export async function calls(
   if (op === "start") {
     const owner = await speaker(bot);
     if (!owner) return { status: 404 };
-    if (!talkModel() && !onPlan(owner.auth)) return { status: 409 };
+    if (!callRoute(owner).ready) return { status: 409 };
     // Only one call at a time. An older one was left behind by its window.
     for (const old of (
       await pool.query("SELECT id FROM calls WHERE ended IS NULL")
@@ -150,19 +188,23 @@ export async function calls(
     await finish(call, input.cut === true);
     return { status: 200 };
   }
-  if (op === "state")
+  if (op === "state") {
+    const jobs = await jobsOf(call);
+    const now = await held(jobs);
     return {
       status: 200,
       body: {
-        jobs: (await jobsOf(call)).map(
-          ({ id, prompt, label, state, told }) => ({
-            id,
-            prompt,
-            label,
-            state,
-            told,
-          }),
-        ),
+        jobs: jobs.map(({ id, prompt, label, state, told, waits, asked }) => ({
+          id,
+          prompt,
+          label,
+          state,
+          told,
+          waits,
+          // It needs a yes in the chat, and whether that is still to be said.
+          asks: now?.job.id === id,
+          news: now?.job.id === id && now.step.ask !== asked,
+        })),
         lines: (
           await pool.query(
             "SELECT seq::int,speaker,value FROM call_lines WHERE call=$1 ORDER BY seq",
@@ -171,6 +213,7 @@ export async function calls(
         ).rows,
       },
     };
+  }
   // The person talked over an answer, so keep only what was heard.
   if (op === "cut") {
     const { line, job } = input;
@@ -188,9 +231,10 @@ export async function calls(
           "DELETE FROM call_lines WHERE call=$1 AND seq=$2 AND speaker='bot'",
           [call, line],
         );
-        // A yes can't belong to a question nobody heard.
+        // A yes can't belong to a question nobody heard. What an email should say
+        // needs no yes, and people often go on before they are asked.
         await c.query(
-          "UPDATE calls SET asking=NULL WHERE id=$1 AND NOT EXISTS(SELECT FROM call_lines WHERE call=$1 AND speaker='bot' AND seq>$2)",
+          "UPDATE calls SET asking=NULL WHERE id=$1 AND asking->>'kind'<>'handoff' AND NOT EXISTS(SELECT FROM call_lines WHERE call=$1 AND speaker='bot' AND seq>$2)",
           [call, line],
         );
       }
@@ -215,6 +259,24 @@ export async function calls(
   }
   // News is read out once, when nobody is talking.
   if (op === "news") {
+    // Work that stands still comes first.
+    const now = await held(await jobsOf(call));
+    if (
+      now &&
+      (
+        await pool.query(
+          "UPDATE call_jobs SET asked=$2 WHERE id=$1 AND asked IS DISTINCT FROM $2",
+          [now.job.id, now.step.ask],
+        )
+      ).rowCount
+    ) {
+      const { title, service } = now.step;
+      const said = `I need your OK first: ${title}${service ? " in " + service.replace(" · ", ", ") : ""}. It’s waiting in the chat.`;
+      return {
+        status: 200,
+        body: { text: said, line: await write(call, "bot", said) },
+      };
+    }
     const job = (
       await pool.query(
         "UPDATE call_jobs SET told=true WHERE id=(SELECT id FROM call_jobs WHERE call=$1 AND NOT told AND state IN ('done','failed') ORDER BY created LIMIT 1) AND NOT told RETURNING *",
@@ -222,12 +284,15 @@ export async function calls(
       )
     ).rows[0] as Job | undefined;
     if (!job) return { status: 200, body: {} };
-    const said =
-      job.state === "failed"
+    const said = job.handoff
+      ? await handedNews(job)
+      : job.state === "failed"
         ? "I couldn’t finish this: " + job.label + ". Try asking me again."
         : job.posted
           ? rules.finished(job.label, true)
           : rules.sayable(await resultOf(job.id));
+    // A newer one already took its place, so there is nothing to tell.
+    if (!said) return { status: 200, body: {} };
     return {
       status: 200,
       body: { text: said, line: await write(call, "bot", said), job: job.id },
@@ -276,7 +341,145 @@ async function answer(
       call,
       value && JSON.stringify(value),
     ]);
-  if (asking && !asking.moved) {
+  const jobs = await jobsOf(call);
+  const owner = await speaker(bot);
+  const add = async (
+    prompt: string,
+    label: string,
+    state: "after" | "waiting",
+    { aloud = false, handoff }: { aloud?: boolean; handoff?: string } = {},
+  ) =>
+    pool.query(
+      "INSERT INTO call_jobs(id,call,prompt,label,state,generation,revision,aloud,handoff,posted) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::text,$9::text IS NOT NULL)",
+      [
+        randomUUID(),
+        call,
+        prompt,
+        label,
+        state,
+        owner.generation,
+        owner.identity_revision,
+        aloud,
+        handoff ?? null,
+      ],
+    );
+  const waiting = jobs.filter((j) => ["waiting", "working"].includes(j.state));
+  const plan = onPlan(owner.auth);
+  // Any other work. On a plan the bot does it in its own chat, with everything it
+  // can use there. Otherwise it is done beside the call, from the words alone.
+  const start = async (
+    request: string,
+    label: string,
+    text: string,
+    { aloud = false, later = false } = {},
+  ): Promise<Reply> => {
+    const prompt = plainly(request);
+    if (
+      jobs.some(
+        (j) =>
+          j.handoff === "task" &&
+          ["after", "waiting", "working"].includes(j.state) &&
+          rules.alike(j.prompt, prompt),
+      )
+    )
+      return { text: "I’m already on that." };
+    if (waiting.length >= 5) return busy;
+    await add(prompt, label, later ? "after" : "waiting", {
+      aloud,
+      handoff: plan ? "task" : undefined,
+    });
+    return { text };
+  };
+  // Asks for what is missing first. Then the bot does it in its own chat, while
+  // the call goes on.
+  const hand = async (
+    task: string,
+    wish: Wish,
+    name?: string,
+  ): Promise<Reply> => {
+    // They answered something the bot asked in the chat.
+    if (task === "task") {
+      await ask(null);
+      return start(
+        wish.parts.join("\n"),
+        name ?? rules.errand,
+        "Okay, one moment.",
+        { aloud: true },
+      );
+    }
+    const kind = handoffs[task];
+    const missing = wish.replies ? undefined : kind.question(wish);
+    if (missing) {
+      await ask({ kind: "handoff", task, wish });
+      return { text: "Sure. " + missing };
+    }
+    const prompt = plainly(wish.parts.join("\n"));
+    const label = name ?? kind.label(wish);
+    const twin = jobs.find(
+      (j) => j.handoff && rules.alike(j.prompt, prompt) && !wish.replies,
+    );
+    if (twin && ["after", "waiting", "working"].includes(twin.state)) {
+      await ask(null);
+      return { text: `I’m already on the ${twin.label}.` };
+    }
+    if (twin?.waits) {
+      await ask(null);
+      return {
+        text: (await kind.outcome(twin.id, twin.label, false)).stands,
+      };
+    }
+    if (waiting.length >= 5) return busy;
+    await ask(null);
+    const state = wish.later ? "after" : "waiting";
+    // Only a plan can put anything on a card. A key would be billed for it, so
+    // it gets the request once, as before, and nothing from the chat.
+    if (!plan) {
+      await add(prompt, label, state);
+      return {
+        text:
+          (wish.later ? "Sure, after we hang up." : "On it.") +
+          " I can’t make an email card without ChatGPT or Claude, so I’ll write it as text in the chat.",
+      };
+    }
+    const no = await kind.refuses(bot);
+    if (no) return { text: no };
+    await add(prompt, label, state, { handoff: task });
+    return {
+      text: wish.later
+        ? `Sure. I’ll do the ${label} after we hang up. It will wait on a card in the chat.`
+        : wish.replies
+          ? `Okay, I’m on the ${label} again.`
+          : `On it. I’ll put the ${label} on a card in the chat, and only you can send it.`,
+    };
+  };
+  // A question about an email that nobody answered is still open when they come
+  // back to it by name.
+  if (
+    asking?.kind === "handoff" &&
+    (!asking.moved || handoffs[asking.task].resumes(said))
+  ) {
+    const kind = handoffs[asking.task];
+    if (rules.checksLine(said))
+      return {
+        text:
+          "I’m here. " +
+          ((!asking.wish.replies && kind.question(asking.wish)) || ""),
+      };
+    if (!asking.wish.replies && kind.pauses(said))
+      return { text: "Take your time. " + (kind.question(asking.wish) ?? "") };
+    const elsewhere =
+      kind.turnsAway(said) ||
+      // It only asked something. They can also change what is there already.
+      (asking.wish.replies && (!!kindOf(said) || !!kind.next(said, false)));
+    const heard = elsewhere ? undefined : kind.hears(asking.wish, said);
+    if (heard === "dropped") {
+      await ask(null);
+      return { text: "Okay, I’ll leave it." };
+    }
+    if (heard) return hand(asking.task, heard, asking.label);
+    // The review after the call still mentions it.
+    await ask({ ...asking, moved: true });
+  } else if (asking && asking.kind !== "handoff" && !asking.moved) {
     if (rules.declines(said) && !/\d|\bmake it\b/i.test(said)) {
       await ask(null);
       return { text: "Okay, I’ll leave it." };
@@ -347,10 +550,48 @@ async function answer(
     await ask({ ...asking, moved: true });
   }
   if (rules.leaves(said)) return { text: "Bye!", end: true };
-  const jobs = await jobsOf(call);
-  if (rules.asksProgress(said) && (jobs.length || !rules.smallTalk(said)))
-    return { text: progress(jobs) };
-  const owner = await speaker(bot);
+  const last = await lastWords(call);
+  // A yes counts on screen, where they can read what it is for.
+  if (/\bI need your OK\b/.test(last) && (await held(jobs))) {
+    if (rules.agrees(said))
+      return {
+        text: "I can’t take that by voice, because words get misheard. Say yes to it in the chat.",
+      };
+    if (rules.declines(said) && !rules.callsOff(said, true))
+      return { text: "Then discard it in the chat, and I won’t do it." };
+  }
+  const wanted = kindOf(said);
+  // The last one of each kind, newest first.
+  for (const handed of jobs
+    .filter(
+      (j, i) =>
+        j.handoff &&
+        j.state !== "cancelled" &&
+        !jobs.some(
+          (x, k) => k > i && x.handoff === j.handoff && x.state !== "cancelled",
+        ),
+    )
+    .reverse()) {
+    const kind = handoffs[handed.handoff!];
+    const next = kind.next(said, kind.mentions(last));
+    // “Write a shorter email” is about the last one. One for somebody, or about
+    // something, is a new one.
+    if (next && !(wanted?.wish.to || wanted?.wish.about)) {
+      const reply = await follow(bot, call, said, next, handed, {
+        ...deps,
+        full: waiting.length >= 5,
+        progress: () => progress(jobs, asking),
+        add: (label, prompt) =>
+          add(plainly(prompt), label, "waiting", { handoff: handed.handoff! }),
+      });
+      if (reply) return reply;
+    }
+  }
+  if (
+    rules.asksProgress(said) &&
+    (jobs.length || asking?.kind === "handoff" || !rules.smallTalk(said))
+  )
+    return { text: await progress(jobs, asking) };
   const note =
     /^(?:please )?remember(?: that)?[ :,]+(?!to |when |how |me )(.{3,500}?)[.!]?$/i.exec(
       said.replace(/^(?:(?:hey|so|and|also|okay|ok)[, ]+)+/i, ""),
@@ -359,38 +600,20 @@ async function answer(
     await ask({ kind: "memory", note, revision: owner.identity_revision });
     return { text: "Should I remember this: " + note + "?" };
   }
-  const plan = propose(rules.clock(said));
-  if (plan) {
+  const reminder = propose(rules.clock(said));
+  if (reminder) {
     if (!included(owner.auth))
       return {
         text: "I can’t set that up while I use an API key, because every run would be billed. You can change that in my settings.",
       };
     await ask({
       kind: "schedule",
-      proposal: { ...plan, zone: plan.zone ?? zone() },
+      proposal: { ...reminder, zone: reminder.zone ?? zone() },
       source: said,
     });
-    return { text: readBack(plan) };
+    return { text: readBack(reminder) };
   }
-  const add = async (
-    prompt: string,
-    label: string,
-    state: "after" | "waiting",
-    aloud = false,
-  ) =>
-    pool.query(
-      "INSERT INTO call_jobs(id,call,prompt,label,state,generation,revision,aloud) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
-      [
-        randomUUID(),
-        call,
-        prompt,
-        label,
-        state,
-        owner.generation,
-        owner.identity_revision,
-        aloud,
-      ],
-    );
+  if (wanted) return hand(wanted.kind, wanted.wish);
   if (delegationLead(said) && included(owner.auth)) {
     const team = delegation(said, bot, await members());
     if (team && "error" in team) return { text: team.error };
@@ -399,6 +622,10 @@ async function answer(
       return { text: "I’ve passed that on. I’ll tell you what comes back." };
     }
   }
+  if (rules.outside(said) && plan)
+    return start(said, rules.errand, "Let me see what I can do.", {
+      aloud: true,
+    });
   if (rules.outside(said))
     return {
       text: "I can’t do that one from here, sorry. I can write something for you, or remind you about it.",
@@ -407,42 +634,47 @@ async function answer(
     said,
     jobs.some((j) => j.state === "done"),
   );
-  if (job) {
-    if (
-      jobs.filter((j) => ["waiting", "working"].includes(j.state)).length >= 5
-    )
-      return {
-        text: "I already have a few things going. Let me finish those first.",
-        handled: false,
-      };
-    await add(job.prompt, job.label, job.later ? "after" : "waiting");
-    return {
-      text: job.later
+  if (job)
+    return start(
+      job.prompt,
+      job.label,
+      job.later
         ? "Sure. I’ll do that after we hang up."
         : ["On it.", "Sure, I’m on it.", "Okay, starting now."][
             jobs.length % 3
           ] + (jobs.length ? "" : " I’ll tell you when it’s ready."),
-    };
-  }
+      { later: job.later },
+    );
   if (rules.afterwards(said))
     return { text: "Sure. I’ll do that in the chat once we hang up." };
-  const waiting = jobs.filter((j) => ["waiting", "working"].includes(j.state));
-  const lookUp = async (question: string, label = "answer") => {
-    if (waiting.length >= 5)
-      return {
-        text: "I already have a few things going. Let me finish those first.",
-        handled: false,
-      };
-    await add(question, label, "waiting", true);
-    return {
-      text: ["Let me check.", "One moment, I’ll look.", "I’ll find out."][
-        jobs.length % 3
-      ],
-    };
+  const lookUp = async (
+    question: string,
+    label = plan ? rules.calledIt(question) : "answer",
+  ) => {
+    // The model noticed that they want an email, however they put it. Their own
+    // words go along, and the bot sees what was said before.
+    const asked = kindOf(question);
+    if (plan && (asked || (namesMail(question) && requestsMail(question))))
+      return hand(asked?.kind ?? "email", {
+        ...asked?.wish,
+        parts: [said],
+        about: true,
+        open: !asked?.wish.to,
+      });
+    return start(
+      question,
+      label,
+      label === rules.errand
+        ? "On it."
+        : ["Let me check.", "One moment, I’ll look.", "I’ll find out."][
+            jobs.length % 3
+          ],
+      { aloud: true },
+    );
   };
   const hidden = rules.live(said);
   if (hidden)
-    return onPlan(owner.auth)
+    return plan
       ? lookUp(
           said,
           hidden === "that live"
@@ -450,7 +682,176 @@ async function answer(
             : hidden.replace(/^(?:the|your|live) /, ""),
         )
       : { text: "I can’t see " + hidden + " from this call, sorry." };
-  return talk(call, said, owner, jobs, lookUp);
+  return talk(call, said, owner, await progress(jobs, asking), lookUp);
+}
+const busy: Reply = {
+  text: "I already have a few things going. Let me finish those first.",
+  handled: false,
+};
+// Never a command such as /file, whatever the recognizer made of it.
+const plainly = (words: string) => words.replace(/^[\s/]+/, "");
+const lastWords = async (call: string) =>
+  ((
+    await pool.query(
+      "SELECT value FROM call_lines WHERE call=$1 AND speaker='bot' ORDER BY seq DESC LIMIT 1",
+      [call],
+    )
+  ).rows[0]?.value ?? "") as string;
+// Something they say about work that was handed to the chat before. What it says
+// back comes from how that work stands right now.
+async function follow(
+  bot: string,
+  call: string,
+  said: string,
+  next: Next,
+  job: Job,
+  {
+    stop,
+    full,
+    progress,
+    add,
+  }: Pick<Deps, "stop"> & {
+    full: boolean;
+    progress: () => Promise<string>;
+    add: (label: string, prompt: string) => Promise<unknown>;
+  },
+): Promise<Reply | undefined> {
+  const kind = handoffs[job.handoff!];
+  const name = job.label;
+  const task = job.handoff === "task";
+  const pending = ["after", "waiting", "working"].includes(job.state);
+  if (next === "sent") return { text: await progress() };
+  const now =
+    job.state === "done"
+      ? await kind.outcome(job.id, name, false)
+      : { stands: "", waits: false, aloud: undefined };
+  if (next === "send")
+    return pending
+      ? {
+          text: `I’m still on the ${name}. I can’t send it by voice. Once it’s on its card, you press Send there.`,
+        }
+      : now.waits
+        ? { text: `I can’t send it by voice. ${now.stands} Press Send there.` }
+        : now.stands
+          ? { text: now.stands }
+          : undefined;
+  if (next === "read")
+    return pending
+      ? { text: `I’m still on the ${name}. I’ll tell you when it’s there.` }
+      : now.aloud
+        ? { text: now.aloud }
+        : now.stands
+          ? { text: now.stands }
+          : undefined;
+  if (next === "drop") {
+    if (!pending)
+      return now.waits
+        ? {
+            text: `The ${name} is on its card in the chat. You can discard it there. It hasn’t been sent.`,
+          }
+        : undefined;
+    // It may have started or finished in this very moment.
+    const { rowCount } = await pool.query(
+      "UPDATE call_jobs SET state='cancelled' WHERE id=$1 AND state IN ('after','waiting')",
+      [job.id],
+    );
+    if (rowCount)
+      return {
+        text: task
+          ? "Okay, I won’t do that."
+          : `Okay, I won’t write the ${name}.`,
+      };
+    if ((await stop?.(bot, job.id)) !== 200)
+      return {
+        text: task
+          ? "I’m too far along with that to stop. Look in the chat for what came of it."
+          : `I’m too far along with the ${name} to stop. It won’t be sent, and you can discard it in the chat.`,
+      };
+    await pool.query(
+      "UPDATE call_jobs SET state='cancelled' WHERE id=$1 AND state='working'",
+      [job.id],
+    );
+    const { waits } = await kind.outcome(job.id, name, false);
+    return {
+      text: waits
+        ? `The ${task ? "email" : name} was already on its card in the chat. You can discard it there. It hasn’t been sent.`
+        : task
+          ? "Okay, I stopped that."
+          : `Okay, I stopped the ${name}.`,
+    };
+  }
+  // Another version. The bot writes it from how the card reads by then.
+  if (job.state === "done" && !now.waits && now.stands)
+    return {
+      text: `${now.stands} So I can’t change that one. Do you want a new email?`,
+    };
+  const label = kind.renames(said) ?? name;
+  if (job.state === "failed") {
+    if (full) return busy;
+    // “Try again” is the same request once more.
+    await add(
+      label,
+      /\bagain\b/i.test(said) ? job.prompt : job.prompt + "\n" + said,
+    );
+    return { text: `Okay, I’ll try the ${label} again.` };
+  }
+  // It hasn't started, so it can still go along.
+  if (job.prompt.split("\n").some((line) => rules.alike(line, said)) && pending)
+    return { text: `I’m already on the ${name}.` };
+  const joined = await pool.query(
+    "UPDATE call_jobs SET prompt=prompt||E'\\n'||$2,label=$3 WHERE id=$1 AND state IN ('after','waiting') AND length(prompt)<8000 RETURNING id",
+    [job.id, said, label],
+  );
+  if (joined.rowCount) return { text: `Okay, that goes into the ${label}.` };
+  if (full) return busy;
+  await add(label, said);
+  return { text: `Sure, I’m changing the ${label}.` };
+}
+// What became of something in the chat, from Posse's own records.
+async function handedNews(job: Job) {
+  if (job.state === "failed") return failedNews(job);
+  const { rowCount } = await pool.query(
+    "SELECT FROM call_jobs WHERE call=$1 AND handoff=$2 AND label=$3 AND state='done' AND created<$4",
+    [job.call, job.handoff, job.label, job.created],
+  );
+  const { news, asks } = await handoffs[job.handoff!].outcome(
+    job.id,
+    job.label,
+    !!rowCount,
+  );
+  // They can answer it right here, and that goes back to the chat.
+  if (asks)
+    await pool.query("UPDATE calls SET asking=$2 WHERE id=$1", [
+      job.call,
+      JSON.stringify({
+        kind: "handoff",
+        task: job.handoff!,
+        label: job.label,
+        wish: { parts: [], replies: true },
+      } satisfies Asking),
+    ]);
+  return news;
+}
+const unfinished = ({ label }: Job) =>
+  label === "answer"
+    ? "I couldn’t find that out."
+    : /^\p{Lu}/u.test(label)
+      ? `I couldn’t finish this: ${label}.`
+      : `I couldn’t finish the ${label}.`;
+async function failedNews(job: Job) {
+  const why = (
+    await pool.query(
+      "SELECT value FROM events WHERE run=$1 AND kind IN ('error','interrupted') ORDER BY seq DESC LIMIT 1",
+      [job.id],
+    )
+  ).rows[0]?.value;
+  // A reply can fail after its card came up.
+  const { news, waits } = await handoffs[job.handoff!].outcome(
+    job.id,
+    job.label,
+    false,
+  );
+  return waits ? news : `${unfinished(job)} ${why ?? "Try asking me again."}`;
 }
 type Owner = Talker & {
   name: string;
@@ -478,8 +879,9 @@ const manner = (owner: Owner) =>
   "\n" +
   "Talk like a person on the phone: one or two short sentences in plain words, never lists or formatting. " +
   (onPlan(owner.auth)
-    ? "You can’t look anything up or write anything while you talk, and you never say you did. " +
-      "When the person needs something looked up, or wants something written or worked out, answer only with LOOKUP: and the full request in one sentence. It is then done in the background and read out when it’s ready. " +
+    ? "You only do the talking. You can’t look anything up, write anything or use an app while you talk, and you never say you did. What they ask for is done in your chat with them while the two of you go on talking. There you can search the web, use the apps they connected, write, plan and set reminders. An email waits on a card there, and only they can send it. A change in an app waits there for their OK. " +
+      "As soon as they want something done, written, checked or looked up, answer only with LOOKUP: and the full request in one sentence, with every name and detail they gave. Ask first only if it can’t be done without knowing more, in one short question. You hear when it is done. " +
+      "After you hang up, you go over the call in the chat, so you can say that something will be there. " +
       "Lines in square brackets are notes for you that nobody said."
     : "You only talk here. Never say you did, checked, found or will do something. If you don’t know, say so.") +
   "\n" +
@@ -490,14 +892,50 @@ const members = async () =>
       "SELECT c.id,b.name,b.auth,b.category,b.role_label,b.auto_team FROM conversations c JOIN bots b ON b.id=c.bot WHERE c.lifecycle='active'",
     )
   ).rows;
-function progress(jobs: Job[]) {
-  const labels = (...states: string[]) =>
-    jobs.filter((j) => states.includes(j.state)).map((j) => j.label);
+async function progress(jobs: Job[], asking?: Asking | null) {
+  // What was handed to the chat is there, so it says how it stands there.
+  const plainly = new Set<string>();
+  const handed = await Promise.all(
+    jobs
+      .filter((j) => j.handoff && ["done", "failed"].includes(j.state))
+      .map(async (j, i, all) => {
+        if (j.state === "failed")
+          return all.some((x, k) => k > i && x.label === j.label)
+            ? ""
+            : unfinished(j);
+        const { stands, ready } = await handoffs[j.handoff!].outcome(
+          j.id,
+          j.label,
+          false,
+        );
+        if (ready) plainly.add(j.id);
+        return stands;
+      }),
+  );
+  const now = await held(jobs);
+  const open =
+    asking?.kind === "handoff" && !asking.wish.replies
+      ? handoffs[asking.task].question(asking.wish)
+      : undefined;
+  const labels = (...states: string[]) => [
+    ...new Set(
+      jobs
+        .filter(
+          (j) =>
+            states.includes(j.state) &&
+            j.id !== now?.job.id &&
+            !(j.handoff && j.state === "done" && !plainly.has(j.id)),
+        )
+        .map((j) => j.label),
+    ),
+  ];
   const going = labels("waiting", "working"),
     ready = labels("done"),
     after = labels("after");
   return (
     [
+      now &&
+        `I need your OK in the chat before I can go on: ${now.step.title}.`,
       going.length && "I’m still working on the " + rules.joined(going) + ".",
       ready.length &&
         "The " +
@@ -506,16 +944,19 @@ function progress(jobs: Job[]) {
           " ready.",
       after.length &&
         "After we hang up, I’ll do the " + rules.joined(after) + ".",
+      ...new Set(handed),
+      open && "I still need to know something. " + open,
     ]
       .filter(Boolean)
-      .join(" ") || "You haven’t given me anything to do on this call yet."
+      .join(" ") || nothing
   );
 }
+const nothing = "You haven’t given me anything to do on this call yet.";
 async function talk(
   call: string,
   said: string,
   owner: Owner,
-  jobs: Job[],
+  standing: string,
   lookUp: (question: string) => Promise<Reply>,
 ): Promise<Reply> {
   const plan = onPlan(owner.auth);
@@ -526,7 +967,7 @@ async function talk(
     )
   ).rows.reverse();
   const now =
-    (jobs.length ? progress(jobs) + " " : "") +
+    (standing === nothing ? "" : standing + " ") +
     "It is " +
     new Date().toLocaleString("en-US", {
       weekday: "long",
@@ -627,11 +1068,6 @@ async function resultOf(job: string) {
     ).rows[0].text ?? ""
   ).trim() as string;
 }
-// Anything longer than a couple of spoken sentences belongs in the chat.
-const worthReading = (text: string, request: string) =>
-  text.length > 240 ||
-  rules.written(request) ||
-  /\n|```|https?:\/\/|\*\*|^\s*(?:[-*]|\d+\.)\s/m.test(text);
 // The answer goes to the chat, newest of all. The request was spoken, so it
 // doesn't show up as something the person typed.
 async function post(c: PoolClient, job: string) {
@@ -645,7 +1081,7 @@ async function post(c: PoolClient, job: string) {
   );
   await c.query(
     `UPDATE events e SET seq=n.fresh FROM (
-       SELECT seq,nextval('events_seq_seq') AS fresh FROM (SELECT seq FROM events WHERE run=$1 ORDER BY kind<>'user',kind<>'spoken',seq) s
+       SELECT seq,chat_number((SELECT conversation FROM runs WHERE id=$1)) AS fresh FROM (SELECT seq FROM events WHERE run=$1 ORDER BY kind<>'user',kind<>'spoken',seq) s
      ) n WHERE e.seq=n.seq`,
     [job],
   );
@@ -675,28 +1111,64 @@ export async function finish(call: string, cut: boolean) {
       await c.query("DELETE FROM side_threads WHERE id=$1", [call]);
       return "empty";
     }
+    const asking = row.asking as Asking | null;
+    // They wanted something for the chat and hung up before it could start. It
+    // is kept, so the review doesn't take it for something else that is owed.
+    const unsaid =
+      asking?.kind === "handoff" && !asking.wish.replies ? asking : undefined;
+    if (unsaid)
+      await c.query(
+        "INSERT INTO call_jobs(id,call,prompt,label,state,generation,revision,handoff,posted) SELECT $1,$2,$3,$4,'cancelled',c.generation,b.identity_revision,$5,true FROM conversations c JOIN bots b ON b.id=c.bot WHERE c.id=$6",
+        [
+          randomUUID(),
+          call,
+          unsaid.wish.parts.join("\n"),
+          handoffs[unsaid.task].label(unsaid.wish),
+          unsaid.task,
+          row.conversation,
+        ],
+      );
     const jobs = await jobsOf(call, c);
     const { tasks, missed } = rules.followUps(transcript, jobs);
-    const labels = (...states: string[]) =>
-      jobs.filter((j) => states.includes(j.state)).map((j) => j.label);
+    const labels = (...states: string[]) => [
+      ...new Set(
+        jobs.filter((j) => states.includes(j.state)).map((j) => j.label),
+      ),
+    ];
     // A result nobody got to hear goes to the chat instead.
     for (const j of jobs)
       if (j.state === "done" && !j.told && !j.posted) await post(c, j.id);
-    const asking = row.asking as Asking | null;
     const open = asking?.kind === "schedule" && timing(asking.proposal);
     const name = rules.title(
-      jobs.filter((j) => j.label !== "team’s answer").map((j) => j.label),
+      telling(jobs),
       lines.map((x) => x.value),
     );
+    // On a plan the bot goes over the call itself, once everything else is done.
+    // The note then only says what is open, in case it can't.
+    const own =
+      onPlan(row.auth) &&
+      (jobs.length > 0 ||
+        !!asking ||
+        tasks.length > 0 ||
+        missed.length > 0 ||
+        rules.saidMuch(lines.map((x) => x.value)));
     const note = rules.owed({
-      cut,
-      going: labels("waiting", "working", "after"),
+      cut: cut && !own,
+      going: own ? [] : labels("waiting", "working", "after"),
       asking: open
         ? `You didn’t say yes to this reminder: ${open}, ${(asking as { proposal: Proposal }).proposal.prompt}. Say it here if you still want it.`
         : asking?.kind === "memory"
           ? `I didn’t save this, because you didn’t say yes: ${asking.note}.`
-          : undefined,
-      missed,
+          : unsaid
+            ? [
+                `I didn’t write the ${handoffs[unsaid.task].label(unsaid.wish)} yet.`,
+                handoffs[unsaid.task].question(unsaid.wish),
+                "Tell me here and I’ll do it.",
+              ]
+                .filter(Boolean)
+                .join(" ")
+            : undefined,
+      missed: own ? [...new Set([...tasks, ...missed])] : missed,
       failed: jobs
         .filter((j) => j.state === "failed" && !j.told && !j.posted)
         .map((j) => j.label),
@@ -705,6 +1177,11 @@ export async function finish(call: string, cut: boolean) {
       "UPDATE call_jobs SET state=CASE state WHEN 'after' THEN 'waiting' ELSE 'cancelled' END WHERE call=$1 AND state IN ('after','approval')",
       [call],
     );
+    if (own)
+      await c.query(
+        "INSERT INTO call_jobs(id,call,prompt,label,state,generation,revision,handoff,posted) SELECT $1,$2,$3,$4,'waiting',c.generation,b.identity_revision,$4,true FROM conversations c JOIN bots b ON b.id=c.bot WHERE c.id=$5",
+        [randomUUID(), call, recapPrompt, recap, row.conversation],
+      );
     const card = randomUUID();
     const seconds = Math.max(
       0,
@@ -719,7 +1196,7 @@ export async function finish(call: string, cut: boolean) {
         "Voice chat · " + name,
         !included(row.auth),
         // Only something owed is worth an unread mark.
-        note ? null : "done",
+        note && !own ? null : "done",
       ],
     );
     const events: [string, string][] = [
@@ -731,7 +1208,7 @@ export async function finish(call: string, cut: boolean) {
           title: name,
           seconds,
           cut,
-          followUp: tasks.length > 0,
+          followUp: tasks.length > 0 && !own,
         }),
       ],
     ];
@@ -750,12 +1227,20 @@ export async function finish(call: string, cut: boolean) {
   if (ended === "empty") await rest();
   if (ended === "sent") void review(call).catch(() => {});
 }
+// Names that say what the call was about, unlike “answer”.
+const telling = (jobs: Job[]) =>
+  jobs
+    .map((j) => j.label)
+    .filter((x) => !["team’s answer", "answer", rules.errand].includes(x));
 // The talking model is only needed while someone is on a call.
 async function rest() {
   if (!(await pool.query("SELECT FROM calls WHERE ended IS NULL")).rowCount)
     cool();
 }
 const reading = new Set<string>();
+// Whether the bot goes over a call itself.
+const goesOver =
+  "SELECT FROM call_jobs WHERE call=$1 AND handoff=$2 AND state<>'failed'";
 // What the person asked to find in the chat, written by the model on this Mac.
 async function compose(owner: Owner, task: string, words: string) {
   const exact = rules.wording(task);
@@ -810,7 +1295,8 @@ async function compose(owner: Owner, task: string, words: string) {
     ? text
     : `On the call you asked: “${task}”. I couldn’t do that. Try asking me here.`;
 }
-// The bot goes back over the call. It names it, writes what the person asked to
+// Names the call. On a plan the bot then goes over it in a reply of its own (see
+// `recap` in call-handoffs.ts). Otherwise this writes what the person asked to
 // find in the chat, and adds what is still owed. That last part comes from
 // records and never from the model. With nothing to say it stays quiet.
 async function review(call: string) {
@@ -835,7 +1321,7 @@ async function review(call: string) {
       .slice(onPlan(owner.auth) ? -24000 : -6000);
     const jobs = await jobsOf(call);
     // Work asked for on the call already names it better.
-    const answer = jobs.length
+    const answer = telling(jobs).length
       ? undefined
       : await reply(
           owner,
@@ -850,7 +1336,8 @@ async function review(call: string) {
           16,
         );
     const name = answer && rules.named(answer.text, words);
-    const { tasks } = rules.followUps(lines, jobs);
+    const own = !!(await pool.query(goesOver, [call, recap])).rowCount;
+    const tasks = own ? [] : rules.followUps(lines, jobs).tasks;
     const parts: string[] = [];
     if (tasks.length) {
       await pool.query(
@@ -866,7 +1353,12 @@ async function review(call: string) {
         [call, name ?? null],
       );
       if (!reviewed.rowCount) return;
-      if (reviewed.rows[0].note) parts.push(reviewed.rows[0].note);
+      // The bot says it in its own words, unless that failed by now.
+      if (
+        reviewed.rows[0].note &&
+        !(await c.query(goesOver, [call, recap])).rowCount
+      )
+        parts.push(reviewed.rows[0].note);
       const events: [string, string][] = [];
       if (name) {
         await c.query("UPDATE runs SET prompt=$2 WHERE id=$1", [
@@ -935,6 +1427,24 @@ export async function advanceCalls(deps: Deps) {
         ).rows[0]?.status;
         if (["queued", "running", "coordinating", "writing"].includes(run))
           return;
+        if (job.handoff === recap && !["done", "cancelled"].includes(run ?? ""))
+          return missedRecap(c, job);
+        if (job.handoff) {
+          // It is in the chat already, whatever became of it. They stopped it
+          // there themselves, so that is no news.
+          await c.query(
+            "UPDATE call_jobs SET state=$2 WHERE id=$1 AND state='working'",
+            [
+              job.id,
+              run === "done"
+                ? "done"
+                : run === "cancelled"
+                  ? "cancelled"
+                  : "failed",
+            ],
+          );
+          return;
+        }
         const text = await resultOf(job.id);
         const done = run === "done" && !!text;
         const changed = await c.query(
@@ -946,14 +1456,35 @@ export async function advanceCalls(deps: Deps) {
         if (
           run &&
           (changed.rows[0].over ||
-            (done && !job.aloud && worthReading(text, job.prompt)))
+            (done && !job.aloud && rules.worthReading(text, job.prompt)))
         )
           await post(c, job.id);
       });
 }
+// The bot couldn't go over the call, so Posse's own note says what is open.
+async function missedRecap(c: PoolClient, job: Job) {
+  const { card, reviewed, note } = (
+    await c.query(
+      "SELECT card,reviewed,note FROM calls WHERE id=$1 FOR UPDATE",
+      [job.call],
+    )
+  ).rows[0];
+  const changed = await c.query(
+    "UPDATE call_jobs SET state='failed' WHERE id=$1 AND state IN ('waiting','working')",
+    [job.id],
+  );
+  // Until then review() still adds it.
+  if (!changed.rowCount || !reviewed || !note) return;
+  await c.query("INSERT INTO events(run,kind,value) VALUES($1,'text',$2)", [
+    card,
+    note,
+  ]);
+  await c.query("UPDATE runs SET seen_status=NULL WHERE id=$1", [card]);
+}
 // A rejected enqueue has no run to post. While the call is open, news()
 // or finish() reports it. Otherwise add it to the same card, exactly once.
 async function rejected(c: PoolClient, job: Job) {
+  if (job.handoff === recap) return missedRecap(c, job);
   // Serialize with finish() even when its ended timestamp isn't visible yet.
   const ended = (
     await c.query(
@@ -986,7 +1517,7 @@ async function begin(
   deps: Deps,
 ) {
   const bot = job.conversation;
-  if (delegationLead(job.prompt)) {
+  if (!job.handoff && delegationLead(job.prompt)) {
     const team = delegation(job.prompt, bot, await members());
     if (team && "steps" in team) {
       const owner = (
@@ -1033,11 +1564,32 @@ async function begin(
       ).rowCount
     )
       return;
+    // They may have added to it or dropped it since it was read.
+    const now = (
+      await c.query(
+        "SELECT prompt FROM call_jobs WHERE id=$1 AND state='waiting' FOR UPDATE",
+        [job.id],
+      )
+    ).rows[0];
+    if (!now) return;
+    // It goes over what became of everything else, so that comes first.
+    if (
+      job.handoff === recap &&
+      (
+        await c.query(
+          "SELECT FROM call_jobs WHERE call=$1 AND id<>$2 AND state IN ('waiting','working')",
+          [job.call, job.id],
+        )
+      ).rowCount
+    )
+      return;
     const remote = !included(owner.auth);
+    // The bot was moved to a key in the meantime, which is billed.
+    if (job.handoff && !onPlan(owner.auth)) return rejected(c, job);
     const status = await deps.enqueue(
       c,
       job.id,
-      job.prompt,
+      now.prompt,
       bot,
       job.generation,
       undefined,
@@ -1047,6 +1599,18 @@ async function begin(
     );
     if (status !== 202) return rejected(c, job);
     await c.query("UPDATE call_jobs SET state='working' WHERE id=$1", [job.id]);
+    if (job.handoff) {
+      // An ordinary reply in the chat, except that nobody typed the request.
+      await c.query(
+        "INSERT INTO events(run,kind,value) VALUES($1,'spoken','')",
+        [job.id],
+      );
+      await c.query("UPDATE runs SET selection=$2 WHERE id=$1", [
+        job.id,
+        job.handoff === recap ? "After the call" : "Asked for on a call",
+      ]);
+      return;
+    }
     await c.query("UPDATE runs SET side_id=$2,restricted=true WHERE id=$1", [
       job.id,
       job.call,

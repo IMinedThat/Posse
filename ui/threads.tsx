@@ -1,5 +1,7 @@
+import { plain } from "./plain.ts";
 import { ArrowUp, ChevronLeft, Pencil, Square } from "lucide-react";
 import { useEffect, useState, useLayoutEffect, useRef } from "react";
+import { endings } from "../controller/endings.ts";
 import { api } from "./bots.tsx";
 type Thread = { latest?: string; id: string; name: string; anchor?: string };
 export type Side = {
@@ -97,6 +99,7 @@ export function Threads({
     </>
   );
 }
+const lost = "Couldn’t load the side chat. Reopen it from Library.";
 type Turn = {
   id: string;
   prompt: string;
@@ -105,6 +108,8 @@ type Turn = {
   selection?: string;
   anchor: boolean;
   status: string;
+  // Why it failed. Absent on an older controller.
+  why?: string | null;
 };
 export function SideChat({
   scope,
@@ -157,18 +162,22 @@ export function SideChat({
   useEffect(() => {
     if (!id) return;
     let active = true,
+      going = false,
       timer: number;
     async function read() {
       try {
         const result = await api("threads", bot, { op: "read", thread: id });
         if (active) {
           set(result.items);
-          if (["queued", "running"].includes(result.items.at(-1)?.status))
-            timer = window.setTimeout(read, 500);
+          fail((old) => (old === lost ? "" : old));
+          going = ["queued", "running"].includes(result.items.at(-1)?.status);
+          if (going) timer = window.setTimeout(read, 500);
         }
       } catch {
-        if (active)
-          fail("Couldn’t load the side chat. Reopen it from Library.");
+        if (!active) return;
+        fail(lost);
+        // The answer is still on its way, so one lost look isn't the last.
+        if (going) timer = window.setTimeout(read, 2000);
       }
     }
     void read();
@@ -273,7 +282,7 @@ export function SideChat({
           replayed or undone. Only regular chat replies support rewind.
         </small>
       )}
-      {!id && side.quote && <blockquote>{side.quote}</blockquote>}
+      {!id && side.quote && <blockquote>{plain(side.quote, 400)}</blockquote>}
       {items.map((t, i) => (
         <div key={t.id} className="side-turn" data-context={t.anchor}>
           {t.anchor && !items[i - 1]?.anchor && <small>From your chat</small>}
@@ -286,8 +295,7 @@ export function SideChat({
                 running: "Thinking",
                 cancelled: "Stopped",
                 interrupted: "Interrupted. Ask again.",
-                error:
-                  "Couldn’t finish. Check this bot’s connection and ask again.",
+                error: t.why ?? endings.unknown.text,
               }[t.status] ?? (t.reply ? "" : t.status)}
             </small>
           )}

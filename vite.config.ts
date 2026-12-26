@@ -1,7 +1,43 @@
 import { readFileSync } from "node:fs";
-import { defineConfig } from "vite";
+import { build, defineConfig, type Plugin } from "vite";
+// The clear layer of point and chat has a script of its own with a fixed name,
+// so Posse's own page stays one script and starts as quickly as before.
+function pointLayer(): Plugin {
+  let outDir = "dist";
+  let define: Record<string, unknown> | undefined;
+  return {
+    name: "point-layer",
+    apply: "build",
+    configResolved(config) {
+      outDir = config.build.outDir;
+      define = config.define;
+    },
+    async closeBundle() {
+      await build({
+        configFile: false,
+        logLevel: "warn",
+        publicDir: false,
+        define,
+        build: {
+          outDir,
+          emptyOutDir: false,
+          cssCodeSplit: false,
+          rollupOptions: {
+            input: "ui/point-layer.tsx",
+            output: {
+              codeSplitting: false,
+              entryFileNames: "assets/point-layer.js",
+              assetFileNames: "assets/point-layer[extname]",
+            },
+          },
+        },
+      });
+    },
+  };
+}
 export default defineConfig({
   plugins: [
+    pointLayer(),
     {
       name: "flat-avatar-license",
       buildStart() {

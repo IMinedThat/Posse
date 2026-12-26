@@ -17,9 +17,9 @@ export function eyeColor(hex: string) {
   return luminance + 0.05 >= Math.sqrt(0.0525) ? "#000" : "#fff";
 }
 
-// A bot's own colour, deepened until white text on it reads at 4.5:1. Black,
-// white and gray return nothing, so those bots keep the neutral bubble.
-export function bubbleColor(hex: string) {
+// The same hue in another lightness, step by step, until it reads well enough.
+// Black, white and gray return nothing.
+function shaded(hex: string, step: number, reads: (shade: number) => boolean) {
   const value = parseInt(hex.slice(1), 16);
   const [r, g, b] = [16, 8, 0].map((n) => linear[(value >> n) & 255]);
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
@@ -28,11 +28,11 @@ export function bubbleColor(hex: string) {
   const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
   const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
   if (Math.hypot(A, B) < 0.035) return;
-  // Lowering lightness alone keeps the hue, unlike mixing in black.
+  // Changing lightness alone keeps the hue, unlike mixing in black.
   for (
     let L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
     ;
-    L -= 0.01
+    L += step
   ) {
     const x = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
     const y = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
@@ -51,7 +51,21 @@ export function bubbleColor(hex: string) {
       0.2126 * linear[color[0]] +
       0.7152 * linear[color[1]] +
       0.0722 * linear[color[2]];
-    if (1.05 / (shade + 0.05) >= 4.5)
+    if (reads(shade))
       return "#" + color.map((c) => c.toString(16).padStart(2, "0")).join("");
   }
+}
+
+// A bot's own colour, deepened until white text on it reads at 4.5:1. Neutral
+// bots keep the neutral bubble.
+export const bubbleColor = (hex: string) =>
+  shaded(hex, -0.01, (shade) => 1.05 / (shade + 0.05) >= 4.5);
+
+// A bot's name in its own colour. It has to read at 4.5:1 on the bubbles of
+// both appearances, which are the hardest ground there: #f1f1f2 and #242424.
+// Neutral bots go by the colour of the text around them.
+export function nameColors(hex: string) {
+  const light = shaded(hex, -0.01, (shade) => 0.93 / (shade + 0.05) >= 4.5);
+  const dark = shaded(hex, 0.01, (shade) => (shade + 0.05) / 0.0677 >= 4.5);
+  return light && dark ? { light, dark } : undefined;
 }

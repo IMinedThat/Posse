@@ -28,12 +28,15 @@ export function shouldAlert(state: {
     !(state.pausedUntil > (state.now ?? Date.now()))
   );
 }
-export const kindOf = (event: string): News =>
+// Anything else, such as a stop, is not worth a notification.
+export const kindOf = (event: string): News | undefined =>
   /review|approval|^ok$/i.test(event)
     ? "ask"
     : ["error", "interrupted", "expired"].includes(event)
       ? "failed"
-      : "reply";
+      : ["done", "saved", "written"].includes(event)
+        ? "reply"
+        : undefined;
 
 // The Mac window. Browsers use their own notifications instead.
 type Native = {

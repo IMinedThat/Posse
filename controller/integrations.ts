@@ -11,6 +11,7 @@ import {
   signOut,
 } from "./signin.ts";
 import { listed, official } from "./official.ts";
+import { suggest } from "./connector-suggest.ts";
 import { tidy } from "./tool-form.ts";
 import { randomUUID } from "node:crypto";
 import {
@@ -32,7 +33,7 @@ import {
   capabilities as routesFor,
 } from "./managed.ts";
 import { openPage } from "./pages.ts";
-import { nativeRead, ConnectionError, digest } from "./native.ts";
+import { nativeRead, ConnectionError, digest, Unreachable } from "./native.ts";
 import { inspect, endpoint, guarded, AccessError } from "./remote.ts";
 
 type Row = {
@@ -228,10 +229,13 @@ function refused(url: string, label: string) {
 }
 // What each inspected tool accepts, so its boxes can be drawn later.
 const shapes = new Map<string, object>();
+// A selection must come from the same signed-in account's read-only list.
+const inspected = new Map<string, Map<string, string>>();
 async function offered(url: string, label: string, token?: string) {
   const own = token
     ? undefined
     : await accountToken(target("custom", url), label);
+  const accountBefore = signedIn(url, label);
   const { tools } = await inspect(
     url,
     AbortSignal.timeout(25000),
@@ -241,6 +245,14 @@ async function offered(url: string, label: string, token?: string) {
   });
   if (shapes.size > 400) shapes.clear();
   for (const tool of tools) shapes.set(tool.fingerprint, tool.inputSchema);
+  const login = signedIn(url, label);
+  if (login && login === accountBefore && own) {
+    if (inspected.size >= 100) inspected.clear();
+    inspected.set(
+      JSON.stringify([url, label, login]),
+      new Map(tools.map((t) => [t.name, t.fingerprint])),
+    );
+  }
   return tools.map(({ former, ...tool }) => tool);
 }
 
@@ -492,6 +504,103 @@ async function change(bot: string, b: any) {
   retire(old);
   return skipped;
 }
+// Several actions of one service, chosen together. Each keeps its own approval
+// and can be turned off alone. One that can't be added never stops the others,
+// and the answer names it.
+async function installSet(bot: string, b: any) {
+  const chosen = b.tools;
+  check(
+    b.provider === "custom" &&
+      Array.isArray(chosen) &&
+      chosen.length > 0 &&
+      chosen.length <= 20 &&
+      new Set(chosen.map((t) => t?.tool)).size === chosen.length &&
+      chosen.every(
+        (t) =>
+          typeof t?.tool === "string" &&
+          /^[\w-]{1,60}$/.test(t.tool) &&
+          typeof t.pin === "string" &&
+          /^[0-9a-f]{64}$/.test(t.pin),
+      ),
+    "Choose between 1 and 20 actions from this service.",
+  );
+  const url = target("custom", b.url);
+  const label = alias(b.account_alias);
+  const login = signedIn(url, label);
+  const reviewed = inspected.get(JSON.stringify([url, label, login]));
+  check(
+    listed(url)?.account &&
+      login &&
+      chosen.every(
+        (t: { tool: string; pin: string }) =>
+          reviewed?.get(t.tool) === t.pin && shapes.has(t.pin),
+      ),
+    "Check the actions on this account again before adding them.",
+  );
+  const skipped = new Set<string>();
+  const failed: { tool: string; error: string }[] = [];
+  for (const { tool, pin } of chosen) {
+    try {
+      for (const name of await change(bot, {
+        action: "install",
+        provider: "custom",
+        url,
+        tool,
+        pin,
+        account_alias: b.account_alias,
+        allBots: b.allBots === true,
+        generation: b.generation,
+      }))
+        skipped.add(name);
+      const { rowCount } = await pool.query(
+        "SELECT FROM integrations WHERE conversation=$1 AND provider='custom' AND url=$2 AND tool=$3 AND pin=$4 AND account_alias=$5 AND enabled",
+        [bot, url, tool, pin, alias(b.account_alias)],
+      );
+      check(
+        rowCount,
+        "This action is off or has a different version. Review it under Installed.",
+      );
+    } catch (e) {
+      if (!(e instanceof ConnectionError)) throw e;
+      failed.push({ tool, error: e.message });
+    }
+  }
+  check(failed.length < chosen.length, failed[0]?.error);
+  return { skipped: [...skipped], failed };
+}
+// What may be useful to this bot, from words it already has on this computer.
+async function recommend(bot: string) {
+  const row = (
+    await pool.query(
+      "SELECT b.name,b.role_label,b.instructions FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.id=$1 AND c.lifecycle='active'",
+      [bot],
+    )
+  ).rows[0];
+  if (!row) throw new Denied();
+  const tasks = await pool.query(
+    "SELECT DISTINCT ON (id) name,steps FROM skill_versions WHERE conversation=$1 ORDER BY id,version DESC",
+    [bot],
+  );
+  // One that is turned off was a decision. Don't bring it up again.
+  const own = await pool.query<{ provider: string; url: string }>(
+    "SELECT DISTINCT provider,url FROM integrations WHERE conversation=$1",
+    [bot],
+  );
+  const built: Record<string, string> = {
+    clock: "Workspace clock",
+    learn: "Microsoft Learn",
+    docs: "OpenAI Docs",
+    grafana: "Grafana",
+  };
+  return suggest(
+    {
+      role: row.role_label + "\n" + row.name,
+      instructions: row.instructions,
+      tasks: tasks.rows,
+    },
+    own.rows.map((r) => built[r.provider] ?? listed(r.url)?.name ?? ""),
+  );
+}
 export async function read(bot: string, b: any, parent?: AbortSignal) {
   const ac = new AbortController();
   const row: Row = await transaction(async (c) => {
@@ -693,7 +802,10 @@ export async function read(bot: string, b: any, parent?: AbortSignal) {
         "UPDATE integrations SET issue=$3 WHERE id=$1 AND revision=$2",
         [row.id, row.revision, message],
       );
-    throw new ConnectionError(message);
+    // Nothing was refused if it never answered.
+    throw e instanceof ConnectionError || e instanceof AccessError
+      ? new ConnectionError(message)
+      : new Unreachable(message);
   } finally {
     relay?.close();
     running.delete(row.id);
@@ -749,7 +861,10 @@ export async function integrations(bot: string, b: any, origin: string) {
       return { status: 200, body: {} };
     }
     if (b.action === "read") return { status: 200, body: await read(bot, b) };
+    if (b.action === "recommend")
+      return { status: 200, body: { suggestions: await recommend(bot) } };
     let skipped: string[] = [];
+    let failed: { tool: string; error: string }[] = [];
     if (b.action === "add") {
       // One step for a listed service: look at it now and take its one tool.
       const entry = listed(b.url);
@@ -770,7 +885,9 @@ export async function integrations(bot: string, b: any, origin: string) {
         allBots: b.allBots,
         generation: b.generation,
       });
-    } else if (b.action === "renew") await renew(bot, b);
+    } else if (b.action === "installSet")
+      ({ skipped, failed } = await installSet(bot, b));
+    else if (b.action === "renew") await renew(bot, b);
     else if (
       ["install", "disable", "repair", "enable", "remove", "update"].includes(
         b.action,
@@ -807,6 +924,7 @@ export async function integrations(bot: string, b: any, origin: string) {
         accounts: accounts(),
         redirect: origin + "/oauth/connect",
         skipped,
+        failed,
         capabilities: capabilities(engine),
       },
     };

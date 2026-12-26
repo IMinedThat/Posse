@@ -5,11 +5,11 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
-    "test": "tsx --test lab/*.test.ts",
+    "test": "tsx --test lab/*.test.ts lab/*vault*.test.mjs",
     "trial": "tsx lab/trial.ts",
     "check-design": "npm run build && node lab/live.mjs --design",
     "check-window": "npm run build && node lab/live.mjs --window",
-    "check-ui": "npm run build && node lab/ui.mjs",
+    "check-ui": "npm run build && node lab/ui.mjs && node --import tsx lab/personal-vault-ui.mjs",
     "start": "node --import tsx controller/main.ts",
     "check-live": "npm run build && node lab/live.mjs",
     "desktop": "npm run build && node controller/desktop.mjs",

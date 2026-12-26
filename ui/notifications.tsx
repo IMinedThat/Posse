@@ -1,32 +1,47 @@
 import { useEffect, useRef, useState } from "react";
-import { kindOf, native, shouldAlert, wording } from "./alerts.ts";
-import { fresh, type News } from "./presence.ts";
+import {
+  kindOf,
+  native,
+  shouldAlert,
+  wording,
+  type News as Kind,
+} from "./alerts.ts";
+import { fresh, newsOf, type News } from "./presence.ts";
 const supported = "Notification" in window && "serviceWorker" in navigator;
 // On the Mac this stays as it was set. A browser asks again in each window.
 const shelf = () => (native() ? localStorage : sessionStorage);
 const paused = () => Number(shelf().quietUntil) || 0;
 // One bot has one notification. A newer one takes its place.
+const shown = new Map<string, Kind>();
+// A streamed reply can also arrive in the next counts after a chat switch.
+const announced = new Map<string, number>();
 export async function publish(
   tag: string,
-  about?: { bot: string; name: string; event: string },
+  about?: { bot: string; name: string; event: string; seq?: number | null },
 ) {
+  const kind = about && kindOf(about.event);
+  if (about && !kind) return;
+  if (about?.seq) {
+    if ((announced.get(about.bot) ?? 0) >= about.seq) return;
+    announced.set(about.bot, about.seq);
+  }
   const mac = native();
   if (mac) {
     if (
       about &&
+      kind &&
       shouldAlert({
         on: shelf().alerts === "on",
         pausedUntil: paused(),
         focused: document.hasFocus(),
         muted: false,
       })
-    )
+    ) {
+      shown.set(about.bot, kind);
       await mac
-        .invoke("alert", {
-          id: about.bot,
-          text: wording(about.name, kindOf(about.event)),
-        })
+        .invoke("alert", { id: about.bot, text: wording(about.name, kind) })
         .catch(() => {});
+    }
     return;
   }
   if (
@@ -56,22 +71,27 @@ export function useNews(
   const seen = useRef<Set<string>>(undefined);
   useEffect(() => {
     if (!counts) return;
-    const { now, news } = fresh(seen.current, counts, streamed, muted);
+    const { now, news, closed } = fresh(seen.current, counts, streamed, muted);
     seen.current = now;
+    // Nobody has to answer a closed question. Later news stays.
+    for (const bot of closed) if (shown.get(bot) === "ask") withdraw(bot);
     for (const tag of news) {
-      const bot = tag.replace(/^ok-/, "");
+      const { bot, event } = newsOf(tag);
       const name = names(bot);
-      void publish(
-        tag,
-        name
-          ? { bot, name, event: tag === bot ? "done" : "approval" }
-          : undefined,
-      );
+      const result = counts.ended?.[bot];
+      const seq =
+        event === "approval"
+          ? undefined
+          : event === "error"
+            ? result?.failure
+            : result?.seq;
+      void publish(tag, name ? { bot, name, event, seq } : undefined);
     }
   }, [counts]);
 }
 // A bot that was read has nothing left to announce.
 export function withdraw(bot: string) {
+  shown.delete(bot);
   void native()
     ?.invoke("quiet", { id: bot })
     .catch(() => {});

@@ -2,6 +2,12 @@ import { DocumentReview } from "./document-review.tsx";
 import { useEffect, useRef, useState } from "react";
 import { FileText, X } from "lucide-react";
 import { api } from "./bots.tsx";
+import {
+  nameOf,
+  pointed,
+  PointedChip,
+  type Pointed,
+} from "./point-context.tsx";
 type FileDraft = {
   id: string;
   name: string;
@@ -10,7 +16,10 @@ type FileDraft = {
   picture?: boolean;
   // A small look at a picture that was just added.
   look?: string;
+  // Something on the screen that was pointed at.
+  from?: Pointed;
 };
+const called = (f: FileDraft) => (f.from ? nameOf(f.from) : f.name);
 // What the model on this Mac reads of a file. Others get all of it.
 const locally = 8000;
 export function useAttachment(bot: string, local: boolean) {
@@ -69,7 +78,7 @@ export function useAttachment(bot: string, local: boolean) {
         const look = result.picture ? URL.createObjectURL(f) : undefined;
         update((prev) => ({
           ...prev,
-          [bot]: [...(prev[bot] ?? []), { ...result, look }],
+          [bot]: [...(prev[bot] ?? []), { ...result, look, from: pointed.get(f) }],
         }));
         completed++;
       }
@@ -84,6 +93,10 @@ export function useAttachment(bot: string, local: boolean) {
   }
   return {
     file,
+    // The message is about something on the screen, with or without words.
+    hint: file?.some((f) => f.from)
+      ? "Add a message, or hit send"
+      : undefined,
     remove,
     attach,
     reading: loading[bot],
@@ -93,10 +106,11 @@ export function useAttachment(bot: string, local: boolean) {
         (file.length > 1
           ? file
               .slice(0, -1)
-              .map((f) => f.name)
+              .map(called)
               .join(", ") + " and "
           : "") +
-        file.at(-1)!.name
+        called(file.at(-1)!) +
+        (file.at(-1)!.from ? "." : "")
       : "",
     preview: (
       <>
@@ -123,7 +137,15 @@ export function useAttachment(bot: string, local: boolean) {
             </button>
           </small>
         )}
-        {file?.map((f) => (
+        {file?.map((f) => f.from ? (
+          <PointedChip
+            key={f.id}
+            what={f.from}
+            look={f.look}
+            local={local}
+            remove={() => remove(f.id)}
+          />
+        ) : (
           <div key={f.id} className="file-preview">
             <details>
               <summary>

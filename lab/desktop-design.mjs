@@ -129,10 +129,7 @@ export async function design({ page, click, request, path }) {
     await click("About");
     await clickLicense(page);
     await page.keyboard.press("Escape");
-    await page
-      .getByRole("button", { name: "Settings", exact: true })
-      .last()
-      .waitFor();
+    await page.locator(".account-link").waitFor();
   }
   await click("Hide details");
   await page.mouse.move(600, 680);
@@ -290,6 +287,8 @@ export async function design({ page, click, request, path }) {
     await page.keyboard.press("Escape");
     assert.equal(await page.getByRole("dialog").count(), 0);
     await page.locator(".account-link").focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: "Settings", exact: true }).focus();
     await page.keyboard.press("Enter");
     await page.getByPlaceholder("Search settings").waitFor();
     await page.keyboard.press("Escape");

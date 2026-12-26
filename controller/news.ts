@@ -4,8 +4,7 @@ import { EventEmitter } from "node:events";
 const heard = new EventEmitter().setMaxListeners(0);
 export const report = (chat: string) => heard.emit(chat || " ");
 
-// Waiting this long after the first word lets a change that was numbered
-// earlier but saved a moment later arrive in order.
+// Coalesce a burst of changes. The database orders commits per chat.
 const settle = 25;
 // Text that streams in is read in groups.
 const rest = 120;

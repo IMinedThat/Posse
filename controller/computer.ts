@@ -4,7 +4,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import {
+  care,
+  careWords,
+  Tickets,
+  type CareAction,
+  type CareRequest,
+} from "./computer-care.ts";
 
 type Action = {
   op: string;
@@ -18,6 +26,10 @@ type Action = {
   app?: string;
   text?: string;
   name?: string;
+  id?: string;
+  care?: string;
+  ticket?: string;
+  typed?: string;
 };
 const data = process.env.PERSONAL_AI_DATA;
 const pointer = data && resolve(data, "computer-runtime");
@@ -37,6 +49,7 @@ const enabled =
   (!process.env.PERSONAL_AI_DATABASE?.startsWith("compose") &&
     existsSync(lab + "/computers-enabled") &&
     (!test || process.env.CHECK_COMPUTERS === "1"));
+const keeperPath = fileURLToPath(new URL("./keeper.py", import.meta.url));
 const ssh = lab + "/lima/trial/ssh.config";
 const remoteConfig = resolve(data || lab, "remote-computer.conf");
 const remoteEnabled = test
@@ -127,7 +140,7 @@ function channel(role: string, remote: boolean) {
   if (hosted && !remote) {
     const stream = createConnection(hostSocket);
     stream.write(account.slice(4) + "\n");
-    return displayStream(stream, stream, () => stream.destroy());
+    return displayStream(stream, stream, () => stream.destroy(), stream);
   }
   const browser = readFileSync(
     new URL("../computers/browser.cjs", import.meta.url),
@@ -157,19 +170,33 @@ function channel(role: string, remote: boolean) {
     { stdio: ["pipe", "pipe", "ignore"] },
   );
   process.on("error", () => process.kill());
-  return displayStream(process.stdout, process.stdin, () => process.kill());
+  return displayStream(
+    process.stdout,
+    process.stdin,
+    () => process.kill(),
+    process,
+  );
 }
 function displayStream(
   input: NodeJS.ReadableStream,
   output: NodeJS.WritableStream,
   kill: () => void,
+  life: NodeJS.EventEmitter,
 ) {
+  const closed = new Promise<void>((done) => life.once("close", () => done()));
   const lines = createInterface({ input })[Symbol.asyncIterator]();
   output.on("error", kill);
   input.on("error", kill);
   return {
     close() {
       output.end();
+    },
+    // The browser saves its last cookies while the display goes away.
+    async ended() {
+      output.end();
+      const timeout = setTimeout(kill, 20000);
+      await closed;
+      clearTimeout(timeout);
     },
     async call(data: Action) {
       const timeout = setTimeout(kill, 25000);
@@ -202,6 +229,10 @@ class Display {
   queue = Promise.resolve();
   count = 0;
   barrier = false;
+  // Turned off by the person. Only looking doesn't turn it on again.
+  off = false;
+  care?: CareAction;
+  last?: { what: CareAction; ok: boolean; text: string; at: number };
   task?: {
     id: string;
     bot: string;
@@ -218,9 +249,19 @@ class Display {
     this.generation = randomUUID();
   }
   async perform(bot: string, d: Action, internal?: string) {
+    if (this.care) {
+      if (d.op === "preview" || d.op === "frame")
+        return this.resting("care", careWords[this.care].doing);
+      throw new Problem(423, careWords[this.care].doing);
+    }
     if (d.op === "automate" && (!internal || internal !== this.task?.id))
       throw expired();
-    if (this.task && ["open", "draft", "publish", "release"].includes(d.op))
+    if (
+      this.task &&
+      ["open", "draft", "publish", "release", "shutdown", "restart"].includes(
+        d.op,
+      )
+    )
       throw expired();
     if (
       this.count >= 20 &&
@@ -228,13 +269,22 @@ class Display {
       !(internal && d.step === "freeze")
     )
       throw new Problem(429, "Wait for the screen to catch up.");
-    const transition = ["take", "resume", "leave", "release"].includes(d.op);
+    const transition = [
+      "take",
+      "resume",
+      "leave",
+      "release",
+      "shutdown",
+      "restart",
+    ].includes(d.op);
     if (transition) {
       if (
         this.barrier ||
         this.generation !== d.generation ||
         (this.role === "shared" && this.holder !== bot) ||
-        (d.op === "take" && this.controller && Date.now() < this.until) ||
+        (["take", "shutdown", "restart"].includes(d.op) &&
+          this.controller &&
+          Date.now() < this.until) ||
         (["resume", "leave"].includes(d.op) &&
           (!this.controller || d.token !== this.controller))
       )
@@ -273,13 +323,100 @@ class Display {
     );
     return result;
   }
+  resting(mode: "off" | "care", detail?: string) {
+    return {
+      generation: this.generation,
+      task: undefined,
+      mode,
+      detail,
+      value: null,
+    };
+  }
+  async stop() {
+    const pipe = this.pipe;
+    this.pipe = undefined;
+    this.invalidate();
+    await pipe?.ended();
+  }
+  // Maintenance has the computer to itself. Everything already asked for ends
+  // first, the display closes, and nothing new starts until the guest answers.
+  maintain(
+    generation: unknown,
+    what: CareAction,
+    work: () => Promise<unknown>,
+  ) {
+    if (this.controller && Date.now() >= this.until) this.invalidate();
+    if (this.care || this.barrier || this.generation !== generation)
+      throw expired();
+    if (this.task)
+      throw new Problem(423, "Stop the task on this computer first.");
+    if (this.controller || (this.pipe && this.paused))
+      throw new Problem(423, "Return control of this computer first.");
+    this.care = what;
+    this.barrier = true;
+    void this.finishCare(generation, what, work);
+  }
+  private async finishCare(
+    generation: unknown,
+    what: CareAction,
+    work: () => Promise<unknown>,
+  ) {
+    try {
+      await this.queue;
+      if (
+        this.generation !== generation ||
+        this.paused ||
+        this.task ||
+        this.controller
+      )
+        throw expired();
+      await this.stop();
+      await work();
+      // An erased computer stays off until somebody wants a new one.
+      if (what === "erase") this.off = true;
+      this.last = {
+        what,
+        ok: true,
+        text: careWords[what].done,
+        at: Date.now(),
+      };
+    } catch (e) {
+      this.last = {
+        what,
+        ok: false,
+        text:
+          e instanceof Problem
+            ? e.message
+            : "The Linux computer didn’t answer. Look at its snapshots before trying again.",
+        at: Date.now(),
+      };
+    } finally {
+      this.barrier = false;
+      this.care = undefined;
+    }
+  }
   async handle(bot: string, d: Action) {
     // Check inside the display queue. A passive thumbnail must never boot a
     // guest, claim a shared browser, or extend a takeover lease.
     if (d.op === "preview") {
       if (this.role === "shared" || !this.pipe || this.barrier)
-        return { value: null };
+        return { value: null, ...(this.off && { mode: "off" as const }) };
       d = { op: "frame" };
+    }
+    if (this.off && d.op === "frame") return this.resting("off");
+    if (d.op === "shutdown" || d.op === "restart") {
+      if (
+        this.role === "shared" ||
+        this.remote ||
+        this.controller ||
+        this.paused ||
+        !this.pipe
+      )
+        throw expired();
+      await this.stop();
+      this.off = d.op === "shutdown";
+      if (this.off) return this.resting("off");
+      d = { op: "state" };
     }
     if (this.role === "shared" && this.holder !== bot) {
       if (this.holder)
@@ -291,6 +428,7 @@ class Display {
     try {
       if (!this.pipe) {
         if (!["claim", "state", "frame"].includes(d.op)) throw expired();
+        this.off = false;
         if (!this.remote && !hosted) {
           await (boot ??= start().finally(() => {
             boot = undefined;
@@ -507,9 +645,117 @@ export function closeComputers() {
   for (const display of remotes.values()) display.pipe?.close();
   for (const display of Object.values(displays)) display.pipe?.close();
 }
+const keeperTest = test ? process.env.TEST_KEEPER : undefined;
+const cares = !!keeperTest || (!test && !hosted);
+const keep = async (request: CareRequest) => {
+  if (!keeperTest)
+    await (boot ??= start().finally(() => {
+      boot = undefined;
+    }));
+  try {
+    return await care(
+      request,
+      keeperTest
+        ? ["python3", "-I", keeperPath, ...keeperTest.split(":")]
+        : ["ssh", "-F", ssh, "-T", "lima-trial"],
+      !keeperTest,
+    );
+  } catch (e) {
+    throw new Problem(422, (e as Error).message);
+  }
+};
+const tickets = new Tickets();
+// Snapshots, a clean start and what is installed. Only for a bot's private
+// computer in the Linux guest on this Mac. Never this Mac, the shared login or
+// a remote computer.
+async function look(bot: string, d: Display, data: Action) {
+  const account = guestAccount(bot).account;
+  const now = () => ({
+    supported: cares,
+    generation: d.generation,
+    working: d.care && { what: d.care, text: careWords[d.care].doing },
+    last: d.last,
+  });
+  if (data.op === "careState") return now();
+  if (!cares) throw expired();
+  if (d.care) throw new Problem(423, careWords[d.care].doing);
+  if (data.op === "care")
+    return { ...now(), ...(await keep({ op: "show", account })) };
+  if (data.op === "careUpdates")
+    return { ...now(), ...(await keep({ op: "updates", account })) };
+  if (data.op === "careSave") {
+    const name = typeof data.name === "string" ? data.name.trim() : "";
+    if (!name || name.length > 60 || /[\p{Cc}\p{Cf}]/u.test(name))
+      throw new Problem(400, "Give the snapshot a name of up to 60 letters.");
+    return begin("save", { op: "save", account, name });
+  }
+  if (data.op === "careAsk") {
+    const { care: what, id } = data;
+    if (
+      (what !== "restore" &&
+        what !== "delete" &&
+        what !== "reset" &&
+        what !== "erase") ||
+      ((what === "restore" || what === "delete") &&
+        (typeof id !== "string" || !/^[a-f0-9]{16}$/.test(id)))
+    )
+      throw new Problem(400, "Choose a snapshot.");
+    if (
+      data.generation !== d.generation ||
+      d.task ||
+      d.controller ||
+      d.paused ||
+      d.barrier
+    )
+      throw expired();
+    return {
+      ticket: tickets.issue({ bot, what, id, generation: d.generation }),
+      word: careWords[what].word,
+    };
+  }
+  if (data.op === "careDo") {
+    const asked = tickets.redeem(data.ticket, bot);
+    if (
+      !asked ||
+      asked.generation !== d.generation ||
+      d.task ||
+      d.controller ||
+      d.paused ||
+      d.barrier
+    )
+      throw new Problem(
+        409,
+        "This took too long or something changed. Ask again.",
+      );
+    const { word } = careWords[asked.what];
+    if (word && data.typed !== word)
+      throw new Problem(400, "Type " + word + " to go on.");
+    if (asked.what === "delete")
+      return {
+        ...now(),
+        ...(await keep({ op: "delete", account, id: asked.id })),
+      };
+    return begin(asked.what, { op: asked.what, account, id: asked.id });
+  }
+  throw new Problem(400, "Invalid request.");
+
+  // The answer comes right away. The window asks how it is going.
+  function begin(what: CareAction, request: CareRequest) {
+    const generation = data.op === "careSave" ? data.generation : d.generation;
+    d.maintain(generation, what, () => keep(request));
+    return now();
+  }
+}
 export async function computer(bot: string, data: Action) {
   if (data?.op === "targets")
-    return { status: 200, body: { local: enabled, remote: remoteEnabled } };
+    return {
+      status: 200,
+      body: {
+        local: enabled,
+        remote: remoteEnabled,
+        maintenance: enabled && cares,
+      },
+    };
   if (data?.remote === true ? !remoteEnabled : !enabled)
     return {
       status: 503,
@@ -517,8 +763,14 @@ export async function computer(bot: string, data: Action) {
     };
   if (!data || typeof data.op !== "string" || !validRole(bot))
     return { status: 400, body: { error: "Invalid request." } };
+  const caring = data.op.startsWith("care");
   if (data.remote === true) {
-    if (data.shared || data.op === "preview" || data.op === "automate")
+    if (
+      data.shared ||
+      caring ||
+      data.op === "preview" ||
+      data.op === "automate"
+    )
       return {
         status: 400,
         body: { error: "Choose a private remote display." },
@@ -533,6 +785,10 @@ export async function computer(bot: string, data: Action) {
       ? remotes.get(bot)!
       : displays[data.shared === true ? "shared" : bot];
   try {
+    if (caring) {
+      if (display.role === "shared") throw expired();
+      return { status: 200, body: await look(bot, display, data) };
+    }
     return { status: 200, body: await display.perform(bot, data) };
   } catch (e) {
     if (e instanceof Problem)

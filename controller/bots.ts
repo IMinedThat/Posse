@@ -1,3 +1,4 @@
+import { usageHistory } from "./usage-history.ts";
 import { desktopLogin } from "./login.ts";
 import { avatars, extras } from "./preset.ts";
 import { inheritConnectors } from "./integrations.ts";
@@ -209,6 +210,7 @@ export async function preferences(
     ).rows;
     return { status: 200, body: { ...run, facts } };
   }
+  if (op === "usageHistory") return usageHistory(pool, bot, input);
   if (op === "usageAlert") {
     if (
       value !== null &&
@@ -274,7 +276,7 @@ export async function preferences(
   if (op === "list") {
     const settings = (
       await pool.query(
-        "SELECT usage_alert,memory,auto_team,auto_model,identity_revision,auth,remote_model,input_rate,output_rate FROM bots JOIN conversations ON conversations.bot=bots.id WHERE conversations.id=$1",
+        "SELECT usage_alert,memory,auto_team,auto_handoff,delegation_limit,auto_model,identity_revision,auth,remote_model,input_rate,output_rate FROM bots JOIN conversations ON conversations.bot=bots.id WHERE conversations.id=$1",
         [bot],
       )
     ).rows[0];
@@ -382,6 +384,37 @@ export async function preferences(
       [input.enabled, bot, revision],
     );
     return { status: result.rowCount ? 200 : 409 };
+  }
+  if (op === "delegationLimit") {
+    if (
+      value !== null &&
+      (typeof value !== "number" ||
+        !Number.isInteger(value) ||
+        value < 1 ||
+        value > 2147483647)
+    )
+      return { status: 400 };
+    const saved = await pool.query(
+      "UPDATE bots SET delegation_limit=$2 FROM conversations c WHERE bots.id=c.bot AND c.id=$1",
+      [bot, value],
+    );
+    return { status: saved.rowCount ? 200 : 404 };
+  }
+  // How many tasks a day it may give to other bots without being told whom. It
+  // counts from the next one, so it may change while a reply is going.
+  if (op === "choosing") {
+    if (
+      typeof value !== "number" ||
+      !Number.isInteger(value) ||
+      value < -1 ||
+      value > 10
+    )
+      return { status: 400 };
+    await pool.query(
+      "UPDATE bots SET auto_handoff=$2 FROM conversations c WHERE bots.id=c.bot AND c.id=$1",
+      [bot, value],
+    );
+    return { status: 200 };
   }
   if (typeof op !== "string") return { status: 400 };
   const provider = input.provider === undefined ? "api-key" : input.provider;

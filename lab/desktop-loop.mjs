@@ -312,22 +312,31 @@ export async function loop({ page, click, request, path }) {
     const broken = await seed(db, ids[2], "Sort my mail", "", 60, "error");
     await emit(db, broken, "error", "The local model stopped.");
     await iris.getByText("Couldn’t reply", { exact: true }).waitFor();
-    await iris.locator('.signal[data-signal="review"]').waitFor();
+    await iris.locator('[data-mood="stuck"]').waitFor();
+    // Nobody has to do anything about this one, so it doesn't ask for them.
+    assert.equal(await iris.locator(".signal").count(), 0);
     await shot("failed-row");
     await iris.click();
     await turn(broken).getByText("The local model stopped.").waitFor();
-    await iris.locator(".signal").waitFor({ state: "detached" });
     await page.locator(".chief").click();
     await turn(parent).waitFor();
     await page.waitForTimeout(4500);
     assert.equal(await iris.getByText("Couldn’t reply").count(), 0);
-    // A later reply replaces the failure without anyone opening the chat.
+    // A later reply doesn't hide a failure nobody has seen. Opening the chat
+    // does, and then the row is about the later reply.
     const again = await seed(db, ids[3], "Find flights", "", 60, "interrupted");
     await emit(db, again, "interrupted", "Posse restarted.");
     const juno = page.locator('.row[title="Juno Travel"]');
     await juno.getByText("Reply interrupted", { exact: true }).waitFor();
     await seed(db, ids[3], "Find flights again", "Two are direct.", 61);
+    await juno.getByText("Earlier reply failed", { exact: true }).waitFor();
+    assert.equal(await juno.getByText("Two are direct.").count(), 0);
+    await juno.click();
+    await turn(again).getByText("Posse restarted.").waitFor();
+    await page.locator(".chief").click();
+    await turn(parent).waitFor();
     await juno.getByText("Two are direct.").waitFor();
+    assert.equal(await juno.getByText("Earlier reply failed").count(), 0);
 
     // A side question keeps its context apart from its own turns.
     const side = randomUUID();
@@ -343,6 +352,13 @@ export async function loop({ page, click, request, path }) {
       40,
     );
     await db.query("UPDATE runs SET side_id=$2 WHERE id=$1", [question, side]);
+    // A side question that failed says why, in the same words as a chat.
+    const unanswered = await seed(db, "main", "And which system?", "", 41);
+    await db.query(
+      "UPDATE runs SET side_id=$2,status='error',reason='time' WHERE id=$1",
+      [unanswered, side],
+    );
+    await emit(db, unanswered, "error", "This took too long.");
     await click("Activity");
     await click("Library");
     await page
@@ -350,12 +366,13 @@ export async function loop({ page, click, request, path }) {
       .getByRole("button", { name: "Which phones did Patch try?" })
       .click();
     const aside = page.locator(".side-chat");
-    await aside.locator(".side-turn").nth(1).waitFor();
+    await aside.locator(".side-turn").nth(2).waitFor();
+    await aside.getByText("This took too long.").waitFor();
     assert.deepEqual(
       await aside
         .locator(".side-turn")
         .evaluateAll((rows) => rows.map((r) => r.dataset.context)),
-      ["true", "false"],
+      ["true", "false", "false"],
     );
     await aside.getByText("From your chat").waitFor();
     await readable(aside.locator(".mine").first());
@@ -390,15 +407,16 @@ export async function loop({ page, click, request, path }) {
     ]) {
       const id = await seed(db, bot, "Is the page ready?", text, 50, status);
       await db.query(
-        "UPDATE runs SET round_id=$2,speaker=$3,restricted=true,engine='codex' WHERE id=$1",
-        [id, round, name],
+        "UPDATE runs SET round_id=$2,speaker=$3,restricted=true,engine='codex',reason=$4 WHERE id=$1",
+        [id, round, name, status === "error" ? "limit" : null],
       );
+      if (status === "error")
+        await emit(db, id, "error", "Patch’s plan has reached its limit.");
     }
     await page.locator(".room-row", { hasText: "Launch review" }).click();
-    await page
-      .locator(".answer")
-      .getByText("Couldn’t reply", { exact: true })
-      .waitFor();
+    const refused = page.locator(".answer", { hasText: "Patch Engineer" });
+    await refused.getByText("Reached a limit", { exact: true }).waitFor();
+    await refused.getByText("Patch’s plan has reached its limit.").waitFor();
     await readable(page.locator(".discussion .mine").first());
     await shot("room");
     const portrait = await page
@@ -407,7 +425,9 @@ export async function loop({ page, click, request, path }) {
       .boundingBox();
     assert(portrait.width < 40, "Portraits stay beside their names");
 
-    // The same surfaces fit a phone.
+    // The same surfaces fit a phone. A reload opens the last chat again.
+    await page.locator(".chief").click();
+    await turn(stalled).waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
     await turn(stalled).locator(".team-note > summary").click();

@@ -9,6 +9,7 @@
 <p align="center">
   <a href="#download"><strong>Download for Mac</strong></a> ·
   <a href="#what-its-good-for">What it’s good for</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
   <a href="#limits">Limits</a> ·
   <a href="docs/self-hosting.md">Run it on a server</a>
 </p>
@@ -21,7 +22,7 @@
 
 ## What it’s good for
 
-**Finish an errand that crosses two apps.** “Find me a free hour on Tuesday, then email Ana to ask if it works.” Posse reads the calendar, writes the email and shows it to you. It goes out when you approve it.
+**Finish an errand that crosses two apps.** “Find me a free hour on Tuesday, then email Ana to ask if it works.” Posse reads the calendar, writes the email and shows it to you. It goes out when you press **Send**.
 
 **Get the same summary every morning.** “Every weekday at 8, summarize what changed yesterday.” Check the schedule it proposes and confirm. Later, “move that to nine except Fridays” is enough to change it. A plain “remind me in 20 minutes to check the oven” works too.
 
@@ -33,7 +34,7 @@
 
 You need a Mac with an Apple chip, macOS 15 or newer, and a ChatGPT or Claude plan. A Claude plan is used through [Claude Code](https://claude.com/claude-code) on your Mac, so install and sign in to that first. Voice calls need macOS 26 or newer.
 
-1. Download [Posse.dmg](https://github.com/IMinedThat/Posse/releases/download/v0.1.0-beta.4/Posse.dmg), open it and drag Posse into Applications.
+1. Download [Posse.dmg](https://github.com/IMinedThat/Posse/releases/download/v0.1.0-beta.5/Posse.dmg), open it and drag Posse into Applications.
 2. Open Posse. Your Mac says it can't check who made it. Press **Done**.
 3. Open **System Settings**, then **Privacy & Security**. Scroll down to the line about Posse and press **Open Anyway**. Your Mac asks once more: press **Open Anyway** again, not the blue **Move to Trash**. It may want your password.
 4. Press **Connect ChatGPT or Claude** and sign in. Name your first bot, and it says hello.
@@ -54,12 +55,14 @@ To remove Posse, quit it and move it to the Trash. Your chats are in `~/Library/
 
 Open **Marketplace**, choose an app and sign in. Most apps connect through [Composio](https://composio.dev), a separate service that needs its own account. Every app starts switched off for every bot. For each bot you choose:
 
-| Access                        | What the bot can do                                                |
-| ----------------------------- | ------------------------------------------------------------------ |
-| No access                     | Nothing. It doesn't know the app is there.                         |
-| Read only                     | Look things up.                                                    |
-| Ask before writes             | Show you each change and wait for **Approve once** or **Decline**. |
-| Full access to listed actions | Make the changes you ask for without checking each one.            |
+| Access                        | What the bot can do                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------- |
+| No access                     | Nothing. It doesn't know the app is there.                                      |
+| Read only                     | Look things up.                                                                 |
+| Ask before writes             | Show you each change first, such as a new calendar event, and wait for your OK. |
+| Full access to listed actions | Make the changes you ask for without checking each one. Emails still wait.      |
+
+Any bot can write you an email, also without access to your mail. It always comes up on a card in the chat, with **Discard** and **Send**. It waits there for as long as you like, and only you can send it, also with full access or when a schedule wrote it. If no mailbox is connected yet, the card has a button for that.
 
 With full access, Posse still asks when a change seems to come from an email or page it read, and not from you. It can miss such a trick, so give full access only where a mistake is easy to undo.
 
@@ -67,6 +70,8 @@ If a change times out, Posse says it couldn't confirm it and doesn't try again b
 
 ## Limits
 
+- The Vault is experimental. Use disposable test data only. Real Mac lock and recovery behavior still needs verification.
+- Point and Chat can capture private information. Check the selection before sending, especially when macOS Accessibility is off.
 - Your messages go to OpenAI or Anthropic under your own account and count toward your plan. What a bot reads in a connected app goes there too.
 - Anthropic's [terms](https://code.claude.com/docs/en/legal-and-compliance) limit how other apps may use a Claude plan. Read them and decide for yourself. An API key works as well.
 - Schedules run while your Mac is awake and Posse is open. For something always on, use a server.

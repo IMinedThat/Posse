@@ -1,9 +1,13 @@
+import { money } from "./usage-data.ts";
+import { UsageHistory } from "./usage.tsx";
+import { PicksBots } from "./bot-settings.tsx";
 import { parsePreset, type extras } from "../controller/preset.ts";
 import { keyAuth, modelName } from "../controller/providers.ts";
 export { modelName };
 import type { Template } from "./settings.tsx";
 import { AvatarStyle, savedPortrait } from "./avatar.tsx";
 import { useContext, useEffect, useState } from "react";
+import { ArrowUpRight } from "lucide-react";
 export function modelOf(bot: {
   auth?: string;
   model?: string;
@@ -317,6 +321,8 @@ export function NewBot({
 }
 type Settings = {
   auto_team: boolean;
+  auto_handoff: number;
+  delegation_limit: number | null;
   contacts: { id: string; name: string }[];
   archived: { id: string; note: string; expires?: string }[];
   facts: {
@@ -334,6 +340,7 @@ type Settings = {
   remote_model: string;
   input_rate: string;
   output_rate: string;
+  subscription?: boolean;
   usage_alert?: string;
   usage: {
     model: string;
@@ -348,6 +355,7 @@ type Settings = {
   }[];
 };
 export function Preferences({
+  workspaceUsage = false,
   bot,
   mode,
   generation,
@@ -355,6 +363,7 @@ export function Preferences({
 }: {
   bot: string;
   mode: string;
+  workspaceUsage?: boolean;
   generation?: number;
   close: () => void;
 }) {
@@ -431,8 +440,14 @@ export function Preferences({
     }
   }
   if (!data) return <small>{error || "Loading…"}</small>;
+  const spent = (data.usage ?? []).reduce(
+    (sum, u) => sum + Number(u.estimate ?? 0),
+    0,
+  );
   return (
-    <div className="work bot-options">
+    <div
+      className={"work bot-options" + (mode === "Usage" ? " usage-page" : "")}
+    >
       {mode === "Memory" ? (
         <>
           <small>
@@ -604,55 +619,95 @@ export function Preferences({
             Share parts of multi-step requests with other bots. To use this
             once, start a message with “Use your team to…”.
           </small>
+          <label>
+            Daily limit for all delegated tasks
+            <select
+              value={data.delegation_limit ?? ""}
+              disabled={busy}
+              onChange={(e) =>
+                void update({
+                  op: "delegationLimit",
+                  value: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+            >
+              <option value="">Unlimited</option>
+              {[...new Set([3, 5, 10, 25, 50, 100, data.delegation_limit])]
+                .filter((n): n is number => n != null)
+                .sort((a, b) => a - b)
+                .map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <small>
+            Counts tasks this bot asks others to do, including ones you assign
+            by name. Resets at midnight UTC.
+          </small>
+          <PicksBots
+            limit={data.auto_handoff}
+            busy={busy}
+            save={(value) => void update({ op: "choosing", value })}
+          />
         </>
       ) : mode === "Usage" ? (
         <>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const n = new FormData(e.currentTarget).get("threshold");
-              void update({ op: "usageAlert", value: n ? Number(n) : null });
-            }}
-          >
-            <label>
-              Alert at estimated spend (USD)
-              <input
-                type="number"
-                step=".01"
-                min=".01"
-                max="1000000"
-                name="threshold"
-                defaultValue={data.usage_alert ?? ""}
-                placeholder="Off"
-              />
-            </label>
-            <button disabled={busy}>Save alert</button>
-            <small>
-              Based on retained runs with known rates. This alert does not cap
-              spending. Clear the amount to turn it off.
-            </small>
-            {data.usage_alert && (
-              <small role="status">
-                {data.usage.reduce(
-                  (sum, r) => sum + Number(r.estimate ?? 0),
-                  0,
-                ) >= Number(data.usage_alert)
-                  ? "Estimated spend reached"
-                  : "Alert set for"}{" "}
-                ${data.usage_alert}
-              </small>
-            )}
-          </form>
-          {keyAuth(data.auth) && (
+          <UsageHistory initialAll={workspaceUsage} key={bot} bot={bot} request={api} />
+          <h4>This bot’s spending</h4>
+          <div className="usage-card">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void saveRates(new FormData(e.currentTarget));
+                const n = new FormData(e.currentTarget).get("threshold");
+                void update({ op: "usageAlert", value: n ? Number(n) : null });
               }}
             >
-              <label>
-                Price per million tokens (USD), from your provider
-                <span className="rates">
+              <label htmlFor="usage-threshold">
+                Alert at estimated spend
+                <small role="status">
+                  {data.usage_alert
+                    ? (spent >= Number(data.usage_alert)
+                        ? "Estimated spend reached "
+                        : "Alert set for ") +
+                      money(Number(data.usage_alert)) +
+                      ". " +
+                      money(spent) +
+                      " estimated so far."
+                    : "Off. " + money(spent) + " estimated so far."}
+                </small>
+              </label>
+              <span className="usage-money">
+                $
+                <input
+                  id="usage-threshold"
+                  type="number"
+                  step=".01"
+                  min=".01"
+                  max="1000000"
+                  name="threshold"
+                  defaultValue={data.usage_alert ?? ""}
+                  placeholder="Off"
+                />
+              </span>
+              <button disabled={busy} aria-label="Save alert">
+                Save
+              </button>
+            </form>
+            {keyAuth(data.auth) && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void saveRates(new FormData(e.currentTarget));
+                }}
+              >
+                <span className="usage-label">
+                  Price per million tokens
+                  <small>In US dollars, from your provider</small>
+                </span>
+                <span className="usage-money" data-rate>
+                  In $
                   <input
                     name="input"
                     type="number"
@@ -662,6 +717,9 @@ export function Preferences({
                     placeholder="Input"
                     defaultValue={data.input_rate ?? ""}
                   />
+                </span>
+                <span className="usage-money" data-rate>
+                  Out $
                   <input
                     name="output"
                     type="number"
@@ -672,59 +730,85 @@ export function Preferences({
                     defaultValue={data.output_rate ?? ""}
                   />
                 </span>
-              </label>
-              <button disabled={busy}>Save prices</button>
-            </form>
-          )}
-          {!data.usage.length && <p>No model runs yet.</p>}
-          {data.usage.map((u, i) => (
-            <article key={i}>
-              <b>
-                {u.auth === "gemini"
-                  ? "Google · "
-                  : u.auth === "anthropic"
-                    ? "Anthropic · "
-                    : u.auth === "chatgpt"
-                      ? "ChatGPT · "
-                      : u.auth === "api-key"
-                        ? "OpenAI · "
-                        : ""}
-                {modelName(u.model)}
-              </b>
-              <p>
-                {u.turns} runs · {u.measured} measured
-              </p>
-              {u.input != null && (
-                <p>
-                  {Number(u.input).toLocaleString()} input ·{" "}
-                  {Number(u.output).toLocaleString()} output tokens
-                </p>
-              )}
-              {Number(u.cached) > 0 && (
-                <small>{u.cached} cached input tokens</small>
-              )}
-              <small>
-                {u.auth === "none"
-                  ? "Local · No inference bill"
-                  : u.auth === "chatgpt"
-                    ? "Counts toward your ChatGPT plan"
-                    : u.auth === "claude"
-                      ? "Counts toward your Claude plan"
-                      : u.estimate != null
-                        ? "Estimated $" +
-                          Number(u.estimate).toFixed(6) +
-                          " for " +
-                          u.priced +
-                          " runs"
-                        : "API cost unknown"}
-              </small>
-            </article>
-          ))}
+                <button disabled={busy} aria-label="Save prices">
+                  Save
+                </button>
+              </form>
+            )}
+            {data.subscription && (
+              <button
+                className="usage-plan"
+                disabled={busy}
+                onClick={() =>
+                  void update({ op: "manageUsage", provider: "chatgpt" })
+                }
+              >
+                Manage ChatGPT usage in browser
+                <ArrowUpRight />
+              </button>
+            )}
+          </div>
           <small>
-            Based on retained runs. Estimates use your rates, with cached input
-            counted at the full input rate. Clearing a private chat removes its
-            counts. Group usage remains until you delete that group.
+            Based on retained runs with known rates. This alert does not cap
+            spending. Clear the amount to turn it off.
           </small>
+          <details className="usage-more">
+            <summary>All retained runs of this bot</summary>
+            {!data.usage.length && <small>No model runs yet.</small>}
+            <ul className="usage-models">
+              {data.usage.map((u, i) => (
+                <li key={i}>
+                  <b>
+                    {{
+                      claude: "Claude · ",
+                      gemini: "Google · ",
+                      anthropic: "Anthropic · ",
+                      chatgpt: "ChatGPT · ",
+                      "api-key": "OpenAI · ",
+                    }[u.auth] ?? ""}
+                    {modelName(u.model)}
+                  </b>
+                  <span>
+                    {Number(u.turns).toLocaleString()} runs ·{" "}
+                    {Number(u.measured).toLocaleString()} measured
+                  </span>
+                  <small>
+                    {u.input != null &&
+                      Number(u.input).toLocaleString() +
+                        " input" +
+                        (Number(u.cached) > 0
+                          ? " (" +
+                            Number(u.cached).toLocaleString() +
+                            " cached)"
+                          : "") +
+                        " · " +
+                        Number(u.output).toLocaleString() +
+                        " output tokens · "}
+                    {u.auth === "none"
+                      ? "Local, no inference bill"
+                      : u.auth === "chatgpt"
+                        ? "Counts toward your ChatGPT plan"
+                        : u.auth === "claude"
+                          ? "Counts toward your Claude plan"
+                          : u.estimate != null
+                            ? "Estimated " +
+                              money(Number(u.estimate)) +
+                              " for " +
+                              u.priced +
+                              " of " +
+                              u.turns +
+                              " runs"
+                            : "API cost unknown"}
+                  </small>
+                </li>
+              ))}
+            </ul>
+            <small>
+              Estimates use your prices and count cached input at the full input
+              price. Clearing a private chat removes its runs. Group runs stay
+              until you delete that group.
+            </small>
+          </details>
         </>
       ) : null}
       {error && <small role="alert">{error}</small>}

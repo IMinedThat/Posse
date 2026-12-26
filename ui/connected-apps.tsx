@@ -1,18 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { useEscape } from "./escape.ts";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronRight, Search } from "lucide-react";
 import { apps } from "../controller/app-catalog.ts";
 import {
   field,
   levels,
+  type Level,
   shelves,
   type App,
+  type AppAccount,
   type AppState,
-  type Review,
   type Grant,
   type AppAction,
 } from "../controller/app-actions.ts";
 import { official } from "../controller/official.ts";
+import { onPlan } from "../controller/providers.ts";
 import { Mark } from "./connector-logos.tsx";
+import { MailRulesPanel } from "./mail-rules-panel.tsx";
 import "./connected-apps.css";
 
 const entryOf = (app: App) => official.find((e) => e.name === app.name);
@@ -22,6 +26,209 @@ const listing = (app: App, write: boolean) =>
     .filter((t) => t.write === write)
     .map((t) => t.title)
     .join(" · ");
+// Short rows with a name each, so nobody has to read a whole paragraph to find
+// the one thing they wonder about.
+type Row = [name: string, says: string, more?: string];
+export function Facts({ title, rows }: { title?: ReactNode; rows: Row[] }) {
+  const id = useId();
+  return (
+    <div
+      className="facts"
+      {...(title && { role: "group", "aria-labelledby": id })}
+    >
+      {title && <h4 id={id}>{title}</h4>}
+      <dl>
+        {rows.map(([name, says, more]) => (
+          <div key={name}>
+            <dt>{name}</dt>
+            <dd>
+              {says}
+              {more && <small>{more}</small>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+// What one bot can do with one account. It says what the controller does and
+// decides nothing.
+export function abilities(
+  app: App,
+  level: Level,
+  plan: boolean,
+  // The person turned off email drafts for this bot.
+  undrafted = false,
+): Row[] {
+  const mail = app.actions.some((t) => t.draft);
+  const reads = level !== "off";
+  // Other models have no part in this. The person can still run an action.
+  const used = plan ? "Yes" : "Only when you run it below";
+  const changes = {
+    off: "No",
+    read: "No",
+    ask: plan ? "Asks you each time" : "Only when you run it below",
+    full: plan ? "Yes, without asking" : "Only when you run it below",
+  }[level];
+  const strays =
+    level === "full" && plan
+      ? "It still asks if the idea seems to come from something it read."
+      : undefined;
+  if (!mail)
+    return [
+      ["Read", reads ? used : "No"],
+      ...(app.actions.some((t) => t.write)
+        ? [["Make changes", changes, strays] as Row]
+        : []),
+    ];
+  const others = app.actions.filter((t) => t.write && !t.draft);
+  return [
+    [
+      "Write a new email",
+      !plan
+        ? "No, not with its model"
+        : undrafted
+          ? "No, you turned drafts off"
+          : "Yes, on a card in its chat",
+      plan && !undrafted ? "This takes no access to the mailbox." : undefined,
+    ],
+    ["Read and search", reads ? used : "No", listing(app, false)],
+    [
+      "Answer an email",
+      !plan
+        ? "No, not with its model"
+        : undrafted
+          ? "No, you turned drafts off"
+          : reads
+            ? "Yes, on a card in its chat"
+            : "No, it can’t read the mailbox",
+    ],
+    ["Send", "Only you, with Send on the card"],
+    [
+      "Other changes",
+      changes,
+      others.map((t) => t.title).join(" · ") + (strays ? ". " + strays : ""),
+    ],
+  ];
+}
+// A bot without access can still write an email, so that isn’t “no access”.
+const accessName = (app: App, level: Level) =>
+  level === "off" && app.actions.some((t) => t.draft)
+    ? "Can’t read this mailbox"
+    : levels[level];
+// What one bot may do with one account, here and in Settings. Only full access
+// takes a second yes. Posse checks each level again before anything happens.
+export function AppAccess({
+  app,
+  account,
+  bot,
+  grant,
+  busy,
+  undrafted,
+  folded,
+  allow,
+}: {
+  app: App;
+  account: AppAccount;
+  bot: { name: string; generation?: number; auth?: string };
+  grant?: Grant;
+  busy: boolean;
+  undrafted: boolean;
+  // Leaves the details for whoever asks for them.
+  folded?: boolean;
+  allow: (level: Level) => void;
+}) {
+  const [sure, ask] = useState(false);
+  useEscape(sure, () => ask(false));
+  const level = grant?.level ?? "off";
+  const mail = app.actions.some((t) => t.draft);
+  const writes = app.actions.some((t) => t.write);
+  const rows = abilities(app, level, onPlan(bot.auth), undrafted);
+  const title = `What ${bot.name} can do with ${account.label}`;
+  return (
+    <>
+      <label>
+        Access for {bot.name}
+        <select
+          disabled={busy || bot.generation === undefined}
+          value={level}
+          onChange={(e) => {
+            const next = e.target.value as Level;
+            ask(next === "full");
+            if (next !== "full") allow(next);
+          }}
+        >
+          {(Object.keys(levels) as Level[])
+            .filter((k) => writes || k === "off" || k === "read")
+            .map((k) => (
+              <option key={k} value={k}>
+                {accessName(app, k)}
+              </option>
+            ))}
+        </select>
+      </label>
+      {sure && (
+        <>
+          <small>
+            Allow {bot.name} to perform all listed actions on {account.label}{" "}
+            without asking, including external changes? If a change seems to
+            come from something it read, and not from you, Posse still asks.
+            {mail && " Emails still wait for you to press Send."}
+          </small>
+          <div className="actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                ask(false);
+                allow("full");
+              }}
+            >
+              Allow without asking
+            </button>
+            <button type="button" onClick={() => ask(false)}>
+              Cancel
+            </button>
+          </div>
+        </>
+      )}
+      {folded ? (
+        <details>
+          <summary>{title}</summary>
+          <Facts rows={rows} />
+        </details>
+      ) : (
+        <Facts title={title} rows={rows} />
+      )}
+    </>
+  );
+}
+// The address comes from the service. The name beside it is whatever the person
+// typed, so it says nothing about whose mailbox this is.
+export type Shown = AppAccount & { address?: string };
+function Mailbox({ account, service }: { account: Shown; service: string }) {
+  if (account.address)
+    return (
+      <p className="mailbox">
+        <b>{account.address}</b>
+        <small>
+          {account.active
+            ? `${service} gave Posse this address.`
+            : "The address from the last sign-in."}
+        </small>
+      </p>
+    );
+  if (!account.active) return null;
+  return (
+    <p className="mailbox">
+      <b>Address not confirmed here yet</b>
+      <small>
+        “{account.label}” is only the name it has in Posse. Check From on an
+        email’s card before you send it.
+      </small>
+    </p>
+  );
+}
 export async function appRequest(bot: string, op: string, data: object = {}) {
   const response = await fetch(
     "/integrations?conversation=" + encodeURIComponent(bot),
@@ -43,7 +250,7 @@ export async function appRequest(bot: string, op: string, data: object = {}) {
 }
 type Props = {
   initial: string;
-  bots: Record<string, { name: string; generation?: number }>;
+  bots: Record<string, { name: string; generation?: number; auth?: string }>;
   selected: string;
   choose: (id: string) => void;
   close: () => void;
@@ -70,6 +277,7 @@ export function ConnectedApps({
   // Where to sign in, for when the browser didn't open by itself.
   const [page, show] = useState<{ id: string; url: string; opened: boolean }>();
   const [confirm, ask] = useState("");
+  useEscape(!!confirm, () => ask(""));
   const [bot, pick] = useState(initial);
   const [search, look] = useState("");
   async function run(op: string, data: object = {}, owner = initial) {
@@ -134,11 +342,31 @@ export function ConnectedApps({
   // These services have their own quick sign-in. The others need a project or token.
   const quick = !!entry?.account && !entry.account.method;
   const writes = !!app?.actions.some((t) => t.write);
+  const mail = !!app?.actions.some((t) => t.draft);
   const count = (id: string) =>
     state?.accounts.filter((a) => a.active && a.app === id).length ?? 0;
   const ready = state?.accounts.filter((a) => a.active).length ?? 0;
   const lapsed = (id: string) =>
     !!state?.accounts.some((a) => a.lapsed && a.app === id);
+  // Rules live in their own list, and only this one fact is shown elsewhere.
+  const refresh = () =>
+    void appRequest(initial, "state").then(set, () => undefined);
+  // The rules below are read anew after a change up here.
+  const [turned, turn] = useState(0);
+  async function allow(owner: string) {
+    wait(true);
+    fail("");
+    try {
+      await appRequest(owner, "mailRule", { do: "drafting", on: true });
+      turn((n) => n + 1);
+      set(await appRequest(initial, "state"));
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      wait(false);
+    }
+  }
+  const undrafted = (state?.undrafted ?? []).filter((k) => bots[k]);
   // The bots an account is shared with, in words.
   const holders = (account: string) => {
     const names = (state?.grants ?? [])
@@ -173,6 +401,19 @@ export function ConnectedApps({
         ] as const,
     ),
   ].filter(([, list]) => list.length);
+  const terms = (
+    <Facts
+      title="Data and cost"
+      rows={[
+        [
+          "Composio",
+          "Handles sign-in and receives what each action sends and gets back. It may retain that.",
+        ],
+        ["Your bot", "Results can go to its model and chat."],
+        ["Cost", "Usage counts toward your Composio plan."],
+      ]}
+    />
+  );
   return (
     <div className="app-panel">
       <button disabled={busy} className="return" onClick={close}>
@@ -191,6 +432,21 @@ export function ConnectedApps({
           {writes ? listing(app, true) : "None. Posse only reads here."}
         </p>
       )}
+      {/* Also without a mailbox, so there is always a way back. */}
+      {mail && undrafted.length > 0 && (
+        <fieldset className="grant-picker">
+          <legend>Email drafts are off</legend>
+          <small>
+            These bots can’t make email cards, in any mailbox. With drafts on,
+            every email still waits for you to press Send.
+          </small>
+          {undrafted.map((k) => (
+            <button key={k} disabled={busy} onClick={() => void allow(k)}>
+              Turn on for {bots[k].name}
+            </button>
+          ))}
+        </fieldset>
+      )}
       {quick && !accounts.length && (
         <fieldset className="grant-picker">
           <legend>Only need to read?</legend>
@@ -202,11 +458,8 @@ export function ConnectedApps({
           </button>
         </fieldset>
       )}
-      <small>
-        Composio handles sign-in and receives action inputs and results. It may
-        retain them. Usage counts toward your Composio plan. Results can go to
-        your bot’s model and chat.
-      </small>
+      {/* Before anything is connected this comes first, later it is below. */}
+      {!accounts.some((a) => a.active) && terms}
       {issue && <small role="alert">{issue}</small>}
       {state && !state.durable && (
         <small>
@@ -238,7 +491,11 @@ export function ConnectedApps({
                         })
                       }
                     >
-                      {o.name} · {o.id}
+                      {o.name}
+                      {/* Only tells two with the same name apart. */}
+                      {login.organizations!.some(
+                        (x) => x !== o && x.name === o.name,
+                      ) && " · " + o.id}
                     </button>
                   ))}
                 </>
@@ -273,11 +530,16 @@ export function ConnectedApps({
             </>
           ) : (
             <>
-              <small>
-                Use your own Composio For You account. Browser approval gives
-                Posse a personal key that can reach all your Composio projects.
-                Only use this on your own device.
-              </small>
+              <Facts
+                rows={[
+                  ["Account", "Your own Composio For You account."],
+                  [
+                    "Reach",
+                    "Browser approval gives Posse a personal key that can reach all your Composio projects.",
+                  ],
+                  ["Where", "Only use this on your own device."],
+                ]}
+              />
               <button
                 className="white"
                 disabled={busy}
@@ -289,11 +551,17 @@ export function ConnectedApps({
                 <summary>Use a project key instead</summary>
                 <div className="grant-picker">
                   <small>
-                    For narrower access, create a Composio Platform project key.
-                    Give Connected accounts read only, Session management write
-                    only and Session tool execution write only. Leave other
-                    permissions off.
+                    For narrower access, create a Composio Platform project key
+                    with only these permissions.
                   </small>
+                  <Facts
+                    rows={[
+                      ["Connected accounts", "Read only"],
+                      ["Session management", "Write only"],
+                      ["Session tool execution", "Write only"],
+                      ["Everything else", "Off"],
+                    ]}
+                  />
                   <button onClick={() => void run("dashboard")} disabled={busy}>
                     Open Composio dashboard
                   </button>
@@ -370,7 +638,8 @@ export function ConnectedApps({
             (confirm === "forget" ? (
               <>
                 <small>
-                  This removes all Composio access from Posse. Revoke upstream
+                  This removes all Composio access from Posse, and the email
+                  rules of each mailbox, also blocked people. Revoke upstream
                   connections and the key separately in Composio.
                 </small>
                 <button disabled={busy} onClick={() => void run("forget")}>
@@ -404,6 +673,7 @@ export function ConnectedApps({
                         ? "Needs a new sign-in"
                         : "Sign-in not finished"}
                 </legend>
+                {mail && <Mailbox account={account} service={name} />}
                 {!account.active &&
                   (account.signing ? (
                     <>
@@ -412,7 +682,7 @@ export function ConnectedApps({
                         close Marketplace meanwhile.
                       </small>
                       {page?.id === id && (
-                        <details open={!page.opened}>
+                        <details open={!page.opened} data-shown>
                           <summary>Browser didn’t open?</summary>
                           <label>
                             Copy this private address into your browser
@@ -451,77 +721,50 @@ export function ConnectedApps({
                         {Object.entries(bots).map(([k, v]) => (
                           <option key={k} value={k}>
                             {v.name} ·{" "}
-                            {
-                              levels[
-                                state.grants.find(
-                                  (g) =>
-                                    g.conversation === k && g.account === id,
-                                )?.level ?? "off"
-                              ]
-                            }
+                            {accessName(
+                              app,
+                              state.grants.find(
+                                (g) => g.conversation === k && g.account === id,
+                              )?.level ?? "off",
+                            )}
                           </option>
                         ))}
                       </select>
                     </label>
-                    <label>
-                      Access for {bots[bot]?.name}
-                      <select
-                        disabled={busy || bots[bot]?.generation === undefined}
-                        value={grant?.level ?? "off"}
-                        onChange={(e) => {
-                          const level = e.target.value;
-                          if (level === "full") ask(id + "full");
-                          else
-                            void run(
-                              "access",
-                              {
-                                id,
-                                level,
-                                revision: grant?.revision,
-                                generation: bots[bot].generation,
-                              },
-                              bot,
-                            );
-                        }}
-                      >
-                        {Object.entries(levels)
-                          .filter(
-                            ([k]) => writes || k === "off" || k === "read",
+                    {bots[bot] && (
+                      <AppAccess
+                        // A question about one bot never stays for another.
+                        key={"access " + bot}
+                        app={app}
+                        account={account}
+                        bot={bots[bot]}
+                        grant={grant}
+                        busy={busy}
+                        undrafted={undrafted.includes(bot)}
+                        allow={(level) =>
+                          void run(
+                            "access",
+                            {
+                              id,
+                              level,
+                              revision: grant?.revision,
+                              generation: bots[bot].generation,
+                            },
+                            bot,
                           )
-                          .map(([k, v]) => (
-                            <option key={k} value={k}>
-                              {v}
-                            </option>
-                          ))}
-                      </select>
-                    </label>
-                    {confirm === id + "full" && (
-                      <>
-                        <small>
-                          Allow {bots[bot].name} to perform all listed actions
-                          on {account.label} without asking, including external
-                          changes? If a change seems to come from something it
-                          read, and not from you, Posse still asks.
-                        </small>
-                        <button
-                          disabled={busy}
-                          onClick={() =>
-                            void run(
-                              "access",
-                              {
-                                id,
-                                level: "full",
-                                revision: grant?.revision,
-                                generation: bots[bot].generation,
-                              },
-                              bot,
-                            )
-                          }
-                        >
-                          Allow without asking
-                        </button>
-                        <button onClick={() => ask("")}>Cancel</button>
-                      </>
+                        }
+                      />
+                    )}
+                    {mail && bots[bot] && (
+                      <details key={"rules " + bot}>
+                        <summary>Email rules for {bots[bot].name}</summary>
+                        <MailRulesPanel
+                          key={turned}
+                          ask={(op, data) => appRequest(bot, op, data)}
+                          at={{ account: id }}
+                          changed={refresh}
+                        />
+                      </details>
                     )}
                     {grant && (
                       <Manual
@@ -559,8 +802,10 @@ export function ConnectedApps({
                 {confirm === id && (
                   <>
                     <small>
-                      Remove this account for all bots. Revoke provider access
-                      separately in Composio.
+                      Remove this account for all bots.
+                      {mail &&
+                        " Its email rules go too, also blocked people."}{" "}
+                      Revoke provider access separately in Composio.
                     </small>
                     <button
                       disabled={busy}
@@ -578,12 +823,25 @@ export function ConnectedApps({
             <legend>
               {accounts.length ? "Add another account" : "Connect " + name}
             </legend>
-            <small>
-              Review the permissions in your browser.{" "}
-              {app.note && app.note + " "}No bots get access until you choose
-              one. ChatGPT and Claude plans can use these actions in regular
-              chats. Other models can use results you run manually.
-            </small>
+            <Facts
+              rows={[
+                [
+                  "Permissions",
+                  "Review them in your browser." +
+                    (app.note ? " " + app.note : ""),
+                ],
+                [
+                  "Access",
+                  mail
+                    ? "Any bot can then show you an email to send. No bot can read your mail until you choose one."
+                    : "No bots get access until you choose one.",
+                ],
+                [
+                  "Models",
+                  "ChatGPT and Claude plans can use these actions in regular chats. Other models can use results you run manually.",
+                ],
+              ]}
+            />
             {state.personal && (
               <>
                 <button
@@ -602,7 +860,10 @@ export function ConnectedApps({
                           void run("adopt", { app: app.id, remote: c.remote })
                         }
                       >
-                        Use {c.label} · {c.remote.slice(-6)}
+                        Use {c.label}
+                        {choices.items.some(
+                          (x) => x !== c && x.label === c.label,
+                        ) && " · " + c.remote.slice(-6)}
                       </button>
                     ))
                   ) : (
@@ -613,7 +874,7 @@ export function ConnectedApps({
               </>
             )}
             <label>
-              Account name
+              Account name{!accounts.length && " (optional)"}
               <input
                 value={label}
                 maxLength={32}
@@ -624,7 +885,7 @@ export function ConnectedApps({
             </label>
             <button
               className="white"
-              disabled={busy || !label.trim()}
+              disabled={busy || (!!accounts.length && !label.trim())}
               onClick={() =>
                 void run("link", { app: app.id, label: label.trim() })
               }
@@ -634,6 +895,7 @@ export function ConnectedApps({
           </fieldset>
         </>
       )}
+      {accounts.some((a) => a.active) && terms}
       {busy && <small role="status">Checking…</small>}
       {app && (
         <div className="actions">
@@ -660,6 +922,7 @@ function Manual({ grant, actions }: { grant: Grant; actions: AppAction[] }) {
   const [result, display] = useState("");
   const [busy, wait] = useState(false);
   const [review, ask] = useState(false);
+  useEscape(review, () => ask(false));
   const action = actions.find((t) => t.slug === slug)!;
   async function run() {
     wait(true);
@@ -759,10 +1022,12 @@ function Manual({ grant, actions }: { grant: Grant; actions: AppAction[] }) {
 }
 // Another bot is waiting. Its request is in its own chat.
 export function ApprovalElsewhere({
+  stale,
   name,
   title,
   open,
 }: {
+  stale: boolean;
   name: string;
   title: string;
   open: () => void;
@@ -770,87 +1035,14 @@ export function ApprovalElsewhere({
   return (
     <section role="status" className="app-review elsewhere">
       <span>
-        <strong>{name} needs your OK</strong>
+        <strong>
+          {stale ? "Reconnect to check this request." : name + " needs your OK"}
+        </strong>
         <small>{title}</small>
       </span>
       <button className="white" onClick={open}>
         Open chat
       </button>
-    </section>
-  );
-}
-export function AppApproval({ bot }: { bot: string }) {
-  const [review, set] = useState<Review>();
-  const [deciding, wait] = useState(false);
-  const [issue, fail] = useState("");
-  // A check already under way when you answer must not bring the card back.
-  const answered = useRef<string>(undefined);
-  useEffect(() => {
-    let stopped = false;
-    let timer: number;
-    async function poll() {
-      try {
-        const data = await appRequest(bot, "review");
-        if (!stopped)
-          set(data.review?.id === answered.current ? undefined : data.review);
-      } catch {}
-      if (!stopped) timer = window.setTimeout(poll, 1250);
-    }
-    void poll();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [bot]);
-  if (!review) return null;
-  async function decide(allow: boolean) {
-    wait(true);
-    try {
-      await appRequest(bot, "decide", { id: review!.id, allow });
-      answered.current = review!.id;
-      set(undefined);
-      fail("");
-    } catch {
-      fail(
-        allow
-          ? "This request ended before your answer arrived. Nothing was approved here."
-          : "This request already ended.",
-      );
-    } finally {
-      wait(false);
-    }
-  }
-  return (
-    <section
-      role="region"
-      aria-label="Approve change"
-      className="app-review here"
-    >
-      <strong>
-        {review.title} · {review.service}
-      </strong>
-      <small>Via Composio · Review this one change</small>
-      {review.why && <small>{review.why}</small>}
-      {review.fields.map(([label, value]) => (
-        <div key={label}>
-          {/* Hints for the model, such as the format, mean nothing here. */}
-          <small>{label.replace(/ \([^)]*\)$/, "")}</small>
-          <pre>{value}</pre>
-        </div>
-      ))}
-      {issue && <small role="alert">{issue}</small>}
-      <div className="actions">
-        <button disabled={deciding} onClick={() => void decide(false)}>
-          Decline
-        </button>
-        <button
-          disabled={deciding}
-          className="white"
-          onClick={() => void decide(true)}
-        >
-          Approve once
-        </button>
-      </div>
     </section>
   );
 }

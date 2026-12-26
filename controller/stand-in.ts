@@ -44,8 +44,11 @@ export function standInReply(messages: Message[]) {
   );
 }
 export async function* standInParts(messages: Message[], signal?: AbortSignal) {
-  for (const word of standInReply(messages).match(/\S+\s*/g) ?? []) {
+  const words = standInReply(messages).match(/\S+\s*/g) ?? [];
+  const limit = process.env.TEST_REPLY_LIMIT === "1" ? 8 : Infinity;
+  for (const word of words.slice(0, limit)) {
     await delay(40, undefined, { signal });
     yield word;
   }
+  return words.length > limit;
 }

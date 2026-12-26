@@ -1,0 +1,670 @@
+/* Teaching a task: the computer with its guide, the setup page and the review. */
+.computer.teach {
+  grid-template-columns: minmax(0, 1fr) clamp(250px, 30%, 330px);
+  align-items: start;
+  gap: 14px 22px;
+  margin-top: 10px;
+}
+.computer.teach > .teach-path {
+  grid-column: 1 / -1;
+}
+.computer.teach > .teach-stage {
+  grid-area: 2 / 1 / span 2;
+}
+.computer.teach > .teach-guide {
+  grid-area: 2 / 2 / span 2;
+}
+.computer.teach:has(> .teach-aside) {
+  grid-template-rows: auto auto 1fr;
+}
+.computer.teach > .teach-aside {
+  grid-area: 2 / 2;
+}
+.computer.teach:has(> .teach-aside) > .teach-guide {
+  grid-area: 3 / 2;
+}
+.computer.teach[data-alone] > .teach-guide {
+  grid-area: auto;
+}
+.computer.teach[data-alone] {
+  grid-template-columns: minmax(0, 1fr);
+}
+[role="dialog"].large:has(.computer.teach) {
+  width: min(1240px, 96%);
+}
+/* Every stage that has no screen to show is as wide as the next one. */
+[role="dialog"]:has(.teach-review, .teach-try, .teach-setup, [data-alone]),
+[role="dialog"].large:has(.teach-setup, .teach[data-alone]) {
+  width: min(640px, 96%);
+}
+/* Where a lesson is. */
+.teach-path {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--subtle, #aaa);
+}
+:is(.teach-path, .teach-steps, .teach-list, .teach-setup, .teach-flagged) li {
+  margin: 0;
+}
+.teach-path li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.teach-path i {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--edge, #444);
+  font-size: 11px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.teach-path svg {
+  width: 12px;
+  height: 12px;
+}
+.teach-path [aria-current] {
+  color: var(--ink, #eee);
+  font-weight: 500;
+}
+.teach-path [aria-current] i {
+  background: var(--action, #eee);
+  color: var(--on-action, #141414);
+  box-shadow: none;
+}
+.identity .teach-path {
+  margin-bottom: 16px;
+}
+.teach-stage,
+.teach-guide,
+.teach-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+.teach :is(small, p),
+.teach-setup :is(p, li) {
+  color: var(--subtle, #bcbcbc);
+  line-height: 1.45;
+}
+.teach :is(h3, p),
+.teach-setup :is(h3, p) {
+  margin: 0;
+}
+.teach h3,
+.teach-setup h3 {
+  font-size: 16px;
+  font-weight: 600;
+}
+/* The controls stay in one place from the first press to the last. */
+.teach-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-height: 34px;
+}
+.teach-status > [role="status"] {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.teach-status > .teach-actions {
+  flex: none;
+}
+.teach-status i {
+  flex: none;
+  align-self: center;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--subtle, #aaa);
+}
+.teach-status strong {
+  flex: none;
+  font-weight: 600;
+}
+.teach[data-state="recording"] .teach-status i {
+  background: #e5484d;
+  box-shadow: none;
+  animation: teach-on 1.6s ease-in-out infinite;
+}
+.teach[data-state="recording"] .teach-status strong {
+  color: var(--problem, #ff9d94);
+}
+/* The frame around the screen says it too, wherever someone looks. */
+.computer.teach[data-state="recording"] img.manual {
+  outline: 3px solid #e5484d;
+}
+.computer.teach[data-state="paused"] img.manual {
+  outline: 2px dashed var(--subtle, #aaa);
+}
+/* As large as it can be with everything around it in view. */
+.teach-screen {
+  position: relative;
+  width: min(100%, max(300px, (100dvh - 250px) * 1.506));
+}
+.computer .teach-screen :is(img, .waiting) {
+  width: 100%;
+}
+.teach-spot {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  margin: -13px;
+  border-radius: 50%;
+  border: 2px solid var(--subtle, #aaa);
+  opacity: 0;
+  pointer-events: none;
+  animation: teach-spot 0.5s ease-out;
+}
+.teach[data-state="recording"] .teach-spot {
+  border-color: #e5484d;
+}
+@keyframes teach-spot {
+  from {
+    opacity: 1;
+    transform: scale(0.35);
+  }
+}
+@keyframes teach-on {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .teach[data-state="recording"] .teach-status i {
+    animation: none;
+  }
+  /* It still says where the click went, only without moving. */
+  .teach-spot {
+    animation-timing-function: step-end;
+  }
+}
+.teach-setup ol {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.45;
+}
+.teach-guide label {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--subtle, #bcbcbc);
+}
+.teach-guide .teach-private {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--control, #292929);
+  font-size: 13px;
+}
+.teach-steps {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: max(150px, min(46dvh, 100dvh - 430px));
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.teach-steps li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 6px;
+  padding: 5px 6px;
+  border-radius: 10px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.teach-steps li > i {
+  padding-top: 2px;
+  color: var(--subtle, #aaa);
+  font-size: 13px;
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.teach-steps li > :is(span:not(.teach-tools), .teach-rename) {
+  padding: 2px 0;
+}
+.teach-steps li:is([data-asks], [data-noting]),
+.teach-steps li:hover {
+  background: var(--control, #292929);
+}
+/* A note belongs to the step above it. */
+.teach-steps li[data-note] {
+  padding-top: 0;
+  font-size: 13px;
+  color: var(--subtle, #bcbcbc);
+}
+.teach-steps li > span {
+  overflow-wrap: anywhere;
+}
+.teach mark,
+.teach-try mark {
+  padding: 1px 7px;
+  border-radius: 7px;
+  background: var(--selected, #3a3a3a);
+  color: inherit;
+  box-shadow: inset 0 0 0 1px var(--edge, #555);
+}
+.teach-guide input {
+  width: 100%;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--edge, #444);
+  border-radius: 9px;
+  background: var(--canvas, #111);
+  font-size: 13px;
+}
+.teach-steps input {
+  grid-column: 2 / -1;
+}
+[role="dialog"]
+  :is(.teach, .teach-setup, .teach-review, .teach-try)
+  button:not(.close) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  margin: 0;
+  padding: 8px 14px;
+  min-height: 34px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+/* Small ones that belong to a line. */
+.teach-tools,
+.teach-line-tools {
+  display: flex;
+  gap: 1px;
+}
+[role="dialog"] .teach .teach-tools button:not(.close),
+[role="dialog"] .teach-review .teach-line-tools button:not(.close) {
+  min-height: 0;
+  padding: 5px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--subtle, #aaa);
+}
+[role="dialog"]
+  .teach
+  .teach-tools
+  button:not(.close):is(:hover, [aria-pressed="true"]),
+[role="dialog"]
+  .teach-review
+  .teach-line-tools
+  button:not(.close):enabled:hover {
+  background: var(--selected, #3a3a3a);
+  color: var(--ink, #eee);
+}
+.teach-tools svg,
+.teach-line-tools svg {
+  width: 14px;
+  height: 14px;
+}
+[role="dialog"] .teach button.teach-rename:not(.close) {
+  display: block;
+  min-height: 0;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-size: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+/* The other way is there, and never looks like the main one. */
+.teach-quiet {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+[role="dialog"] .teach .teach-quiet button:not(.close) {
+  min-height: 0;
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  color: var(--subtle, #bcbcbc);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+[role="dialog"] .teach .teach-quiet button:not(.close):hover {
+  color: var(--ink, #eee);
+}
+.teach-say,
+.teach-actions,
+.teach-undo,
+.teach-command {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.teach-say input {
+  flex: 1 0 100%;
+}
+.identity .teach-lead {
+  margin: 0 0 12px;
+}
+.teach [role="alert"],
+.teach-review [role="alert"] {
+  color: var(--problem, #ffa397);
+}
+.teach-setup {
+  margin: 14px 0 4px;
+  gap: 14px;
+}
+.teach-setup > svg {
+  width: 30px;
+  height: 30px;
+  color: var(--subtle, #aaa);
+}
+.teach-command {
+  margin: 6px 0;
+}
+.teach-command code {
+  flex: 1 1 200px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--control, #292929);
+  color: var(--ink, #eee);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.teach-setup details > * + * {
+  margin-top: 12px;
+}
+.teach-setup summary {
+  cursor: pointer;
+}
+:is(.teach, .teach-setup, .teach-review, .teach-try) :focus-visible {
+  outline: 2px solid var(--focus, #85baff);
+  outline-offset: 2px;
+}
+.teach-notice {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--control, #292929);
+  font-size: 13px;
+}
+.identity .teach-notice {
+  margin: 12px 0;
+}
+.identity :is(.teach-notice, .teach-actions, .teach-foot, .teach-list) small {
+  margin: 0;
+}
+.teach-notice button {
+  background: var(--surface, #191919);
+}
+/* Checking the steps: one box for each, and the words are what is saved. */
+.teach-steps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 16px 0 6px;
+}
+[role="dialog"] .teach-review .teach-steps-head button:not(.close) {
+  min-height: 0;
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--subtle, #bcbcbc);
+}
+.teach-list {
+  display: grid;
+  gap: 8px;
+}
+.teach-list ol {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.teach-list li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  row-gap: 4px;
+}
+.teach-list li > span {
+  padding-top: 10px;
+  color: var(--subtle, #aaa);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.teach-line {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  padding: 3px 5px 3px 11px;
+  border: 1px solid var(--edge, #333);
+  border-radius: 11px;
+}
+.teach-line:focus-within {
+  border-color: var(--focus, #85baff);
+}
+.teach-line:is([data-asks], [data-flagged]) {
+  background: var(--control, #292929);
+  border-color: var(--subtle, #888);
+}
+.teach-line b {
+  flex: none;
+  color: var(--subtle, #bcbcbc);
+  font-size: 13px;
+  font-weight: 500;
+}
+.teach-line small {
+  flex: 1 0 100%;
+  padding-bottom: 5px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--subtle, #aaa);
+}
+.teach-line > .teach-grow {
+  flex: 1 1 0;
+}
+/* The hidden copy of the words gives the box its height. */
+.teach-grow {
+  display: grid;
+  min-width: 0;
+  line-height: 1.4;
+  font-size: 14px;
+}
+.teach-grow::after {
+  content: attr(data-value) " ";
+  visibility: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.teach-grow::after,
+.identity .teach-grow textarea {
+  grid-area: 1 / 1;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 0;
+  border: 0;
+  font: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.identity .teach-grow textarea {
+  width: 100%;
+  resize: none;
+  overflow: hidden;
+  background: none;
+}
+/* The frame around the line shows it. */
+.teach-review .teach-grow textarea:focus-visible {
+  outline: 0;
+}
+.teach-next {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 24px;
+}
+.teach-next .teach-grow {
+  flex: 1;
+  padding: 3px 11px;
+  border: 1px dashed var(--edge, #444);
+  border-radius: 11px;
+}
+.teach-next .teach-grow:focus-within {
+  border: 1px solid var(--focus, #85baff);
+}
+[role="dialog"] .teach-next button:not(.close) {
+  gap: 5px;
+}
+.teach-next svg {
+  width: 14px;
+  height: 14px;
+}
+.teach-review .teach-undo {
+  margin-left: 24px;
+}
+/* Saving stays in reach of a long list. */
+.teach-foot {
+  position: sticky;
+  bottom: -26px;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  margin: 14px -26px -26px;
+  padding: 12px 26px 22px;
+  border-top: 1px solid var(--edge, #333);
+  background: var(--surface, #191919);
+}
+.teach-review > details {
+  margin-top: 14px;
+}
+.teach-review details .teach-actions {
+  margin: 10px 0;
+}
+/* Trying it: two ways, and what each one does. */
+.teach-way {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--control, #292929);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.teach-way button {
+  flex: none;
+}
+.teach-try > .teach-actions {
+  margin-top: 14px;
+}
+.teach progress {
+  width: 100%;
+  height: 4px;
+  appearance: none;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--control, #292929);
+}
+.teach progress::-webkit-progress-bar {
+  background: var(--control, #292929);
+}
+.teach progress::-webkit-progress-value {
+  background: var(--action, #eee);
+}
+.teach-now {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--control, #292929);
+}
+.teach-now strong {
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.teach-look {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.teach-flagged {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+.teach-trouble {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 0 20px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.45;
+}
+@media (max-width: 860px) {
+  .computer.teach {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .computer.teach > :is(.teach-stage, .teach-guide, .teach-aside),
+  .computer.teach:has(> .teach-aside) > .teach-guide {
+    grid-area: auto;
+  }
+  .teach-status {
+    flex-wrap: wrap;
+  }
+  .teach-steps {
+    max-height: 34dvh;
+  }
+  .teach-screen {
+    width: min(100%, max(260px, (100dvh - 330px) * 1.506));
+  }
+  /* Trying it has its question and buttons in view as well. */
+  .teach:has(.teach-now) .teach-screen {
+    width: min(100%, max(260px, (100dvh - 540px) * 1.506));
+  }
+}
+@media (pointer: coarse), (max-width: 640px) {
+  .teach-guide input,
+  .teach-grow {
+    font-size: 16px;
+  }
+  [role="dialog"] .teach .teach-status button:not(.close) {
+    min-height: 42px;
+  }
+  [role="dialog"] .teach .teach-tools button:not(.close),
+  [role="dialog"] .teach-review .teach-line-tools button:not(.close) {
+    padding: 9px 7px;
+  }
+  .teach-way {
+    flex-wrap: wrap;
+  }
+}

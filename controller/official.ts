@@ -110,6 +110,7 @@ export const official: Listing[] = [
   },
   {
     name: "Wispr Flow",
+    prefer: "search_meetings",
     url: "https://api.wisprflow.ai/connect/mcp",
     about: "Find meeting notes and transcripts",
     group: "Mail and meetings",

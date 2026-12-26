@@ -8,17 +8,15 @@ const field = /\{\{([A-Za-z][A-Za-z0-9_]{0,39})\}\}/g;
 export function inputs(steps: string) {
   return [...new Set([...steps.matchAll(field)].map((match) => match[1]))];
 }
+// What has no value yet stays a field.
+export const fill = (steps: string, values: Map<string, string>) =>
+  steps.replace(field, (whole, key) => values.get(key)?.trim() || whole);
 export function procedure(
   task: { name: string; steps: string; version: number },
   values: Map<string, string>,
 ) {
-  let missing = false;
-  const steps = task.steps.replace(field, (_, key) => {
-    const value = values.get(key)?.trim();
-    if (!value) missing = true;
-    return value || "";
-  });
-  if (missing) return;
+  if (inputs(task.steps).some((key) => !values.get(key)?.trim())) return;
+  const steps = fill(task.steps, values);
   return [
     "Follow this procedure after checking permissions. Ask before any external changes.",
     task.name + (task.version ? " · v" + task.version : " · draft"),

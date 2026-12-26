@@ -1,13 +1,21 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { ConnectionError, Unreachable } from "../controller/native.ts";
+import {
+  ConnectionError,
+  NotApproved,
+  Unreachable,
+} from "../controller/native.ts";
 import { PersonalLogin } from "../controller/composio-login.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { apps } from "../controller/app-catalog.ts";
 import {
   field,
+  known,
+  named,
+  purpose,
   toolName,
+  type App,
   type AppAction,
   type Field,
   type Level,
@@ -19,9 +27,11 @@ import {
   combined,
   execute,
   inputs,
+  ownAddress,
   parameters,
   validateKey,
 } from "../controller/composio-api.ts";
+import { email } from "../controller/drafts.ts";
 import { official } from "../controller/official.ts";
 
 const gmail = apps.find((t) => t.id === "gmail")!;
@@ -53,12 +63,14 @@ const published: Published = JSON.parse(
 const samples = {
   number: "7",
   email: "test@example.test",
+  emails: "test@example.test, two@example.test",
   day: "2027-01-31",
   daystart: "2027-01-31",
   midnight: "2027-01-31",
   millis: "2027-01-31",
   utc: "2027-01-31T15:00:00+01:00",
   html: "Hello",
+  mail: "Hello",
   page: "Title\nText",
   record: "Name: Test",
   rows: "one\ttwo\nthree\tfour",
@@ -79,8 +91,11 @@ function sample(action: AppAction, optional: boolean) {
       if (f.optional && !optional) return [];
       const end = /^end_datetime$/.test(k) && "2027-01-31T16:00:00+01:00";
       const start = /^start_datetime$/.test(k) && samples.utc;
+      // Nobody is on an email twice.
+      const copy = /^b?cc/.exec(k)?.[0];
       const value =
         f.choices?.[0] ||
+        (copy && samples.emails.replaceAll("@", `.${copy}@`)) ||
         end ||
         start ||
         (f.as ? samples[f.as] : (special[k] ?? "text"));
@@ -88,6 +103,11 @@ function sample(action: AppAction, optional: boolean) {
     }),
   );
 }
+// What a bot can use, and what only Posse asks.
+const all = ({ actions, owner }: App) => [
+  ...actions,
+  ...(owner ? [owner] : []),
+];
 test("each managed app is findable and offers explicit tool fields", () => {
   const slugs = new Set<string>();
   assert.equal(new Set(apps.map((a) => a.id)).size, apps.length);
@@ -99,7 +119,14 @@ test("each managed app is findable and offers explicit tool fields", () => {
       app.actions.some((t) => !t.write),
       app.name + " can be read",
     );
-    for (const action of app.actions) {
+    // Whose mailbox it is only matters where emails go out.
+    assert.equal(
+      !!app.owner,
+      app.actions.some((t) => t.draft),
+      app.name,
+    );
+    assert(!app.owner?.write);
+    for (const action of all(app)) {
       const { slug } = action;
       assert(slug.startsWith(app.id.toUpperCase() + "_"), slug);
       assert(!slugs.has(slug), slug);
@@ -117,7 +144,7 @@ test("each managed app is findable and offers explicit tool fields", () => {
 test("every action sends what its published definition accepts", () => {
   const kind = (v: unknown) =>
     Array.isArray(v) ? "array" : v === null ? "null" : typeof v;
-  for (const action of apps.flatMap((a) => a.actions))
+  for (const action of apps.flatMap(all))
     for (const optional of [true, false]) {
       const schema = published[action.slug];
       const sent = inputs(action, sample(action, optional));
@@ -140,8 +167,12 @@ test("tool names fit every model provider and stay unique", () => {
   const account = "12345678-0000-4000-8000-000000000000";
   const names = apps.flatMap((a) => [
     toolName(a.id.toUpperCase(), account),
-    ...a.actions.map((t) => toolName(t.slug, account)),
+    // A new email is written with one tool, whatever mailbox it goes out from.
+    ...a.actions
+      .filter((t) => t.draft !== email.draft)
+      .map((t) => toolName(known(t), account)),
   ]);
+  names.push(email.draft!);
   assert.equal(new Set(names).size, names.length);
   for (const name of names)
     assert.match("mcp__posse__" + name, /^[A-Za-z0-9_-]{1,64}$/);
@@ -234,18 +265,85 @@ test("one tool per account keeps the same actions and fields", () => {
   for (const t of apps.flatMap((a) => a.actions))
     assert(!Object.hasOwn(t.fields, "action"), t.slug);
 });
+test("a bot can show an email, and has no action that sounds like sending one", () => {
+  const emails = apps.flatMap((a) =>
+    a.actions.filter((t) => t.draft).map((t) => [a.id, t.slug, t.draft]),
+  );
+  assert.deepEqual(emails, [
+    ["gmail", "GMAIL_SEND_EMAIL", email.draft],
+    ["gmail", "GMAIL_REPLY_TO_THREAD", "GMAIL_SHOW_REPLY_DRAFT"],
+    ["outlook", "OUTLOOK_SEND_EMAIL", email.draft],
+    ["outlook", "OUTLOOK_REPLY_EMAIL", "OUTLOOK_SHOW_REPLY_DRAFT"],
+  ]);
+  for (const { actions } of [{ actions: [email] }, ...apps])
+    for (const action of actions) {
+      if (action.draft) {
+        assert.ok(action.write);
+        assert.match(purpose(action), /^Shows the person .* on a card/);
+        // What a new version can differ in is its text, and that comes last.
+        const last = Object.keys(action.fields).at(-1)!;
+        assert.match(named(action, last), /^(?:Message|Reply)$/);
+      } else {
+        assert.equal(known(action), action.slug);
+        // Whatever else puts an email somewhere needs a word for the folder.
+        assert.equal(!!action.folder, /_DRAFT/.test(action.slug), action.slug);
+        assert.doesNotMatch(action.slug, /SEND_E?MAIL|REPLY_E?MAIL/);
+      }
+    }
+  const { description, parameters: boxes } = combined(gmail.actions);
+  const names = boxes.properties.action as { enum: string[] };
+  assert.ok(names.enum.includes("GMAIL_SHOW_REPLY_DRAFT"));
+  assert.ok(!names.enum.includes("GMAIL_REPLY_TO_THREAD"));
+  assert.doesNotMatch(description, /_SEND_|REPLY_TO/);
+  assert.match(
+    description,
+    /GMAIL_SHOW_REPLY_DRAFT: Shows the person an answer to an email on a card[^\n]*It sends nothing\. Only they can\. Fields/,
+  );
+  assert.match(description, /GMAIL_CREATE_EMAIL_DRAFT:.*\(changes the/);
+});
+test("the own address is found in whatever a mailbox calls it", () => {
+  const found = (answer: unknown) => ownAddress(JSON.stringify(answer));
+  const gmail = { emailAddress: "sam@acme.test", messagesTotal: 12 };
+  assert.equal(found(gmail), "sam@acme.test");
+  assert.equal(found({ data: { response_data: gmail } }), "sam@acme.test");
+  const outlook = { displayName: "Sam", mail: null };
+  assert.equal(
+    found({ ...outlook, userPrincipalName: "sam@acme.test" }),
+    "sam@acme.test",
+  );
+  assert.equal(
+    found({ mail: "sam@acme.test", userPrincipalName: "s1@acme.test" }),
+    "sam@acme.test",
+  );
+  // A guest's sign-in name only looks like one, and other people's aren't it.
+  const guest = "sam_acme.test#EXT#@corp.test";
+  for (const answer of [
+    { ...outlook, userPrincipalName: guest },
+    { manager: "leo@acme.test", contacts: [{ email: "ana@acme.test" }] },
+    { emailAddress: "sam" },
+    { a: { b: { c: { d: gmail } } } },
+    "sam@acme.test",
+    null,
+    [],
+  ])
+    assert.equal(found(answer), undefined, JSON.stringify(answer));
+  assert.equal(ownAddress("not JSON"), undefined);
+});
 test("services that only report money have no way to move it", () => {
   for (const id of ["stripe", "quickbooks", "ynab"])
     assert(!apps.find((a) => a.id === id)!.actions.some((t) => t.write), id);
   assert.deepEqual(act("SUPABASE_RUN_READ_ONLY_QUERY").write, false);
 });
-test("the controller rejects credential substitution, extra recipients, headers and arbitrary fields", async () => {
+test("the controller rejects credential substitution, unclear recipients, headers and arbitrary fields", async () => {
   await assert.rejects(validateKey("uak_fixture"), /Platform/);
   for (const args of [
     { ...mail, cc: ["hidden@example.test"] },
     { ...mail, account: "other" },
     { ...mail, subject: "Test\r\nBcc: x" },
-    { ...mail, recipient_email: "x@example.test,y@example.test" },
+    // Whoever is no address, or on it twice, isn't quietly left out.
+    { ...mail, recipient_email: "x@example.test, y@" },
+    { ...mail, recipient_email: "x@example.test", bcc: "X@example.test" },
+    { ...mail, extra_recipients: "x@example.test" },
     { ...mail, body: "" },
     { ...mail, attachment: "local" },
     { ...mail, tool_slug: "COMPOSIO_MULTI_EXECUTE_TOOL" },
@@ -326,11 +424,87 @@ test("write access is bound to one exact account, operation and approved payload
     /Wrong account/,
   );
 });
+test("a person reads the name of a box without the hints for a model", () => {
+  assert.equal(named(send, "recipient_email"), "To");
+  assert.equal(
+    named(act("GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND"), "range"),
+    "Sheet and A1 range of the table",
+  );
+  assert.equal(named(email, "to"), "To");
+  for (const action of [email, ...apps.flatMap((app) => app.actions)]) {
+    const names = Object.keys(action.fields).map((k) => named(action, k));
+    assert.doesNotMatch(names.join(), /e\.g\.|\)$/, action.slug);
+    assert.ok(names.every(Boolean), action.slug);
+    assert.equal(new Set(names).size, names.length, action.slug);
+  }
+});
+test("a change is announced right before it goes out, and only then", async () => {
+  const order: string[] = [];
+  const remote = async (_key: unknown, path: string) => {
+    order.push(path.endsWith("/execute") ? "goes out" : "session");
+    return path.endsWith("/execute")
+      ? { result_type: "completed", data: { ok: true } }
+      : { session_id: "trs_fixture" };
+  };
+  const say = (what: string) => async () => void order.push(what);
+  const run = (action: AppAction, args: object, sent = say("sent")) =>
+    execute(
+      "fixture",
+      a,
+      action,
+      args as Record<string, unknown>,
+      "ask",
+      say("check"),
+      say("approve"),
+      signal,
+      remote,
+      sent,
+    );
+  await run(send, mail);
+  assert.deepEqual(order, [
+    "check",
+    "approve",
+    "session",
+    "check",
+    "sent",
+    "goes out",
+  ]);
+  // The reply ended at the last moment.
+  order.length = 0;
+  await assert.rejects(
+    run(send, mail, async () => {
+      throw Error("This reply was stopped.");
+    }),
+    /stopped/,
+  );
+  assert.ok(!order.includes("goes out"));
+  // Looking something up changes nothing.
+  order.length = 0;
+  await run(act("GMAIL_FETCH_EMAILS"), { query: "invoice" });
+  assert.deepEqual(order, ["check", "session", "check", "goes out"]);
+});
+test("a question that got no yes says which way it ended", async () => {
+  const how = (wait: Promise<void>) =>
+    wait.then(
+      () => "yes",
+      (e) => (e instanceof NotApproved ? e.how : e),
+    );
+  const review = { id: "one", title: "Send" };
+  const approvals = new Approvals(20);
+  const no = how(approvals.wait("a", review, signal));
+  approvals.decide("a", "one", false);
+  assert.equal(await no, "declined");
+  assert.equal(await how(approvals.wait("a", review, signal)), "late");
+  const stop = new AbortController();
+  const over = how(approvals.wait("a", review, stop.signal));
+  stop.abort();
+  assert.equal(await over, "over");
+});
 test("a decision is single-use, scoped to the requesting bot and cancelled on abort", async () => {
   const approvals = new Approvals();
-  const review = { id: "one", title: "Send", service: "Gmail", fields: [] };
+  const review = { id: "one", title: "Send" };
   const waiting = approvals.wait("a", review, signal);
-  assert.equal(approvals.find("b"), undefined);
+  assert.deepEqual(approvals.waiting(), { a: "Send" });
   assert.throws(() => approvals.decide("b", "one", true));
   approvals.decide("a", "one", true);
   await waiting;
@@ -342,7 +516,7 @@ test("a decision is single-use, scoped to the requesting bot and cancelled on ab
   const stopped = approvals.wait("a", review, cancel.signal);
   cancel.abort();
   await assert.rejects(stopped, /Not approved/);
-  assert.equal(approvals.find("a"), undefined);
+  assert.deepEqual(approvals.waiting(), {});
 });
 test("unknown write outcomes never trigger a second execution", async () => {
   let attempts = 0;
@@ -569,7 +743,7 @@ test("a dropped connection keeps a sign-in waiting and never hides a refusal", a
 });
 test("nobody answering is told apart from a refusal, and every waiting bot is listed", async () => {
   const approvals = new Approvals(20);
-  const review = { id: "one", title: "Send email", service: "G", fields: [] };
+  const review = { id: "one", title: "Send email" };
   const late = approvals.wait("a", review, signal);
   const other = approvals.wait("b", { ...review, id: "two" }, signal);
   assert.deepEqual(approvals.waiting(), { a: "Send email", b: "Send email" });

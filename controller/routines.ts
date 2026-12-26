@@ -1,4 +1,6 @@
 import {
+  checkEvents,
+  sourceBinding,
   mailRequest,
   mailSource,
   mailDigest,
@@ -6,6 +8,7 @@ import {
   makeBrief,
   dailyBrief,
 } from "./routine-work.ts";
+import { condition, type Kind } from "./routine-triggers.ts";
 import { catalog } from "./models.ts";
 import { clock, day } from "./cadence.ts";
 import { publishTime } from "./calendar.ts";
@@ -52,6 +55,7 @@ export async function device(
   );
 }
 type Timing = {
+  on_event?: Kind;
   id: string;
   name: string;
   zone: string;
@@ -65,7 +69,7 @@ type Timing = {
 const timing = async (c: PoolClient, conversation: string, id: string) =>
   (
     await c.query(
-      `SELECT id,name,zone,daily,days,minutes,exceptions,enabled,to_char(wall,'YYYY-MM-DD"T"HH24:MI') AS wall FROM routines WHERE conversation=$1 AND id=$2 FOR UPDATE`,
+      `SELECT id,on_event,name,zone,daily,days,minutes,exceptions,enabled,to_char(wall,'YYYY-MM-DD"T"HH24:MI') AS wall FROM routines WHERE conversation=$1 AND id=$2 FOR UPDATE`,
       [conversation, id],
     )
   ).rows[0] as Timing | undefined;
@@ -76,22 +80,31 @@ export function change(op: string, before?: Timing, after?: Timing) {
     (d) => !before?.exceptions.includes(d),
   );
   return {
-    op: !before
-      ? "added"
-      : !after
-        ? "deleted"
-        : op === "skip" || skipped
-          ? "skipped"
-          : before.enabled !== after.enabled
-            ? after.enabled
-              ? "resumed"
-              : "paused"
-            : JSON.stringify([before.wall, before.days, before.minutes]) !==
-                JSON.stringify([after.wall, after.days, after.minutes])
-              ? "moved"
-              : after.enabled
-                ? "updated"
-                : "paused",
+    op:
+      op === "merge"
+        ? "merged"
+        : !before && kept.on_event
+          ? "watching"
+          : !before
+            ? "added"
+            : !after
+              ? "deleted"
+              : op === "skip" || skipped
+                ? "skipped"
+                : before.enabled !== after.enabled
+                  ? after.enabled
+                    ? "resumed"
+                    : "paused"
+                  : JSON.stringify([
+                        before.wall,
+                        before.days,
+                        before.minutes,
+                      ]) !==
+                      JSON.stringify([after.wall, after.days, after.minutes])
+                    ? "moved"
+                    : after.enabled
+                      ? "updated"
+                      : "paused",
     id: kept.id,
     name: kept.name,
     zone: kept.zone,
@@ -164,6 +177,13 @@ export async function manage(
       const before = chat
         ? await timing(c, conversation, id as string)
         : undefined;
+      // Serialize changes with signed arrivals, which hold the conversation lock.
+      if (op === "pause" || op === "delete" || op === "resume") {
+        if (!chat) await timing(c, conversation, id as string);
+        await c.query("SELECT FROM conversations WHERE id=$1 FOR UPDATE", [
+          conversation,
+        ]);
+      }
       const result = await c.query(sql, args);
       if (!result.rowCount) return { status: 409 };
       const note = chat
@@ -244,10 +264,23 @@ export async function manage(
       return { status: 200, body: { draft: p } };
     });
   }
+  if (op === "history" && typeof id === "string" && uuid.test(id)) {
+    const history = (
+      await pool.query(
+        `SELECT h.* FROM routines r CROSS JOIN LATERAL (
+ SELECT d.due AS at,t.status,d.run,coalesce(d.trigger_kind,'schedule') AS origin FROM deliveries d JOIN runs t ON t.id=d.run WHERE d.routine=r.id AND t.conversation=r.conversation
+ UNION ALL SELECT due,outcome,NULL,'check' FROM routine_checks WHERE routine=r.id
+ UNION ALL SELECT e.settled,e.reason,NULL,i.kind FROM routine_events e JOIN inbox i ON e.item=i.id WHERE e.routine=r.id AND e.state='skipped'
+ ORDER BY 1 DESC LIMIT 30) h WHERE r.conversation=$1 AND r.id=$2 ORDER BY h.at DESC`,
+        [conversation, id],
+      )
+    ).rows;
+    return { status: 200, body: { history } };
+  }
   if (op === "list") {
     const routines = (
       await pool.query(
-        `SELECT r.id,r.conversation,r.name,r.prompt,r.zone,r.minutes,to_char(r.until_day,'YYYY-MM-DD') AS until_day,r.mail_binding IS NOT NULL AS mail_digest,r.team_binding->'names' AS helpers,r.changes_only,r.local_model,r.reminder,
+        `SELECT r.on_event,r.condition,r.fallback,r.fallback_prompt,r.event_binding,r.id,r.conversation,r.name,r.prompt,r.zone,r.minutes,to_char(r.until_day,'YYYY-MM-DD') AS until_day,r.mail_binding IS NOT NULL AS mail_digest,r.team_binding->'names' AS helpers,r.changes_only,r.local_model,r.reminder,
             (SELECT outcome FROM routine_checks k WHERE k.routine=r.id AND NOT EXISTS(SELECT FROM deliveries d WHERE d.routine=k.routine AND d.due>=k.due) ORDER BY k.due DESC LIMIT 1) AS quiet,r.daily,r.enabled,r.due,r.revision,r.days,r.exceptions,r.calendar_digest IS NOT NULL AS published,to_char(r.wall,'YYYY-MM-DD"T"HH24:MI') AS wall,
             (SELECT late FROM deliveries WHERE routine=r.id ORDER BY due DESC LIMIT 1) AS late,
             (SELECT runs.status FROM deliveries d JOIN runs ON runs.id=d.run
@@ -273,6 +306,16 @@ export async function manage(
       status: 200,
       body: {
         routines,
+        sources: (
+          await pool.query(
+            "SELECT kind,revision,sender FROM sources WHERE conversation=$1",
+            [conversation],
+          )
+        ).rows.map(({ kind, revision, sender }) => ({
+          kind,
+          binding: digest(revision),
+          sender,
+        })),
         recent: (
           await pool.query(
             `SELECT s.id FROM schedule_receipts s
@@ -331,12 +374,103 @@ export async function manage(
     (typeof revision !== "string" || !uuid.test(revision))
   )
     return bad;
+  if (op === "merge") {
+    const parts = input.parts;
+    if (
+      !chat ||
+      !Array.isArray(parts) ||
+      parts.length < 2 ||
+      parts.length > 10 ||
+      parts.some(
+        (x) =>
+          !x ||
+          typeof x.id !== "string" ||
+          !uuid.test(x.id) ||
+          typeof x.revision !== "string" ||
+          !uuid.test(x.revision),
+      ) ||
+      new Set(parts.map((x) => x.id)).size !== parts.length ||
+      typeof name !== "string" ||
+      !name.trim() ||
+      name.length > 80 ||
+      !plain(prompt)
+    )
+      return bad;
+    return transaction(async (c) => {
+      const ids = parts.map((x) => x.id);
+      const originals = (
+        await c.query(
+          `SELECT id,revision,on_event,event_binding FROM routines WHERE conversation=$1 AND id=ANY($2::uuid[]) AND mail_binding IS NULL AND team_binding IS NULL AND NOT reminder ORDER BY id FOR UPDATE`,
+          [conversation, ids],
+        )
+      ).rows;
+      if (
+        parts.some(
+          (x) =>
+            !originals.some((o) => o.id === x.id && o.revision === x.revision),
+        )
+      )
+        return { status: 409 };
+      const owner = (
+        await c.query(
+          "SELECT auth FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.id=$1 AND lifecycle='active' FOR UPDATE",
+          [conversation],
+        )
+      ).rows[0];
+      if (!owner || !included(owner.auth)) return { status: 409 };
+      const first = originals[0];
+      if (
+        originals.some(
+          (o) =>
+            o.on_event !== first.on_event ||
+            o.event_binding !== first.event_binding,
+        )
+      )
+        return { status: 409 };
+      if (
+        first.on_event &&
+        ((await sourceBinding(c, conversation, first.on_event)) !==
+          first.event_binding ||
+          (
+            await c.query(
+              "SELECT FROM routine_events WHERE routine=ANY($1::uuid[]) AND state='pending' LIMIT 1",
+              [ids],
+            )
+          ).rowCount)
+      )
+        return { status: 409 };
+      const added = await c.query(
+        `INSERT INTO routines(id,conversation,name,prompt,zone,wall,daily,enabled,due,days,minutes,until_day,exceptions,changes_only,local_model,on_event,event_binding,condition,fallback,fallback_prompt,matched)
+ SELECT $1,conversation,$2,$3,zone,wall,daily,true,due,days,minutes,until_day,exceptions,changes_only,local_model,on_event,event_binding,condition,fallback,fallback_prompt,matched FROM routines WHERE id=$4 AND due>now() ON CONFLICT DO NOTHING`,
+        [id, name.trim(), prompt.trim(), ids[0]],
+      );
+      if (!added.rowCount) return { status: 409 };
+      await c.query(
+        "UPDATE routines SET enabled=false,revision=gen_random_uuid() WHERE id=ANY($1::uuid[])",
+        [ids],
+      );
+      return {
+        status: 200,
+        body: await record(
+          c,
+          conversation,
+          String(chat),
+          change("merge", undefined, await timing(c, conversation, id)),
+        ),
+      };
+    });
+  }
+  if (op === "pause")
+    return apply(
+      "UPDATE routines SET enabled=false,revision=gen_random_uuid() WHERE conversation=$1 AND id=$2 AND revision=$3 AND enabled RETURNING revision",
+      [conversation, id, revision],
+    );
   if (op === "resume") {
     return apply(
       `WITH ready AS (
       SELECT id,CASE WHEN due>now() THEN wall WHEN daily THEN following_wall(wall,zone,days,exceptions,minutes,until_day,now()) END AS dt
       FROM routines WHERE id=$1 AND conversation=$2 AND revision=$3 AND NOT enabled FOR UPDATE)
-      UPDATE routines r SET enabled=true,revision=gen_random_uuid(),wall=ready.dt,due=routine_instant(ready.dt,r.zone)
+      UPDATE routines r SET enabled=true,revision=gen_random_uuid(),wall=ready.dt,due=CASE WHEN r.on_event IS NOT NULL AND NOT r.fallback THEN 'infinity'::timestamptz ELSE routine_instant(ready.dt,r.zone) END
       FROM ready WHERE r.id=ready.id AND ready.dt IS NOT NULL RETURNING revision`,
       [id, conversation, revision],
     );
@@ -362,7 +496,10 @@ export async function manage(
       return {
         status: 200,
         body: {
-          times: occurrences.rows.map((t) => t.instant),
+          times:
+            r.on_event && !r.fallback
+              ? []
+              : occurrences.rows.map((t) => t.instant),
           issue: issue || change?.reason || "",
           enabled: r.enabled,
         },
@@ -372,9 +509,9 @@ export async function manage(
   if (op === "skip") {
     return apply(
       `
-      WITH current_item AS (SELECT *, CASE WHEN daily THEN following_wall(wall,zone,days,exceptions,minutes,until_day,greatest(now(),due)) END AS dt FROM routines WHERE conversation=$1 AND id=$2 AND revision=$3 AND enabled FOR UPDATE),
+      WITH current_item AS (SELECT *, CASE WHEN daily THEN following_wall(wall,zone,days,exceptions,minutes,until_day,greatest(now(),due)) END AS dt FROM routines WHERE conversation=$1 AND id=$2 AND revision=$3 AND enabled AND (on_event IS NULL OR fallback) FOR UPDATE),
       record AS (INSERT INTO routine_checks(routine,due,outcome) SELECT id,due,'skipped' FROM current_item ON CONFLICT DO NOTHING)
-      UPDATE routines r SET enabled=n.dt IS NOT NULL,revision=gen_random_uuid(),wall=coalesce(n.dt,n.wall),due=coalesce(routine_instant(n.dt,n.zone),n.due)
+      UPDATE routines r SET matched=false,enabled=n.dt IS NOT NULL,revision=gen_random_uuid(),wall=coalesce(n.dt,n.wall),due=coalesce(routine_instant(n.dt,n.zone),n.due)
       FROM current_item n WHERE r.id=n.id RETURNING r.revision`,
       [conversation, id, revision],
     );
@@ -470,6 +607,77 @@ export async function manage(
     (model !== null && !catalog().some((m) => m.id === model && m.installed))
   )
     return bad;
+  if (input.on_event != null) {
+    const kind = input.on_event,
+      rule = condition(input.condition),
+      other = input.fallback_prompt ?? null;
+    if (
+      (kind !== "mail" && kind !== "webhook") ||
+      rule === undefined ||
+      typeof input.event_binding !== "string" ||
+      input.fallback !== daily ||
+      minutes ||
+      end ||
+      model ||
+      changes ||
+      reminder ||
+      input.confirm ||
+      (!daily && other !== null) ||
+      (other !== null && !plain(other))
+    )
+      return bad;
+    return transaction(async (c) => {
+      const before = revision ? await timing(c, conversation, id) : undefined;
+      if (revision && before?.on_event !== kind) return { status: 409 };
+      const owner = (
+        await c.query(
+          "SELECT auth FROM conversations c JOIN bots b ON c.bot=b.id WHERE c.id=$1 AND lifecycle='active' FOR UPDATE",
+          [conversation],
+        )
+      ).rows[0];
+      if (
+        !owner ||
+        !included(owner.auth) ||
+        (await sourceBinding(c, conversation, kind)) !== input.event_binding
+      )
+        return { status: 409 };
+      const args = [
+        conversation,
+        id,
+        name.trim(),
+        prompt.trim(),
+        zone,
+        wall,
+        daily,
+        enabled,
+        days,
+        kind,
+        rule,
+        input.event_binding,
+        other,
+        exceptions,
+      ];
+      const due =
+        "CASE WHEN $7 THEN routine_instant($6::timestamp,$5) ELSE 'infinity'::timestamptz END";
+      const result = await c.query(
+        revision
+          ? `UPDATE routines SET matched=matched AND fallback AND $7 AND condition IS NOT DISTINCT FROM $11 AND prompt=$4,name=$3,prompt=$4,zone=$5,wall=$6,daily=$7,enabled=$8,days=$9,condition=$11,fallback=$7,fallback_prompt=$13,exceptions=$14,due=${due},revision=gen_random_uuid() WHERE conversation=$1 AND id=$2 AND on_event=$10 AND event_binding=$12 AND revision=$15 AND (NOT $8 OR ${due}>now()) RETURNING revision`
+          : `INSERT INTO routines(conversation,id,name,prompt,zone,wall,daily,enabled,days,on_event,condition,event_binding,fallback_prompt,exceptions,due,fallback) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,${due},$7 WHERE ${due}>now() ON CONFLICT DO NOTHING RETURNING revision`,
+        revision ? [...args, revision] : args,
+      );
+      if (!result.rowCount) return { status: 409 };
+      const note = chat
+        ? await record(
+            c,
+            conversation,
+            String(chat),
+            change("save", before, await timing(c, conversation, id)),
+          )
+        : undefined;
+      if (undo) await takeBack(c, conversation, String(undo), id);
+      return { status: 200, body: { ...result.rows[0], ...note } };
+    });
+  }
   const fingerprint = digest(
     JSON.stringify([
       name,
@@ -610,7 +818,7 @@ export async function manage(
   }
   return apply(
     revision
-      ? `UPDATE routines SET minutes=$15,until_day=$16,changes_only=coalesce($12,changes_only),local_model=CASE WHEN $13 THEN $14 ELSE local_model END,exceptions=coalesce($11,exceptions),days=$9,name=$3,prompt=$4,zone=$5,wall=$6,daily=$7,enabled=$8,due=${due},revision=gen_random_uuid() WHERE conversation=$1 AND id=$2 AND revision=$10 AND ((team_binding IS NULL AND mail_binding IS NULL) OR prompt=$4) AND NOT (to_char($6::timestamp,'YYYY-MM-DD')=ANY(coalesce($11,exceptions))) RETURNING revision`
+      ? `UPDATE routines SET minutes=$15,until_day=$16,changes_only=coalesce($12,changes_only),local_model=CASE WHEN $13 THEN $14 ELSE local_model END,exceptions=coalesce($11,exceptions),days=$9,name=$3,prompt=$4,zone=$5,wall=$6,daily=$7,enabled=$8,due=${due},revision=gen_random_uuid() WHERE conversation=$1 AND id=$2 AND revision=$10 AND on_event IS NULL AND ((team_binding IS NULL AND mail_binding IS NULL) OR prompt=$4) AND NOT (to_char($6::timestamp,'YYYY-MM-DD')=ANY(coalesce($11,exceptions))) RETURNING revision`
       : `INSERT INTO routines(conversation,id,name,prompt,zone,wall,daily,enabled,due,days,changes_only,local_model,minutes,until_day,reminder) VALUES($1,$2,$3,$4,$5,$6,$7,$8,${due},$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING RETURNING revision`,
     revision
       ? [
@@ -641,8 +849,10 @@ export async function tick(
     owner: { generation: number; revision: number },
   ) => Promise<{ status: number }>,
 ) {
+  const ready =
+    "enabled AND (due<=now() OR EXISTS(SELECT FROM routine_events e WHERE e.routine=routines.id AND e.state='pending'))";
   const due = await pool.query(
-    "SELECT id FROM routines WHERE enabled AND due<=now() ORDER BY due",
+    `SELECT id FROM routines WHERE ${ready} ORDER BY due`,
   );
   // A schedule that can't run keeps its place and never delays another one.
   await separately(
@@ -651,7 +861,7 @@ export async function tick(
       transaction(async (c) => {
         const r = (
           await c.query(
-            `SELECT *,until_day<(now() AT TIME ZONE zone)::date AS expired,now()-due>interval '5 minutes' AS overdue,to_char(due AT TIME ZONE zone,'YYYY-MM-DD"T"HH24:MI') AS due_wall,(due AT TIME ZONE zone)::date=(now() AT TIME ZONE zone)::date AS same_day FROM routines WHERE id=$1 AND enabled AND due<=now() FOR UPDATE SKIP LOCKED`,
+            `SELECT *,due<=now() AS scheduled,until_day<(now() AT TIME ZONE zone)::date AS expired,now()-due>interval '5 minutes' AS overdue,to_char(due AT TIME ZONE zone,'YYYY-MM-DD"T"HH24:MI') AS due_wall,(due AT TIME ZONE zone)::date=(now() AT TIME ZONE zone)::date AS same_day FROM routines WHERE id=$1 AND ${ready} FOR UPDATE SKIP LOCKED`,
             [item.id],
           )
         ).rows[0];
@@ -662,9 +872,11 @@ export async function tick(
             [r.conversation],
           )
         ).rows[0];
+        if (!owner) return;
         let reason = r.expired
           ? "expired"
           : await checkAccess(c, r, owner?.auth);
+        if (r.on_event) return checkEvents(c, r, reason, enqueue);
         let cursor: number | null = null;
         if (r.changes_only && !reason) {
           const progress = await chatProgress(c, r);
@@ -759,6 +971,8 @@ async function remind(
 async function checkAccess(
   c: PoolClient,
   r: {
+    on_event?: Kind;
+    event_binding?: string;
     local_model: string | null;
     conversation: string;
     prompt: string;
@@ -767,6 +981,11 @@ async function checkAccess(
   },
   auth?: string,
 ) {
+  if (
+    r.on_event &&
+    (await sourceBinding(c, r.conversation, r.on_event)) !== r.event_binding
+  )
+    return "account changed";
   if (!included(auth)) return "account changed";
   if (
     r.local_model &&

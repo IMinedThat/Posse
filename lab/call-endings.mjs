@@ -91,6 +91,22 @@ try {
     assert.equal(quiet.note, "");
     assert.equal(quiet.steps, 0);
     assert.equal(quiet.card.followUp, false);
+    // Checking the line is no request, even when nobody answered it in time.
+    const line = await run(["Hello? Are you still there?"], {
+      interrupt: true,
+      cut: true,
+    });
+    assert.equal(line.note, "");
+    assert.equal(line.card.followUp, false);
+    // Before a call, it says who will get the words and stores nothing.
+    const count = async () =>
+      (await pool.query("SELECT count(*)::int n FROM calls")).rows[0].n;
+    const before = await count();
+    const route = await calls("main", { op: "route" }, {});
+    assert.equal(route.status, 200);
+    assert.equal(route.body.billed, false);
+    assert.equal(await count(), before);
+    assert.equal((await calls("nobody", { op: "route" }, {})).status, 404);
     const explicit = await run([
       "After the call, say hello in the chat.",
       "Thanks, bye.",
@@ -144,7 +160,7 @@ try {
     assert.match(full.note, /You also asked.*shopping list/);
     assert.equal(full.steps, 0);
     console.log(
-      "Passed empty, casual, explicit, pending, interrupted failure, offline recap and full queue calls",
+      "Passed empty, casual, line check, explicit, pending, interrupted failure, offline recap and full queue calls",
     );
   } finally {
     await stop();

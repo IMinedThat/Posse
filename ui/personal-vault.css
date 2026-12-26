@@ -1,0 +1,186 @@
+/* Hide the last frame immediately, before React discards the old view. */
+html[data-vault-lock^="pending-"] :is(.personal-vault, [data-vault-private]) {
+  display: none !important;
+}
+
+.personal-vault {
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  --pv-border: color-mix(in srgb, currentColor 16%, transparent);
+}
+.personal-vault :is(fieldset, form, .pv-box),
+.personal-vault {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.personal-vault fieldset {
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+}
+.personal-vault fieldset[hidden] {
+  display: none;
+}
+.personal-vault .pv-intro :is(small, strong) {
+  display: block;
+}
+.personal-vault pre[data-code] {
+  font-size: 15px;
+  letter-spacing: 0.04em;
+}
+.personal-vault .pv-box {
+  border-top: 1px solid var(--pv-border);
+  padding-top: 16px;
+  margin-top: 8px;
+}
+.personal-vault :is(.pv-line, .pv-bar, .pv-intro) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.personal-vault .pv-bar {
+  justify-content: space-between;
+}
+.personal-vault .pv-intro {
+  padding: 18px;
+  background: var(--paper);
+  border-radius: 14px;
+  gap: 14px;
+  flex-wrap: nowrap;
+}
+.personal-vault svg {
+  flex: none;
+}
+.personal-vault small {
+  color: var(--muted);
+  margin: 3px 0 0;
+}
+[data-live] .personal-vault label {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  color: inherit;
+}
+[data-live]
+  .personal-vault
+  :is(input:not([type="checkbox"], [type="file"]), textarea, select) {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--pv-border);
+  border-radius: 9px;
+  background: var(--paper);
+  color: inherit;
+  font: inherit;
+}
+[data-live] .personal-vault textarea {
+  resize: vertical;
+  min-height: 70px;
+}
+[data-live] .personal-vault .pv-line input[type="search"] {
+  flex: 1 1 190px;
+}
+[data-live] .personal-vault .pv-line select {
+  width: auto;
+  flex: 0 1 auto;
+  padding-right: 25px;
+}
+[data-live] .personal-vault button:not(.close),
+[data-live] .personal-vault .pv-import {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  justify-self: start;
+  gap: 5px;
+  margin: 0;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  background: var(--paper);
+  border: 1px solid var(--pv-border);
+  color: inherit;
+  cursor: pointer;
+}
+[data-live] .personal-vault button:not(.close):hover,
+[data-live] .personal-vault .pv-import:hover {
+  background: var(--selected);
+}
+[data-live] .personal-vault button.pv-primary:not(.close) {
+  background: var(--mine);
+  color: var(--mine-ink);
+  padding-inline: 18px;
+}
+[data-live] .personal-vault .pv-row:not(.close) {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  width: 100%;
+  text-align: left;
+  gap: 10px;
+  font-size: 14px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  box-sizing: border-box;
+  background: var(--paper);
+  border: 0;
+}
+.personal-vault .pv-row span {
+  flex: 1;
+  min-width: 0;
+}
+[data-live] .personal-vault .pv-row input[type="checkbox"] {
+  flex: none;
+  width: auto;
+  margin: 0;
+}
+.personal-vault .pv-intro strong + small,
+.personal-vault .pv-intro small + strong {
+  margin-top: 6px;
+}
+.personal-vault .pv-import {
+  position: relative;
+  overflow: hidden;
+}
+.personal-vault .pv-import input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+[data-live] .personal-vault :is(:focus-visible, .pv-import:focus-within) {
+  outline: 2px solid var(--focus, #4589df);
+  outline-offset: 2px;
+}
+.personal-vault pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  padding: 10px;
+  background: var(--paper);
+  border-radius: 8px;
+}
+.personal-vault [role="alert"] {
+  position: sticky;
+  bottom: 0;
+  background: var(--paper);
+  padding: 10px;
+  border-left: 3px solid var(--review-text);
+  margin: 0;
+}
+.personal-vault textarea[name="value"] {
+  -webkit-text-security: disc;
+}

@@ -5,6 +5,7 @@ import { separately } from "./separately.ts";
 import { independentReview, delegation } from "./delegation.ts";
 import { included } from "./providers.ts";
 import { plain } from "./routines.ts";
+import { bounded, room } from "./teamwork.ts";
 
 type Enqueue = (
   db: PoolClient,
@@ -38,12 +39,20 @@ const invalid = {
 };
 const exhausted = { status: 429 };
 
+// NULL means unlimited. Both handoffs and teams lock the source bot before
+// spending, so a change of limit cannot race a reservation.
+export const remainingTasks = `(SELECT CASE WHEN b.delegation_limit IS NOT NULL
+ THEN greatest(0,b.delegation_limit-coalesce(u.used,0)) END
+ FROM conversations c JOIN bots b ON b.id=c.bot LEFT JOIN delegation_usage u
+ ON u.source=c.id AND u.day=(now() AT TIME ZONE 'UTC')::date WHERE c.id=$1)`;
+
 async function budget(c: PoolClient, source: string, count: number) {
   return (
     await c.query(
-      `INSERT INTO delegation_usage(source,used) VALUES($1,$2)
+      `INSERT INTO delegation_usage(source,used)
+ SELECT $1,$2::integer WHERE coalesce(${remainingTasks},$2::integer)>=$2::integer
  ON CONFLICT(source,day) DO UPDATE SET used=delegation_usage.used+excluded.used
- WHERE delegation_usage.used+excluded.used<=10 RETURNING used`,
+ RETURNING used`,
       [source, count],
     )
   ).rowCount;
@@ -60,7 +69,7 @@ async function lockMembers(c: PoolClient, members: string[]) {
 }
 async function statuses(c: PoolClient, p: Plan) {
   const results = await c.query(
-    `SELECT id,status,(SELECT left(string_agg(value,'' ORDER BY seq),1800) FROM events WHERE run=r.id AND kind='text') AS reply FROM runs r WHERE id=ANY($1::uuid[])`,
+    `SELECT id,status,(SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text') AS reply FROM runs r WHERE id=ANY($1::uuid[])`,
     [p.steps.map((s) => s.run ?? s.parent).filter(Boolean)],
   );
   return p.steps.map((s) => results.rows.find((row) => row.id === s.run));
@@ -73,9 +82,20 @@ async function advance(c: PoolClient, p: Plan, enqueue: Enqueue) {
   if (p.state === "active") {
     for (const [i, s] of p.steps.entries()) {
       if (s.run || !s.after.every((j) => rows[j]?.status === "done")) continue;
+      const {
+        rows: [reader],
+      } = s.after.length
+        ? await c.query(
+            "SELECT b.auth FROM conversations c JOIN bots b ON b.id=c.bot WHERE c.id=$1",
+            [s.bot],
+          )
+        : { rows: [] };
       const inputs = s.after.map((j) => ({
         task: p.steps[j].text,
-        reply: rows[j].reply,
+        reply: bounded(
+          rows[j].reply ?? "",
+          Math.floor(room(reader.auth) / s.after.length),
+        ),
       }));
       const prompt = inputs.length
         ? s.text +
@@ -361,7 +381,7 @@ export async function teamAction(
       ]);
     } else if (op === "stopTeam") {
       const stopped = await c.query(
-        "UPDATE runs SET status='cancelled' WHERE id=ANY($1::uuid[]) AND status IN ('queued','running','coordinating') RETURNING id",
+        "UPDATE runs SET status='cancelled',reason='stopped' WHERE id=ANY($1::uuid[]) AND status IN ('queued','running','coordinating') RETURNING id",
         [p.steps.map((s) => s.run ?? s.parent).filter(Boolean)],
       );
       for (const row of stopped.rows) {
@@ -383,6 +403,8 @@ export async function teamAction(
         )
       )
         return conflict;
+      // A retry only holds the plan lock. Serialize it with individual handoffs.
+      if (!(await lockMembers(c, [source]))) return conflict;
       if (!(await budget(c, source, 1))) return exhausted;
       delete p.steps[i].run;
     } else return conflict;

@@ -1,7 +1,12 @@
-import { AppApproval, ApprovalElsewhere } from "./connected-apps.tsx";
+import { ChatSections } from "./chat-sections.tsx";
+import { MarkedReplies } from "./chat-reactions.tsx";
+import { ApprovalElsewhere } from "./connected-apps.tsx";
+import { plain } from "./plain.ts";
 import { standalone } from "../controller/local-first.ts";
 import { dependencies, requirements } from "../controller/procedure-check.ts";
 import { Call, useVoiceTyping } from "./call.tsx";
+import { PointChat } from "./point-chat.tsx";
+import { LocateFixed } from "lucide-react";
 import { Dictation } from "./dictation.tsx";
 import { canListen } from "./voice.ts";
 import { Folder } from "./folder.tsx";
@@ -9,8 +14,10 @@ import { Receipts } from "./receipts.tsx";
 import { Transcript } from "./transcript.tsx";
 import { Customize, chatStyle, useChatLooks } from "./chat-look.tsx";
 import { ProfileReview } from "./profile-review.tsx";
+import { ProfileMenu } from "./profile-menu.tsx";
 import { UpdateReady } from "./updates.tsx";
 import { profileChange } from "../controller/preset.ts";
+import { acknowledged } from "../controller/outcomes.ts";
 import { ClientAccess } from "./client-access.tsx";
 import { DeleteReview } from "./deletion.tsx";
 import { Welcome } from "./welcome.tsx";
@@ -19,6 +26,11 @@ import { Threads, SideChat, useSideChat } from "./threads.tsx";
 import { Followups } from "./followups.tsx";
 import { inputs, procedure, findSkills } from "./procedure.ts";
 import { TaskInputs, Teach, Skills, emptySkill, type Skill } from "./teach.tsx";
+import { rehearsal } from "./demonstration.ts";
+import { Rehearsal, type Trial } from "./rehearsal.tsx";
+import { TeachOnComputer } from "./teach-computer.tsx";
+import { useTeaching } from "./teaching.ts";
+import { spoken } from "./demonstration.ts";
 import {
   teachingRequest,
   propose,
@@ -44,6 +56,15 @@ import {
   type Anchor,
 } from "./bot-menu.tsx";
 import {
+  Latest,
+  ListEdge,
+  Peek,
+  ShowList,
+  useBotList,
+  walk,
+} from "./sidebar.tsx";
+import { LookPicker, sameLook, type Look } from "./look-picker.tsx";
+import {
   Divider,
   RosterGroup,
   UnreadJump,
@@ -53,11 +74,25 @@ import {
   saved,
   usePhone,
 } from "./chat.tsx";
-import { describe, feeling, planFor, presence, teamwork } from "./presence.ts";
+import {
+  describe,
+  feeling,
+  feelingAfter,
+  pauseMotion,
+  finished,
+  planFor,
+  presence,
+  teamwork,
+} from "./presence.ts";
+import { short } from "../controller/steps.ts";
 import { ActivityPane, type Decision } from "./activity.tsx";
 import { useReading } from "./reading.ts";
+import { keepOpen, lastOpen } from "./reopen.ts";
+import { FindBar, type Found } from "./find-bar.tsx";
+import { holds } from "./find.ts";
 import { Dialog } from "./dialog.tsx";
 import { BotIdentity, PageRow } from "./bot-settings.tsx";
+import { atRules, Permissions, type Place } from "./permissions.tsx";
 import { VoicePicker } from "./voice-picker.tsx";
 import {
   command,
@@ -121,6 +156,7 @@ import {
   useRef,
   useState,
   useLayoutEffect,
+  useMemo,
   type CSSProperties,
 } from "react";
 import { createRoot } from "react-dom/client";
@@ -168,6 +204,7 @@ import "./settings.css";
 import "./workflows.css";
 import "./desktop.css";
 import "./pickers.css";
+import "./sidebar.css";
 import {
   type Identity,
   live,
@@ -336,15 +373,22 @@ const namesConnection = new RegExp(
 );
 const namesLesson = /^teach (?:a task|you)\b/i;
 function App() {
-  const prefs = useOptions();
+  const [directory, refresh] = useState<Roster>({
+    bots: [],
+  });
+  const prefs = useOptions(live ? directory.workspace ?? "" : undefined);
   return (
     <AvatarStyle.Provider value={prefs.options.roundAvatar}>
-      <Workspace prefs={prefs} />
+      <Workspace prefs={prefs} directory={directory} refresh={refresh} />
     </AvatarStyle.Provider>
   );
 }
 
-function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
+function Workspace({ prefs, directory, refresh }: {
+  prefs: ReturnType<typeof useOptions>;
+  directory: Roster;
+  refresh: React.Dispatch<React.SetStateAction<Roster>>;
+}) {
   const [template, preset] = useState<Template>();
   const [browse, setBrowse] = useState("Plugins");
   const [marketDetail, detail] = useState(false);
@@ -371,8 +415,12 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         : [...prefs.options.mutedBots, id],
     });
   }
+  // The chat that was open last. If it is gone, the first bot opens instead.
+  const [before] = useState(() => (live ? lastOpen() : undefined));
   const [entries, update] = useState(bots),
-    [selected, pick] = useState<string | number>(live ? "main" : 1),
+    [selected, pick] = useState<string | number>(
+      live ? (before && "bot" in before ? before.bot : "main") : 1,
+    ),
     [query, filter] = useState(""),
     [nav, menu] = useState(false),
     [panel, setPanel] = useState(innerWidth > 900),
@@ -380,6 +428,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     [trail, setTrail] = useState<string[]>([]),
     [returned, setReturned] = useState(""),
     [settingsPage, goSettings] = useState("General"),
+    // The bot and mailbox that Settings shows under Permissions. Looking at
+    // another bot there never changes the open chat.
+    [permitted, permit] = useState<Place>(),
     [picking, pickAvatar] = useState(false),
     [quotes, setQuotes] = useState<Record<string, string>>({}),
     [drafts, setDrafts] = useState<Record<string, string>>({}),
@@ -406,14 +457,12 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     [control, take] = useState<number[]>([]),
     [newName, nameBot] = useState("");
   const phone = usePhone();
-  const rooms = useRooms(live);
-  const { counts: taskCounts, read: markRead } = useTaskCounts(
-    live,
-    modal === "Search chats",
-  );
-  const [directory, refresh] = useState<Roster>({
-    bots: [],
-  });
+  const rooms = useRooms(live, before && "room" in before ? before.room : "");
+  const {
+    counts: taskCounts,
+    through,
+    read: markRead,
+  } = useTaskCounts(live, modal === "Search chats");
   const id =
     typeof selected === "number"
       ? selected
@@ -428,23 +477,29 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   const occupied = rooms.rooms.find((r) => r.active.includes(botKey));
   // The bot on a voice call, which goes on while other chats are open.
   const [calling, call] = useState(""),
+    // The person said yes, so the bot is on the line and reads its replies out.
+    // Until then the card only explains where the words would go.
+    [talking, talk] = useState(false),
     [callSlot, placeCall] = useState<HTMLElement | null>(null);
   const nameOf = (bot: string) =>
     directory.bots.find((b) => b.id === bot)?.name;
   const chief = useChat(
     directory.bots.some((b) => b.id === "main") ? "main" : "",
-    muted.includes("main") || calling === "main",
+    muted.includes("main") || (talking && calling === "main"),
     nameOf("main"),
+    taskCounts?.activeRuns?.main,
   );
   const scout = useChat(
     directory.bots.some((b) => b.id === "scout") ? "scout" : "",
-    muted.includes("scout") || calling === "scout",
+    muted.includes("scout") || (talking && calling === "scout"),
     nameOf("scout"),
+    taskCounts?.activeRuns?.scout,
   );
   const custom = useChat(
     ["main", "scout"].includes(botKey) ? "" : botKey,
-    muted.includes(botKey) || calling === botKey,
+    muted.includes(botKey) || (talking && calling === botKey),
     nameOf(botKey),
+    taskCounts?.activeRuns?.[botKey],
   );
   useNews(taskCounts, ["main", "scout", botKey], muted, nameOf);
   const chat = botKey === "main" ? chief : botKey === "scout" ? scout : custom;
@@ -483,6 +538,12 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       if (![putAway, "Settings"].includes(modal)) show("");
     }
   }, [selected, botKey]);
+  const room = rooms.active?.id;
+  useEffect(() => {
+    if (rooms.opening) return;
+    if (room) keepOpen({ room });
+    else if (botKey) keepOpen({ bot: botKey });
+  }, [botKey, room, rooms.opening]);
   useEffect(() => {
     if (!live) return;
     void load();
@@ -504,23 +565,52 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         "",
       ])
     : entries;
+  // The look that is saved, and the one a bot wears right now. The two differ
+  // while someone tries another one on.
+  const savedLook = (i: number): Look => {
+    const now = activeChat(i)?.identity ?? directory.bots[i];
+    return { avatar: now?.avatar ?? 0, color: now?.color ?? null };
+  };
   const avatar = (i: number) =>
-    live
-      ? (activeChat(i)?.identity?.avatar ?? directory.bots[i]?.avatar ?? 0)
-      : i;
+    !live
+      ? i
+      : worn && worn.bot === directory.bots[i]?.id
+        ? worn.avatar
+        : savedLook(i).avatar;
   const localId = (id: string) => directory.workspace + "." + id;
   const looks = useChatLooks(
     live ? directory.bots.map((b) => localId(b.id)) : [],
   );
   const tintFor = (i: number) =>
-    activeChat(i)?.identity
-      ? activeChat(i)?.identity?.color
-      : directory.bots[i]?.color;
+    worn && worn.bot === directory.bots[i]?.id
+      ? worn.color
+      : savedLook(i).color;
   // Unsaved details stay with their bot, like message drafts.
   const [profiles, editProfiles] = useState<
     Record<string, Identity | undefined>
   >({});
   const identity = profiles[botKey];
+  // From a bot's menu, or in its settings while those are open. Closing either
+  // one takes the look off again. Unsaved details stay in the settings.
+  const [trying, tryOn] = useState<
+    Look & { bot: string; anchor?: Anchor; kept?: true }
+  >();
+  const worn =
+    trying ??
+    (identity && modal === "Bot settings"
+      ? {
+          bot: botKey,
+          avatar: identity.avatar,
+          color: identity.color ?? null,
+        }
+      : undefined);
+  const dressed = worn
+    ? directory.bots.map((b) =>
+        b.id === worn.bot
+          ? { ...b, avatar: worn.avatar, color: worn.color }
+          : b,
+      )
+    : directory.bots;
   const setIdentity = (value?: Identity) =>
     editProfiles((prev) => ({ ...prev, [botKey]: value }));
   const [name, , summary, time] = list[id] ?? ["", "", "", ""],
@@ -534,15 +624,17 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     bot: string;
     skill: Skill;
     steps: string[];
+    lesson?: Trial["lesson"];
   }>();
-  const [lesson, setLesson] = useState<Skill>();
-  const beforeRecording = useRef<Skill | undefined>(undefined);
-  const [observing, setObserving] = useState(false);
+  const teaching = useTeaching(botKey);
+  const { skill: lesson, observing } = teaching;
   // Its own surface, so a settings dialog or an attachment never ends a live
   // session. Another conversation does.
   const viewing = viewer?.bot === botKey && !rooms.active ? viewer : undefined;
   useEffect(() => {
     if (viewing) return;
+    // Going to a group ends a lesson too. What was shown stays for review.
+    if (observing) teaching.finish();
     setViewer(undefined);
     expand(undefined);
     rehearse(undefined);
@@ -606,7 +698,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         setDrafts((prev) =>
           prev[draftKey] === draft ? { ...prev, [draftKey]: "" } : prev,
         );
-        place.latest();
+        toLatest();
       }
     } catch {
       if (n === toolSeq.current && op !== "pending") {
@@ -645,21 +737,48 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   const [queued, refreshQueue] = useState(0);
   const [queuing, waitQueue] = useState(false);
   const [revision, bump] = useState(0);
-  useEffect(() => {
-    requestChange("");
-    setLesson(undefined);
-    setObserving(false);
-  }, [botKey]);
+  useEffect(() => requestChange(""), [botKey]);
   const lessonTiming = useRef<ReturnType<typeof propose>>(undefined);
-  function teach(s: Skill, timing?: ReturnType<typeof propose>) {
+  // Steps that didn't fit when a task was tried, for whoever corrects them.
+  const [misfits, flag] = useState<string[]>([]);
+  function teach(
+    s: Skill,
+    timing?: ReturnType<typeof propose>,
+    flagged: string[] = [],
+  ) {
     lessonTiming.current = timing;
-    setLesson(s);
-    show("Teach a task");
+    flag(flagged);
+    // Showing comes first. A task that already has steps opens for review.
+    if (teaching.open(s) || !connected) show("Teach a task");
+    else demonstrate();
+  }
+  function demonstrate() {
+    teaching.start();
+    rehearse(undefined);
+    expand(undefined);
+    watch(false);
+  }
+  function toLibrary() {
+    close();
+    setPreview(undefined);
+    setLibrary(true);
+    open(true);
+    bump((x) => x + 1);
+  }
+  const writeLesson = () => {
+    teaching.discard();
+    endLesson(true);
+  };
+  // Leaving the computer keeps what was shown, for review.
+  function endLesson(review: boolean) {
+    setViewer(undefined);
+    if (review) show("Teach a task");
   }
   const [preview, setPreview] = useState<{
     bot: string;
     skill: Skill;
     replace?: string;
+    lesson?: Trial["lesson"];
   }>();
   const currentBot = useRef(botKey);
   currentBot.current = botKey;
@@ -693,8 +812,11 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     chat.generation,
     chat.identity?.revision,
     chat.online,
-    // A bot can offer a schedule with its answer.
+    // A bot can offer a schedule with its answer. One that is there at once was
+    // never seen as busy.
     chat.busy,
+    chat.last?.id,
+    chat.last?.status,
   ]);
   function updatePlan(next?: Pending, source?: string) {
     const seq = ++scheduleSerial.current;
@@ -710,7 +832,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           setDrafts((prev) =>
             prev[botKey] === source ? { ...prev, [botKey]: "" } : prev,
           );
-        place.latest();
+        toLatest();
       })
       .catch(() => {
         if (seq === scheduleSerial.current) {
@@ -734,7 +856,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     bump((x) => x + 1);
     setLibrary(false);
     if (innerWidth > 900 && !docked) open(true);
-    place.latest();
+    toLatest();
   }
   function viewSchedule() {
     setLibrary(false);
@@ -904,10 +1026,56 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       locate(run);
     },
   };
+  // The words of a search, once one of its results has been opened.
+  const [found, find] = useState<Found>();
+  const searches = useRef(0);
+  const matching = useMemo(
+    () =>
+      found && !room
+        ? chat.messages
+            .filter((m) =>
+              [
+                m.call || m.spoken ? "" : m.prompt,
+                m.text,
+                acknowledged(m.steps),
+              ].some((text) => holds(text, found.query)),
+            )
+            .map((m) => m.id)
+        : [],
+    [found?.query, room, chat.messages],
+  );
+  const matchBar = found && (
+    <FindBar
+      // The chat beside it is keyed by a number as well.
+      key={"find-" + found.search}
+      found={found}
+      runs={matching}
+      behind={covered || nav}
+      go={(next) => {
+        // The mark on the first result has done its work.
+        locate("");
+        find(next);
+      }}
+      close={() => find(undefined)}
+    />
+  );
   const place = useReading(end, draftKey, {
-    group: !!rooms.active,
-    hold: !!destination,
+    group: !!rooms.active || rooms.opening,
+    hold: !!destination || !!found,
+    scope: directory.workspace ? directory.workspace + "." : "",
+    ready: chat.online,
   });
+  const nowOpen = useRef("");
+  nowOpen.current = room ?? draftKey;
+  // Whoever goes to the end is done with the search. A message can be accepted
+  // after its chat was left, and then nothing in the open one changes.
+  function toLatest() {
+    if (nowOpen.current === draftKey) {
+      locate("");
+      find(undefined);
+    }
+    place.latest();
+  }
   const older = useRef<{ earlier: () => void }>(null);
   function visitTurn(run: string) {
     place.depart(draftKey);
@@ -923,6 +1091,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     if (live && unreadBots.includes(key))
       prefs.change({ unreadBots: unreadBots.filter((b) => b !== key) });
     locate("");
+    find(undefined);
     place.forget();
     rooms.leave();
     pick(live ? key : i);
@@ -936,12 +1105,17 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   };
   // A page opened from another page can return to it, and to the same row.
   function show(page: string, from: string[] = []) {
-    if (page === "Settings") goSettings("General");
+    if (page === "Settings") {
+      goSettings("General");
+      permit(undefined);
+    }
     if (page === "Bot settings") pickAvatar(false);
     setReturned("");
     setTrail(from);
     setModal(page);
   }
+  // From Permissions this is the bot chosen there, and else the open chat's.
+  const boxed = (trail.at(-1) === "Settings" && permitted?.bot) || botKey;
   const drill = (page: string) => show(page, [...trail, modal]);
   function back() {
     setReturned(modal);
@@ -963,20 +1137,53 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     show("Settings", modal ? [...trail, modal] : []);
     goSettings("Accounts");
   };
-  function watch(shared: boolean) {
+  // From the arrow beside Send. The chat and the card stay as they are below.
+  const openRules = (email: string, people: string[]) => {
+    show("Settings");
+    goSettings("Permissions");
+    permit({ bot: botKey, email: { id: email, bot: botKey, people } });
+  };
+  function watch(shared: boolean, bot = botKey) {
+    // The screen belongs to a chat, so that one opens.
+    if (bot !== botKey)
+      choose(
+        directory.bots.findIndex((b) => b.id === bot),
+        bot,
+      );
     show("");
-    setViewer({ bot: botKey, shared });
+    setViewer({ bot, shared });
     requestAnimationFrame(() => {
       if (!document.activeElement?.getClientRects().length)
         document.querySelector<HTMLElement>(".screen-toggle")?.focus();
     });
   }
+  // Going through a saved task, beside the computer or without one.
+  const tryout: Trial | undefined =
+    trial?.bot === botKey
+      ? {
+          bot: name,
+          lesson: trial.lesson,
+          title: trial.skill.name + " · v" + trial.skill.version,
+          steps: trial.steps,
+          close: closeViewer,
+          use: () => {
+            setViewer(undefined);
+            prepareSkill(trial.skill);
+          },
+          edit: (flagged) => {
+            setViewer(undefined);
+            const lines = rehearsal(trial.skill.steps);
+            teach(
+              trial.skill,
+              undefined,
+              flagged.map((i) => lines[i]?.split("\n")[0] ?? ""),
+            );
+          },
+        }
+      : undefined;
   function closeViewer() {
-    setViewer(undefined);
-    if (observing) {
-      setObserving(false);
-      show("Teach a task");
-    }
+    if (observing) endLesson(teaching.finish());
+    else setViewer(undefined);
   }
   // Details and the docked computer share one place beside the chat.
   function open(visible: boolean) {
@@ -1004,13 +1211,14 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     show("");
     search("");
   };
-  async function visitTask(item: Task) {
+  async function visitTask(item: Task, query = "") {
     if (item.room) {
       const group =
         rooms.rooms.find((r) => r.id === item.room) ??
         (await rooms.refresh())?.find((r) => r.id === item.room);
       if (!group) throw Error("This group is no longer available.");
       rooms.enter(group);
+      find(undefined);
       menu(false);
       close();
       if (innerWidth <= 900) open(false);
@@ -1027,6 +1235,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     }
     filter("");
     locate(item.id);
+    // The spaces typed around the words don't matter.
+    query = query.trim().replace(/\s+/g, " ");
+    if (query) find({ query, run: item.id, at: 0, search: ++searches.current });
   }
   useEffect(() => {
     if (!destination) return;
@@ -1034,7 +1245,11 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       const el = document.getElementById("turn-" + destination);
       if (!el) return false;
       el.focus({ preventScroll: true });
-      el.scrollIntoView({ block: "center" });
+      // A message longer than the window starts at its top. The words that
+      // were searched for are then brought up by themselves.
+      const pane = el.closest("article");
+      const tall = !!pane && el.offsetHeight > pane.clientHeight - 140;
+      el.scrollIntoView({ block: tall ? "start" : "center" });
       el.classList.add("task-focus");
       return true;
     };
@@ -1077,6 +1292,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     ...alerts.map(({ target }) => directory.bots[target].id),
     ...[
       ...(taskCounts?.updated ?? []),
+      ...prefs.options.unreadBots,
       ...Object.keys(taskCounts?.approvals ?? {}),
     ].filter(
       (bot) =>
@@ -1128,6 +1344,19 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         if (e.key.toLowerCase() !== "m" || !chip) return;
         e.preventDefault();
         chip.click();
+        return;
+      }
+      if (e.key === "b") {
+        // In an email the same keys make words bold. On a phone the list is a
+        // screen of its own.
+        if (
+          e.defaultPrevented ||
+          innerWidth <= 640 ||
+          (e.target as HTMLElement).isContentEditable
+        )
+          return;
+        e.preventDefault();
+        botList.hide(!botList.now.current.hidden);
         return;
       }
       if (!["1", "2", "/", ",", "k"].includes(e.key)) return;
@@ -1182,12 +1411,23 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   // The open chat is read as far as it has arrived, so its dot and any failure
   // stay cleared after leaving it.
   const read =
-    live && visible && !rooms.active && chat.online ? chat.settled : 0;
+    live && visible && !rooms.active && !rooms.opening && chat.online
+      ? chat.settled
+      : 0;
   useEffect(() => {
     if (read) void markRead(botKey, read);
   }, [botKey, read, markRead]);
+  // That can get lost on the way. The dot would then be back as soon as this
+  // chat is left, so it is said again for as long as the counts disagree.
+  const unheard = !!read && !!taskCounts?.updated?.includes(botKey);
+  useEffect(() => {
+    if (unheard) return repeat(() => markRead(botKey, read), 3000);
+  }, [botKey, read, unheard, markRead]);
   // What arrived since this chat was last open sits under a line.
-  const opened = live && visible && !rooms.active && chat.online ? botKey : "";
+  const opened =
+    live && visible && !rooms.active && !rooms.opening && chat.online
+      ? botKey
+      : "";
   const [unseen, divide] = useState<Fresh>();
   useEffect(() => {
     const since = opened && Number(saved("seen." + opened));
@@ -1271,6 +1511,18 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [starting, nav, editing, panel, observing, modal, viewing]);
+  useEffect(() => {
+    if (!connected || covered || rooms.active || modelFrom || !botKey) return;
+    function point(e: KeyboardEvent) {
+      if (e.defaultPrevented || e.repeat || e.isComposing || e.altKey ||
+          !(e.metaKey || e.ctrlKey) || !e.shiftKey || e.code !== "KeyP" ||
+          document.querySelector(":popover-open")) return;
+      e.preventDefault();
+      show("Point and chat");
+    }
+    window.addEventListener("keydown", point);
+    return () => window.removeEventListener("keydown", point);
+  }, [connected, covered, rooms.active, modelFrom, botKey]);
   function requestComputer(text: string) {
     approve({
       bot: botKey,
@@ -1333,7 +1585,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     if (live && link && !context && !replyOnly) {
       const target = link[1];
       api("tasks", "main", { op: "locate", id: target })
-        .then(visitTask)
+        .then((item) => visitTask(item))
         .then(() =>
           setDrafts((prev) =>
             prev[draftKey] === text ? { ...prev, [draftKey]: "" } : prev,
@@ -1483,7 +1735,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         cancelPlan();
         requestChange(text);
         type("");
-        place.latest();
+        toLatest();
 
         return;
       }
@@ -1507,7 +1759,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         }
         const next = pending(spec, text);
         updatePlan(next, text);
-        place.latest();
+        toLatest();
         return;
       }
       if (!chat.remote && namesTool.test(text)) {
@@ -1522,10 +1774,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         return;
       }
       if (namesLesson.test(text)) {
-        teach({
-          ...emptySkill(),
-          steps: text.replace(/^teach (?:a task|you)[: ]*/i, ""),
-        });
+        teach({ ...emptySkill(), ...spoken(text) });
+        type("");
         return;
       }
     }
@@ -1585,7 +1835,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           )
           .then((ok) => {
             if (ok) {
-              place.latest();
+              toLatest();
               if (attachment.file && text === outgoing) attachment.remove();
               if (quote && text === outgoing)
                 setQuotes((previous) =>
@@ -1685,23 +1935,46 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   function presenceOf(i: number) {
     const session = activeChat(i);
     const key = directory.bots[i]?.id;
+    if (session?.stopRequested)
+      return {
+        signal: "working" as const,
+        label: "Stop requested",
+        stopping: true as const,
+        stale: session.lost,
+      };
+    const queued =
+      session?.last?.status === "working" &&
+      !session.last.text &&
+      taskCounts?.current?.[key] === "queued" &&
+      taskCounts.activeRuns?.[key] === session.last.id;
     return presence({
       ...(session
         ? {
             // Looking over a finished call doesn't hold up the chat.
             turn:
-              session.busy || preparingFollowUp(session.last)
-                ? session.last
+              session.busy ||
+              (!session.catchingUp && preparingFollowUp(session.last))
+                ? queued
+                  ? { status: "queued" }
+                  : session.last
                 : undefined,
             team: i === id && session.busy ? stalled : undefined,
           }
-        : { status: taskCounts?.current?.[key] }),
+        : {
+            status: taskCounts?.current?.[key],
+            doing: taskCounts?.doing?.[key],
+          }),
       // The open chat shows the failure itself.
-      failed: i === id && !rooms.active ? undefined : taskCounts?.failed?.[key],
-      approval: !!taskCounts?.approvals?.[key],
+      ended: i === id && !rooms.active ? undefined : taskCounts?.ended?.[key],
+      // The open chat hears about a question, and about the answer, at once.
+      approval:
+        !(session?.online && session.busy) && !!taskCounts?.approvals?.[key],
       group: rooms.rooms.some((r) => r.active.includes(key)),
       online: session
-        ? session.online || !session.messages.length
+        ? session.online ||
+          // A chat that is only just opening hasn't lost anything.
+          (!session.lost && !taskCounts?.stale) ||
+          !session.messages.length
         : !taskCounts?.stale,
     });
   }
@@ -1709,38 +1982,95 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
   const asking = directory.bots.findIndex(
     (b, i) => taskCounts?.approvals?.[b.id] && (i !== id || !!rooms.active),
   );
-  // Separates a finished reply from a stopped or failed one.
+  // Separates a finished reply from a stopped or failed one. Unread says
+  // nothing about that.
+  function faceRun(i: number) {
+    const key = directory.bots[i]?.id;
+    const session = activeChat(i);
+    if (session) return session.online ? session.last?.id : undefined;
+    if (taskCounts?.stale) return;
+    return taskCounts?.current?.[key]
+      ? taskCounts.activeRuns?.[key]
+      : taskCounts?.ended?.[key]?.run;
+  }
   function succeeded(i: number) {
     const session = activeChat(i);
     // A finished review can contain a failure or nothing at all.
-    if (session?.last?.call) return false;
-    return session
-      ? ["done", "saved", "written"].includes(session.last?.status ?? "")
-      : !!updated(i);
-  }
-  function sidebarStatus(i: number) {
-    if (calling && directory.bots[i].id === calling) return "On a call";
-    const state = presenceOf(i);
-    if (state.label) return state.label;
-    const session = activeChat(i);
-    return (
-      session?.last?.text ||
-      session?.last?.prompt ||
-      (!session && directory.bots[i].preview) ||
-      "Start a conversation"
+    if (
+      session?.last?.call ||
+      (!session && taskCounts?.ended?.[directory.bots[i]?.id]?.silent)
+    )
+      return false;
+    return finished(
+      session
+        ? session.last?.status
+        : taskCounts?.ended?.[directory.bots[i]?.id]?.status,
     );
   }
+  // The rows go by the list's own connection. A chat that is only just opening
+  // hasn't lost anything.
+  const lost = live && !!taskCounts?.stale;
+  function animateRow(i: number) {
+    return !live || (!lost && !pauseMotion(presenceOf(i)));
+  }
+  function rowLabel(i: number) {
+    const state = presenceOf(i);
+    return describe({
+      ...state,
+      label: state.stopping ? state.label : short(state.label),
+      stale: lost || state.stale,
+    });
+  }
+  // A row reads out what it shows. Folded down to faces it shows no words, so
+  // the state is said beside the name.
+  function sidebarStatus(i: number) {
+    if (talking && directory.bots[i].id === calling) return "On a call";
+    const label = rowLabel(i);
+    if (label) return label;
+    const session = activeChat(i);
+    return (
+      plain(
+        session?.last?.text ||
+          session?.last?.prompt ||
+          (!session && directory.bots[i].preview) ||
+          "",
+      ) || "Start a conversation"
+    );
+  }
+  // What someone sees by pointing at a bot without opening it: what it is up
+  // to, or else its last message in the words Posse allows for a list. The
+  // stream of an open chat knows more, such as the text of forwarded mail, and
+  // that stays in the chat.
+  const upTo = (i: number) =>
+    talking && directory.bots[i].id === calling ? "On a call" : rowLabel(i);
+  const lastSaid = (i: number) =>
+    plain(directory.bots[i].preview ?? "") || "Start a conversation";
+  function peekAt({ placement, room }: DOMStringMap) {
+    if (room) {
+      const group = rooms.rooms.find((r) => r.id === room);
+      return group && { name: group.name, text: roomLine(group) };
+    }
+    const i = directory.bots.findIndex((b) => b.id === placement);
+    if (i < 0) return;
+    const state = upTo(i);
+    return {
+      name: list[i][0],
+      text: state || lastSaid(i),
+      state: !!state,
+    };
+  }
+  const roomLine = (r: (typeof rooms.rooms)[number]) =>
+    r.active.length
+      ? "Working"
+      : r.members
+          .map((m) => directory.bots.find((b) => b.id === m.id)?.name)
+          .join(", ");
   // The open chat reports its own failure in words, so its face adds the rest.
   function feelingOf(i: number) {
     if (!live) return;
     const state = presenceOf(i);
     const ended = activeChat(i)?.last?.status ?? "";
-    return (
-      feeling(state) ??
-      (!state.signal && ["error", "interrupted"].includes(ended)
-        ? "stuck"
-        : undefined)
-    );
+    return feeling(state) ?? (!state.signal ? feelingAfter(ended) : undefined);
   }
   const current = live ? presenceOf(id) : undefined;
   const groupControl = (
@@ -1764,23 +2094,17 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       </select>
     </label>
   );
-  const panelTabs = (
-    <div className="switcher">
-      {["Activity", "Library"].map((label, i) => (
-        <button
-          key={label}
-          aria-pressed={library === Boolean(i)}
-          onClick={() => setLibrary(Boolean(i))}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
-  );
-  const [rail, setRail] = useState(() => saved("rail") === "true");
+  const panelTabs = <ChatSections library={library} select={setLibrary} />;
+  const botList = useBotList();
+  const { faces: rail } = botList;
+  // A search shows its results in the names, so it ends with them.
   function fold(next: boolean) {
-    setRail(next);
-    remember("rail", String(next));
+    if (next) endSearch();
+    botList.fold(next);
+  }
+  function endSearch() {
+    filter("");
+    toggleSearch(false);
   }
   const tint = bubbleColor(
     colorOf(avatar(id), tintFor(id), prefs.options.roundAvatar),
@@ -1875,6 +2199,47 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     }
     startingNow(false);
   }
+  const tried = directory.bots.findIndex((b) => b.id === trying?.bot);
+  // Another page or a bot that is gone ends it. So does its new look arriving
+  // from Posse, which can take a moment after it was saved.
+  useEffect(() => {
+    if (!trying) return;
+    if (
+      modal ||
+      tried < 0 ||
+      (trying.kept && sameLook(savedLook(tried), trying))
+    )
+      tryOn(undefined);
+  });
+  useEffect(() => {
+    if (!trying?.kept) return;
+    const timer = setTimeout(() => tryOn(undefined), 5000);
+    return () => clearTimeout(timer);
+  }, [trying?.kept]);
+  async function keepLook() {
+    if (!trying) return;
+    const { bot, avatar, color } = trying;
+    try {
+      // The rest of its details is sent back as it is now. If anything about
+      // the bot changed since its version was read, Posse refuses this.
+      const revision = Math.max(
+        activeChat(tried)?.identity?.revision ?? 0,
+        directory.bots[tried].identity_revision ?? 0,
+      );
+      const { name, role_label, instructions } = await api("preferences", bot, {
+        op: "template",
+      });
+      await api("identity", bot, {
+        identityRevision: revision,
+        identity: { name, role_label, instructions, avatar, color },
+      });
+    } catch {
+      void load();
+      return "This bot is busy or changed just now. Try again in a moment.";
+    }
+    tryOn({ bot, avatar, color, kept: true });
+    void load();
+  }
   const [removeError, setRemoveError] = useState("");
   async function feature(key: string) {
     const previous = directory.featured;
@@ -1895,8 +2260,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       prefs.change({
         unreadBots: action === "Mark as read" ? others : [...others, key],
       });
-      if (action === "Mark as read" && taskCounts?.through)
-        void markRead(key, taskCounts.through);
+      if (action === "Mark as read" && through.current)
+        void markRead(key, through.current);
       return;
     }
     if (action === "Pin bot" || action === "Unpin bot") {
@@ -1926,6 +2291,10 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     if (action.endsWith("notifications")) {
       toggleMuted(key);
       activeChat(menuIndex)?.notify("");
+      return;
+    }
+    if (action === "Avatar and color") {
+      tryOn({ bot: key, anchor, ...savedLook(menuIndex) });
       return;
     }
     if (action === "Duplicate") {
@@ -1971,6 +2340,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
     if (action === "Share chat") return show("Share");
     if (action === "Watch screen") return watch(false);
     choose(menuIndex);
+    if (action === "Chat appearance") show("Chat appearance");
     if (action === "Search this chat") {
       scopeSearch(key);
       show("Search chats");
@@ -2002,17 +2372,11 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       data-enter={prefs.options.sendOnEnter}
       data-live={live || undefined}
       data-rail={(live && rail) || undefined}
+      data-list-hidden={(live && botList.hidden) || undefined}
       style={{ "--bot-accent": tint } as CSSProperties}
       className={panel && (!live || botKey) ? "wide" : ""}
     >
-      {connected && !modal && asking >= 0 && (
-        <ApprovalElsewhere
-          name={directory.bots[asking].name}
-          title={taskCounts!.approvals![directory.bots[asking].id]}
-          open={() => choose(asking)}
-        />
-      )}
-      <aside className={nav ? "visible" : ""}>
+      <aside className={"bots" + (nav ? " visible" : "")}>
         <div className="bar" data-tauri-drag-region="deep">
           <button
             className="mobile"
@@ -2037,6 +2401,16 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               >
                 <PanelLeft />
               </button>
+              {rail && (
+                <button
+                  className="hide-list"
+                  aria-label="Hide bot list"
+                  title="Hide bot list"
+                  onClick={() => botList.hide(true)}
+                >
+                  <ChevronsLeft />
+                </button>
+              )}
               <button
                 aria-label="Find a bot"
                 title="Search"
@@ -2126,6 +2500,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
         )}
         <div
           className="roster"
+          onKeyDown={walk}
           data-stale={taskCounts?.stale}
           data-single={sections.length < 2 || undefined}
         >
@@ -2134,7 +2509,19 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               data-bot-name={list[0][0]}
               data-update={updated(0)}
               data-status={(live && presenceOf(0).signal) || undefined}
+              aria-description={
+                live
+                  ? [
+                      updated(0) && "Unread",
+                      rail && rowLabel(0),
+                      !upTo(0) && lastSaid(0),
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || undefined
+                  : undefined
+              }
               title={list[0][0]}
+              aria-current={(!rooms.active && !id) || undefined}
               className={"chief " + (!rooms.active && !id ? "active" : "")}
               {...(live
                 ? {
@@ -2149,9 +2536,11 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 id={avatar(0)}
                 color={tintFor(0)}
                 signal={live ? presenceOf(0).signal : ""}
+                run={live ? faceRun(0) : undefined}
                 succeeded={live && succeeded(0)}
                 feeling={feelingOf(0)}
                 unread={updated(0)}
+                animated={animateRow(0)}
               />
               {live && (
                 <span className="chief-star">
@@ -2159,11 +2548,12 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 </span>
               )}
               <span>{list[0][0]}</span>
-              {live && (caller === 0 || presenceOf(0).label) && (
-                <small>
-                  {caller === 0 ? "On a call" : presenceOf(0).label}
-                </small>
-              )}
+              {live &&
+                (upTo(0) ? (
+                  <small>{upTo(0)}</small>
+                ) : (
+                  <Latest text={lastSaid(0)} />
+                ))}
             </button>
           )}
           {!live && groupControl}
@@ -2182,7 +2572,15 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   data-fresh={
                     (live && newest === directory.bots[i].id) || undefined
                   }
+                  aria-description={
+                    live
+                      ? [updated(i) && "Unread", rail && rowLabel(i)]
+                          .filter(Boolean)
+                          .join(" · ") || undefined
+                      : undefined
+                  }
                   title={bot}
+                  aria-current={(!rooms.active && id === i) || undefined}
                   className={
                     "row " + (!rooms.active && id === i ? "active" : "")
                   }
@@ -2199,10 +2597,12 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     id={avatar(i)}
                     color={tintFor(i)}
                     signal={live ? presenceOf(i).signal : ""}
+                    run={live ? faceRun(i) : undefined}
                     succeeded={live && succeeded(i)}
                     feeling={feelingOf(i)}
                     fresh={live && newest === directory.bots[i].id}
                     unread={updated(i)}
+                    animated={animateRow(i)}
                   />
                   <div>
                     {live ? (
@@ -2217,7 +2617,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     ) : (
                       <time>{stamp}</time>
                     )}
-                    {bot}
+                    <span className="row-name">{bot}</span>
                     {(live || i !== 2) && (
                       <small>
                         {live ? sidebarStatus(i) : history[i]?.at(-1) || desc}
@@ -2280,6 +2680,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 .map((r) => (
                   <button
                     key={r.id}
+                    title={r.name}
+                    data-room={r.id}
+                    aria-current={rooms.active?.id === r.id || undefined}
                     className={
                       "row room-row " +
                       (rooms.active?.id === r.id ? "active" : "")
@@ -2295,29 +2698,14 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                       {r.members.slice(0, 3).map((m) => (
                         <Face
                           key={m.id}
-                          color={
-                            directory.bots.find((b) => b.id === m.id)?.color
-                          }
-                          id={
-                            directory.bots.find((b) => b.id === m.id)?.avatar ??
-                            0
-                          }
+                          color={dressed.find((b) => b.id === m.id)?.color}
+                          id={dressed.find((b) => b.id === m.id)?.avatar ?? 0}
                         />
                       ))}
                     </span>
                     <div>
-                      {r.name}
-                      <small>
-                        {r.active.length
-                          ? "Working"
-                          : r.members
-                              .map(
-                                (m) =>
-                                  directory.bots.find((b) => b.id === m.id)
-                                    ?.name,
-                              )
-                              .join(", ")}
-                      </small>
+                      <span className="row-name">{r.name}</span>
+                      <small>{roomLine(r)}</small>
                     </div>
                   </button>
                 ))}
@@ -2388,32 +2776,42 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
             <MarketplaceIcon />
             {!live && "Marketplace"}
           </button>
-          <button
-            className="account-link"
-            aria-label="Settings"
-            title="Settings"
-            onClick={() => show("Settings")}
-          >
-            {live ? (
-              <>
-                <span className="initials">
-                  {(displayName || "You")
-                    .split(/\s+/)
-                    .slice(0, 2)
-                    .map((s) => s[0])
-                    .join("")
-                    .toUpperCase()}
-                </span>
-                <span>{displayName || "You"}</span>
-              </>
-            ) : (
-              <>
-                <span className="initials">JD</span>Jamie Davis
-              </>
-            )}
-          </button>
+          {live ? (
+            <ProfileMenu
+              name={displayName || "You"}
+              bot={botKey}
+              open={(section) => {
+                show("Settings");
+                goSettings(section);
+              }}
+            />
+          ) : (
+            <button
+              className="account-link"
+              aria-label="Settings"
+              title="Settings"
+              onClick={() => show("Settings")}
+            >
+              <span className="initials">JD</span>Jamie Davis
+            </button>
+          )}
         </footer>
       </aside>
+      {/* Behind the list, whose styles go by its place as the first one. */}
+      {connected && !modal && asking >= 0 && (
+        <ApprovalElsewhere
+          stale={lost}
+          name={directory.bots[asking].name}
+          title={plain(taskCounts!.approvals![directory.bots[asking].id])}
+          open={() => choose(asking)}
+        />
+      )}
+      {live && (
+        <>
+          <ShowList list={botList} news={news} />
+          <Peek on={rail && !botList.hidden && !covered} about={peekAt} />
+        </>
+      )}
       {connected && caller >= 0 && (
         <Call
           key={calling}
@@ -2443,6 +2841,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           }
           send={send}
           back={() => choose(caller)}
+          talking={talk}
           end={(length) => {
             call("");
             composer.current?.focus();
@@ -2456,7 +2855,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           }}
         />
       )}
-      {live && <Divider side="left" />}
+      {live && <ListEdge list={botList} />}
       {live && panel && botKey && <Divider side="right" />}
       {live && !botKey && !rooms.active ? (
         <section className="empty-roster">
@@ -2488,14 +2887,18 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           room={rooms.active}
           draft={rooms.draft}
           edit={rooms.edit}
-          bots={directory.bots}
+          bots={dressed}
           panel={panel}
           open={open}
           menu={menu}
           leave={() => choose(id)}
           Face={Face}
           refresh={rooms.refresh}
-        />
+        >
+          {matchBar}
+        </Discussion>
+      ) : rooms.opening ? (
+        <section className="empty-roster" aria-busy="true" />
       ) : (
         <>
           <section
@@ -2524,10 +2927,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   photo={looks.all[localId(directory.bots[id]?.id)]?.photo}
                   id={avatar(id)}
                   color={tintFor(id)}
-                  animated
+                  animated={!current?.signal && !current?.stale}
                   fresh={greeting === botKey}
                   signal={current?.signal}
-                  succeeded={live && succeeded(id)}
                   feeling={feelingOf(id)}
                 />
                 <b>{name}</b>
@@ -2535,7 +2937,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   <span className="sr-only">{describe(current)}</span>
                 )}
               </button>
-              {live && !chat.online && (
+              {live && chat.lost && (
                 <button
                   aria-label="Review model and connection"
                   className="model"
@@ -2607,6 +3009,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 </button>
               )}
             </header>
+            {matchBar}
             <article
               key={id}
               onScroll={(e) => {
@@ -2622,7 +3025,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 <>
                   <Conversation
                     ref={older}
-                    wanted={destination || place.line()}
+                    wanted={found?.run || destination || place.line()}
                     welcome={
                       directory.welcome &&
                       botKey === directory.featured &&
@@ -2667,7 +3070,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     avatar={
                       <Face
                         key={botKey}
-                        fresh={greeting === botKey}
+                        acknowledging={chat.acknowledging}
                         photo={
                           looks.all[localId(directory.bots[id]?.id)]?.photo
                         }
@@ -2726,6 +3129,12 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                       edit(false);
                       open(true);
                     }}
+                    connect={(app) => {
+                      findIntegration("app:" + app);
+                      setBrowse("Plugins");
+                      show("Marketplace");
+                    }}
+                    rules={openRules}
                   />
                   {occupied && (
                     <button
@@ -2912,6 +3321,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                         (b) => b.id === place.origin,
                       );
                       locate("");
+                      find(undefined);
                       if (place.origin === draftKey) place.back();
                       else if (from >= 0) choose(from);
                     }}
@@ -2926,23 +3336,17 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     data-review={current?.signal === "review" || undefined}
                     aria-label={
                       current?.signal === "review"
-                        ? "Review needed, go to request"
+                        ? current.label + ", go to request"
                         : "Jump to latest"
                     }
                     title="Jump to latest"
-                    onClick={() => {
-                      locate("");
-                      place.latest();
-                    }}
+                    onClick={toLatest}
                   >
-                    {current?.signal === "review" && "Review needed"}
+                    {current?.signal === "review" && current.label}
                     <ArrowDown />
                   </button>
                 )}
               </div>
-            )}
-            {connected && chat.busy && botKey && (
-              <AppApproval key={botKey} bot={botKey} />
             )}
             {calling && calling === botKey && (
               <div className="call-slot" ref={placeCall} />
@@ -3049,8 +3453,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 change={type}
                 limit={4000}
                 name={name}
+                hint={live ? attachment.hint : undefined}
               />
-              {live && chat.online && (
+              {live && !chat.lost && chat.generation !== undefined && (
                 <button
                   type="button"
                   aria-label="Review model and connection"
@@ -3093,7 +3498,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     }
                     title={
                       calling
-                        ? "Hang up to type by voice"
+                        ? talking
+                          ? "Hang up to type by voice"
+                          : "Close the other call to type by voice"
                         : dictation.on
                           ? "Stop"
                           : "Type by voice"
@@ -3138,8 +3545,9 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               chat.last?.status !== "writing" ? (
                 <button
                   type="button"
-                  aria-label="Stop"
-                  onClick={() => chat.post("cancelled", chat.last!.id)}
+                  aria-label={chat.stopRequested ? "Stop requested" : "Stop"}
+                  disabled={chat.stopRequested}
+                  onClick={chat.stop}
                 >
                   ■
                 </button>
@@ -3172,7 +3580,11 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                     className="start-call"
                     aria-label="Start voice call"
                     title={
-                      calling ? "You’re already on a call" : "Call " + name
+                      talking
+                        ? "You’re already on a call"
+                        : calling
+                          ? "Close the other call first"
+                          : "Call " + name
                     }
                     disabled={
                       !!calling ||
@@ -3352,9 +3764,8 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                         }
                         id={avatar(id)}
                         color={tintFor(id)}
-                        animated
+                        animated={!current?.signal && !current?.stale}
                         signal={current?.signal}
-                        succeeded={succeeded(id)}
                         feeling={feelingOf(id)}
                       />
                       <b>{name}</b>
@@ -3487,6 +3898,10 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                             key={botKey + chat.last?.id}
                             bot={botKey}
                           />
+                          <MarkedReplies
+                            messages={chat.messages}
+                            reveal={reveal}
+                          />
                           <h5>Pinned messages</h5>
                           <div className="block pinned-list">
                             {!pins.items.length && (
@@ -3508,8 +3923,10 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                               >
                                 <Pin />
                                 <span>
-                                  {t.prompt}
-                                  <small>{t.reply || t.source}</small>
+                                  {plain(t.prompt)}
+                                  <small>
+                                    {plain(t.reply ?? "") || t.source}
+                                  </small>
                                 </span>
                               </button>
                             ))}
@@ -3519,7 +3936,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                             key={botKey + ":" + revision}
                             bot={botKey}
                             test={
-                              directory.bots[id]?.private_display
+                              connected
                                 ? (skill) => {
                                     setPreview({ bot: botKey, skill });
                                     show("Task inputs");
@@ -3801,64 +4218,113 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           pinned={pinnedBots.includes(anchor.key)}
           unread={!!updated(menuIndex)}
           featured={directory.featured === anchor.key}
+          off={[
+            // Above the first row is the main bot, whose place is its own.
+            ...(menuIndex <= (featured ? 1 : 0) ? ["Move up"] : []),
+            ...(menuIndex === directory.bots.length - 1 ? ["Move down"] : []),
+          ]}
           action={botAction}
           close={() => setAnchor(undefined)}
         />
       )}
+      {trying?.anchor && worn && tried >= 0 && !modal && (
+        <LookPicker
+          key={trying.bot}
+          anchor={trying.anchor}
+          name={directory.bots[tried].name}
+          photo={looks.all[localId(trying.bot)]?.photo}
+          before={savedLook(tried)}
+          look={worn}
+          busy={
+            !!activeChat(tried)?.busy || !!taskCounts?.current?.[trying.bot]
+          }
+          change={(look) => tryOn({ ...trying, ...look })}
+          save={keepLook}
+          close={() => tryOn(undefined)}
+        />
+      )}
       {viewing && (
         <Dialog
-          label="Computer"
+          label={
+            observing ? "Show the task" : tryout ? "Try the task" : "Computer"
+          }
           large
           docked={docked}
           shade={docked ? "split-screen" : ""}
           close={closeViewer}
         >
-          {live && roomy && (
+          {live && roomy && !observing && !tryout && (
             <button className="dock-control" onClick={() => expand(docked)}>
               {docked ? <Maximize2 /> : <PanelRight />}
               {docked ? "Expand" : "View beside chat"}
             </button>
           )}
-          <h2>{name + "’s screen"}</h2>
-          {connected ? (
+          <h2>
+            {observing
+              ? "Teach " + name + " a task"
+              : tryout
+                ? "Try the task"
+                : name + "’s screen"}
+          </h2>
+          {connected && observing ? (
+            <TeachOnComputer
+              key={botKey}
+              bot={botKey}
+              name={name}
+              own={!!directory.bots[id]?.private_display}
+              write={writeLesson}
+            >
+              {(remote) => (
+                <Computer
+                  lesson={{
+                    bot: name,
+                    name: lesson?.name ?? "",
+                    rename: (name) =>
+                      lesson && teaching.change({ ...lesson, name }),
+                    more: !!lesson?.steps.trim(),
+                    steps: teaching.steps,
+                    note: teaching.note,
+                    change: teaching.edit,
+                    finish: closeViewer,
+                    discard: () => endLesson(teaching.discard()),
+                    write: writeLesson,
+                  }}
+                  attach={() => {}}
+                  startShared={false}
+                  startRemote={remote}
+                  conversation={botKey}
+                  remaining={0}
+                  addToChat={() => {}}
+                />
+              )}
+            </TeachOnComputer>
+          ) : connected && tryout ? (
+            <TeachOnComputer
+              key={botKey + ".trial"}
+              bot={botKey}
+              name={name}
+              own={!!directory.bots[id]?.private_display}
+              write={closeViewer}
+              without={<Rehearsal trial={tryout} />}
+            >
+              {(remote) => (
+                <Computer
+                  trial={tryout}
+                  attach={() => {}}
+                  startShared={false}
+                  startRemote={remote}
+                  conversation={botKey}
+                  remaining={0}
+                  addToChat={() => {}}
+                />
+              )}
+            </TeachOnComputer>
+          ) : connected ? (
             <Computer
-              trial={
-                trial?.bot === botKey
-                  ? {
-                      title: trial.skill.name + " · v" + trial.skill.version,
-                      steps: trial.steps,
-                      close: closeViewer,
-                      edit: () => {
-                        setViewer(undefined);
-                        teach(trial.skill);
-                      },
-                    }
-                  : undefined
-              }
               attach={(file) => {
                 void attachment.attach([file]);
                 if (!docked) closeViewer();
               }}
-              observe={
-                observing && lesson
-                  ? (step) =>
-                      setLesson((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              steps: [prev.steps, step]
-                                .filter(Boolean)
-                                .join("\n"),
-                            }
-                          : prev,
-                      )
-                  : undefined
-              }
-              discard={() => {
-                setLesson(beforeRecording.current);
-                closeViewer();
-              }}
-              finish={closeViewer}
               key={botKey}
               startShared={viewing.shared}
               conversation={botKey}
@@ -3892,7 +4358,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
       {modal && (
         <Dialog
           label={modal}
-          large={["Marketplace", "Sandbox", "Search chats"].includes(modal)}
+          large={["Point and chat", "Marketplace", "Sandbox", "Search chats"].includes(modal)}
           shade={
             live && modal === "New bot"
               ? "create-bot"
@@ -3913,9 +4379,16 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 ? ".name input"
                 : modal === "Add" && live
                   ? "button:not(.close):enabled"
+                  : modal === "Teach a task" && !lesson?.steps
+                    ? // Nothing there yet, so the first words go here.
+                      lesson?.name
+                      ? ".teach-next textarea"
+                      : ".teach-review input"
                   : returned
                     ? '[data-page="' + returned + '"]'
-                    : undefined
+                    : modal === "Settings" && permitted?.email
+                      ? atRules
+                      : undefined
           }
           back={trail.length ? back : undefined}
           close={close}
@@ -3943,7 +4416,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
             />
           )}
           {modal === "Sandbox" && connected && (
-            <Sandbox key={botKey} bot={botKey} />
+            <Sandbox key={boxed} bot={boxed} />
           )}
           {connected && modal === "Inbox" && <Work key={botKey} bot={botKey} />}
           {modal === "Marketplace" && connected && !marketDetail && (
@@ -3973,13 +4446,17 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
             <Integrations
               lookup={lookup}
               onDetail={detail}
+              useSkill={rooms.active ? undefined : prepareSkill}
               initial={botKey}
               bots={Object.fromEntries(
                 directory.bots.map((b, i) => [
                   b.id,
-                  activeChat(i) ?? {
-                    name: b.name,
-                    generation: b.generation,
+                  {
+                    ...(activeChat(i) ?? {
+                      name: b.name,
+                      generation: b.generation,
+                    }),
+                    auth: b.auth,
                   },
                 ]),
               )}
@@ -4085,7 +4562,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 ) {
                   writeNote((prev) => ({ ...prev, [botKey]: "" }));
                   close();
-                  place.latest();
+                  toLatest();
                   if (innerWidth <= 900) open(false);
                 }
               }}
@@ -4539,6 +5016,7 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           )}
           {live && modal === "Settings" && (
             <SettingsMenu
+              key={directory.workspace}
               pauseAll={async () => {
                 if (
                   await mutate("main", {
@@ -4572,11 +5050,25 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                   <Preferences
                     key={botKey + "Usage"}
                     mode="Usage"
+                    workspaceUsage
                     bot={botKey}
                     generation={chat.generation}
                     close={() => {}}
                   />
                 ) : undefined
+              }
+              permissions={
+                <Permissions
+                  bots={directory.bots}
+                  place={permitted ?? { bot: botKey }}
+                  move={permit}
+                  market={(app) => {
+                    findIntegration(app ? "app:" + app : "connected-apps");
+                    drill("Marketplace");
+                  }}
+                  computer={(bot) => watch(false, bot)}
+                  sandbox={() => drill("Sandbox")}
+                />
               }
               computer={() => {
                 watch(false);
@@ -4703,6 +5195,10 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           {modal === "Chat appearance" && (
             <Customize
               key={botKey}
+              name={name}
+              avatar={avatar(id)}
+              color={tintFor(id)}
+              tint={tint}
               current={looks.all[localId(botKey)]}
               save={(value) => looks.save(localId(botKey), value)}
             />
@@ -4870,7 +5366,14 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
           {modal === "Review export" && (
             <Transcript
               key={botKey}
-              messages={chat.messages.filter((m) => !m.hello)}
+              messages={chat.messages
+                .filter((m) => !m.hello)
+                .map((m) => ({
+                  ...m,
+                  text: [m.text, acknowledged(m.steps)]
+                    .filter(Boolean)
+                    .join("\n\n"),
+                }))}
               name={name}
               close={close}
             />
@@ -4909,6 +5412,40 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               }}
             />
           )}
+          {modal === "Point and chat" && connected && (
+            <PointChat
+              turns={chat.messages}
+              stop={() => void chat.stop()}
+              color={tint}
+              previews={prefs.options.previews}
+              key={botKey}
+              bot={botKey}
+              name={directory.bots[id]?.name ?? "your bot"}
+              computer={!!directory.bots[id]?.private_display}
+              local={!chat.remote}
+              billed={!!chat.billed}
+              listens={listens && !calling && !dictation.on}
+              remaining={4000 - quoted.length - (draft.trimEnd() ? draft.trimEnd().length + 2 : 0)}
+              full={attachment.reading || (attachment.file?.length ?? 0) >= 8}
+              blocked={
+                !chat.online || chat.unavailable
+                  ? "Reconnect this bot to ask."
+                  : occupied || chat.busy || chat.sending
+                    ? "Wait for this bot to finish, or add to your message."
+                    : undefined
+              }
+              ask={(turn, text, files) =>
+                chat.post("send", turn, text, undefined, undefined, !!chat.remote, files)
+              }
+              add={(file, text) => {
+                void attachment.attach([file]);
+                if (text) type([draft.trimEnd(), text].filter(Boolean).join("\n\n"));
+                close();
+                requestAnimationFrame(() => composer.current?.focus());
+              }}
+              close={close}
+            />
+          )}
           {modal === "Add" && (
             <>
               <button
@@ -4920,6 +5457,12 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                 <Paperclip />
                 Attach files
               </button>
+              {connected && (
+                <button className="point-entry" aria-keyshortcuts="Meta+Shift+P Control+Shift+P" onClick={() => show("Point and chat")}>
+                  <LocateFixed />
+                  Point and chat <kbd aria-hidden="true">{/Mac/.test(navigator.platform) ? "⌘⇧P" : "Ctrl Shift P"}</kbd>
+                </button>
+              )}
               <button onClick={() => teach(emptySkill())}>
                 <svg
                   className="record-task"
@@ -4940,13 +5483,17 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
               </button>
             </>
           )}
-          {modal === "Task inputs" && preview?.bot === botKey && (
+          {["Task inputs", "Task saved"].includes(modal) &&
+            preview?.bot === botKey && (
             <TaskInputs
+              name={name}
+              shown={preview.lesson === "shown"}
+              done={modal === "Task saved" ? toLibrary : undefined}
               test={
-                directory.bots[id]?.private_display && preview.skill.version
+                preview.skill.version
                   ? (steps) => {
                       if (currentBot.current !== botKey) return;
-                      rehearse({ bot: botKey, skill: preview.skill, steps });
+                      rehearse({ ...preview, steps });
                       setPreview(undefined);
                       watch(false);
                     }
@@ -4967,14 +5514,21 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
             <Teach
               skill={lesson}
               bot={botKey}
-              change={setLesson}
+              name={name}
+              change={teaching.change}
+              shown={teaching.shown}
+              resumed={teaching.resumed}
+              flagged={misfits}
+              restart={() => teach(teaching.forget())}
               insert={prepareSkill}
-              saved={() => {
+              saved={(done) => {
+                teaching.forget();
                 if (currentBot.current !== botKey) return;
                 const timing = lessonTiming.current;
+                const task = { ...done, version: done.version + 1 };
+                const { shown } = teaching;
                 lessonTiming.current = undefined;
                 if (timing && !chat.billed) {
-                  const task = { ...lesson, version: lesson.version + 1 };
                   const instructions = requirements(task.steps).length
                     ? undefined
                     : procedure(task, new Map());
@@ -4990,20 +5544,22 @@ function Workspace({ prefs }: { prefs: ReturnType<typeof useOptions> }) {
                       "Schedule " + task.name + " · v" + task.version,
                     ),
                   );
+                } else if (shown || !done.version) {
+                  // The best moment to try it, and still only when asked to.
+                  setPreview({
+                    bot: botKey,
+                    skill: task,
+                    lesson: shown ? "shown" : "told",
+                  });
+                  bump((x) => x + 1);
+                  show("Task saved");
+                  return;
                 }
-                close();
-                setLesson(undefined);
-                setLibrary(true);
-                open(true);
-                bump((x) => x + 1);
+                toLibrary();
               }}
               observe={
-                directory.bots[id]?.private_display
-                  ? () => {
-                      beforeRecording.current = lesson;
-                      setObserving(true);
-                      watch(false);
-                    }
+                connected && directory.bots[id]?.private_display
+                  ? demonstrate
                   : undefined
               }
             />

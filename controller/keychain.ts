@@ -36,13 +36,17 @@ export async function look(drawer: string, name: string) {
     throw error;
   }
 }
-// The key goes in as input, so it never shows up in the list of programs.
+// The key goes in as input, so it never shows up in the list of programs. The
+// program can report success and keep nothing, so it is read back before anybody
+// relies on it.
 export async function keep(drawer: string, name: string, key: string) {
   if (!/^[\w.-]{16,512}$/.test(key)) throw Error("Unexpected key");
   await security(
     ["-i"],
     `add-generic-password -U -s "${drawer}" -a "${name}" -w "${key}"\n`,
   );
+  if ((await look(drawer, name)) !== key)
+    throw Error("The keychain didn’t keep this key");
 }
 export async function discard(drawer: string, name: string) {
   await security(["delete-generic-password", "-s", drawer, "-a", name]);

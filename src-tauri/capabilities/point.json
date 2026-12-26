@@ -1,0 +1,8 @@
+{
+  "identifier": "point-layer",
+  "description": "What the page on the point and chat layer may use. It can take a picture of the screen it lies on and ask for the name and outline of what is under the pointer, and nothing else of the Mac.",
+  "platforms": ["macOS"],
+  "windows": ["point"],
+  "remote": { "urls": ["http://127.0.0.1:4317/assets/point-layer.js"] },
+  "permissions": ["allow-point-room", "allow-point-still", "allow-point-under", "allow-point-private", "allow-point-icon", "allow-point-exact", "allow-point-tell", "allow-point-close"]
+}

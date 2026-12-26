@@ -532,3 +532,385 @@
 .bot-alert-setting[aria-checked="true"] i:before {
   transform: translateX(13px);
 }
+
+[data-live] .settings-identity .display-name {
+  padding: 12px 0;
+  margin: 0;
+  font-size: 14px;
+}
+.settings-identity .display-name b {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--ink);
+  background: color-mix(in srgb, #518cf2 22%, transparent);
+}
+.settings-memory {
+  display: grid;
+  gap: 12px;
+  border: 0;
+  margin: 8px 0;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0;
+  font-size: 14px;
+}
+[data-live] .settings-memory textarea {
+  display: block;
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 12px;
+  resize: vertical;
+  line-height: 1.5;
+  background: var(--paper);
+  color: inherit;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  font: inherit;
+}
+.settings-memory details {
+  background: var(--paper);
+  padding: 12px 14px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.settings-memory summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.settings-memory details small {
+  margin-top: 8px;
+}
+.settings-memory pre {
+  white-space: pre-wrap;
+  font: inherit;
+  line-height: 1.5;
+}
+[data-live] .settings-memory details label {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--hairline);
+  white-space: pre-wrap;
+}
+[data-live] .settings-memory input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+[data-live] .settings-memory input[type="file"] {
+  max-width: 100%;
+  margin-top: 12px;
+}
+[data-live] .settings-memory button:not(.close) {
+  margin: 8px 8px 0 0;
+  width: auto;
+  font-size: 13px;
+}
+[data-live] .account:has(.settings-switch-plan) .account-actions {
+  grid-column: 1/-1;
+  max-width: 100%;
+  justify-content: flex-start;
+}
+.settings-switch-plan {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-block: 1px solid var(--hairline);
+  padding: 10px 0;
+  margin-block: 6px;
+}
+[data-live]
+  .preferences
+  :is(button, input, textarea, select, summary):focus-visible {
+  outline: 2px solid #458fed;
+  outline-offset: 1px;
+}
+
+/* The Settings sheet: a slim list of places, and one page with its name in the
+   middle of a bar that stays while the page scrolls under it. */
+:root[data-appearance]
+  [data-live]
+  .shade
+  [role="dialog"]:has(.preferences) {
+  --sheet: #161616;
+  --paper: #212121;
+  --line: #ffffff12;
+  border: 0;
+  border-radius: 20px;
+  background: var(--sheet);
+  box-shadow:
+    0 0 0 0.5px var(--rim, #fff2),
+    0 24px 70px #0006;
+}
+:root[data-appearance="light"]
+  [data-live]
+  .shade
+  [role="dialog"]:has(.preferences) {
+  --sheet: #fff;
+  --paper: #f5f5f6;
+  --line: #00000010;
+}
+:root:not([data-appearance="light"]) .preference-page {
+  --paper: #212121;
+}
+[data-live] [role="dialog"]:has(.preferences) > .close {
+  display: grid;
+  place-items: center;
+  top: 11px;
+  right: 12px;
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--muted);
+  z-index: 3;
+}
+[data-live] [role="dialog"]:has(.preferences) > .close:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink, #eee) 8%, transparent);
+}
+[data-live] .preferences .preference-page {
+  padding: 0 28px 30px;
+}
+[data-live] .preferences .preference-page > h3 {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  justify-content: center;
+  height: 52px;
+  margin: 0 -28px 10px;
+  padding: 0 52px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  background: var(--sheet);
+}
+[data-live] .preference-page > h3 .settings-back:not(.close) {
+  position: absolute;
+  left: 14px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--muted);
+}
+[data-live] .preference-page > h3 .settings-back:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink, #eee) 8%, transparent);
+}
+.preference-page > h4,
+.preference-page > .accounts > h4 {
+  margin: 22px 12px 7px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.preference-page > h3 + h4 {
+  margin-top: 6px;
+}
+.preference-page > small,
+.preference-page > .accounts > small:first-child {
+  margin: 7px 12px 0;
+  font-size: 12.5px;
+}
+[data-live] .preference-page > :is(.preference-group, .notices) {
+  margin: 0;
+  padding: 0 14px;
+  border-radius: 12px;
+}
+[data-live]
+  .preference-page
+  > * + :is(.preference-group, .notices):not(h3 + *, h4 + *) {
+  margin-top: 16px;
+}
+[data-live] .preference-page kbd {
+  font-family: inherit;
+  color: var(--muted);
+}
+/* Every row is as high as the next, with its control at the right edge. */
+[data-live]
+  .preference-page
+  .preference-group
+  > :is(
+    .setting-row,
+    button.setting-row:not(.close),
+    .organize,
+    .starter-setting,
+    .display-name,
+    .appearance,
+    button.page-row:not(.close)
+  ) {
+  box-sizing: border-box;
+  min-height: 44px;
+  margin: 0;
+  padding: 6px 0;
+  border-radius: 0;
+  background: none;
+  font-size: 14px;
+}
+[data-live] .preference-page .setting-row > small {
+  margin: 0;
+}
+[data-live] .preference-page .setting-row > strong + small {
+  margin-left: auto;
+}
+[data-live] .preference-page .setting-row > strong {
+  font-weight: 500;
+}
+[data-live] .preference-group .appearance legend {
+  font-weight: 400;
+}
+[data-live] .preference-page .display-name input {
+  width: 55%;
+  min-height: 30px;
+  margin: 0 0 0 auto;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  text-align: right;
+  background: none;
+}
+[data-live] .preference-page .display-name input:is(:hover, :focus) {
+  background: color-mix(in srgb, var(--ink, #eee) 6%, transparent);
+}
+[data-live] .settings-identity .display-name b {
+  width: 26px;
+  height: 26px;
+  margin-left: -5px;
+  font-size: 12px;
+  font-weight: 600;
+}
+[data-live] .preference-page .preference-group select:not(.call *) {
+  width: auto;
+  min-height: 28px;
+  margin: 0 0 0 auto;
+  padding: 3px 9px;
+  border-radius: 8px;
+  color: var(--ink-soft);
+}
+/* One track with the choice raised in it. */
+[data-live] .preference-group .appearance label {
+  margin: 0;
+}
+[data-live] .preference-group .appearance label span {
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+[data-live] .preference-group .appearance input:checked + span {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink, #eee) 9%, transparent);
+  box-shadow: none;
+}
+[data-live] .preference-group .appearance input:focus-visible + span {
+  outline: 2px solid #458fed;
+  outline-offset: 1px;
+}
+@media (min-width: 681px) {
+  /* The Mac's webview gives a legend a line of its own, floated or not. */
+  [data-live] .preference-page .preference-group .appearance {
+    position: relative;
+  }
+  [data-live] .preference-page .preference-group .appearance legend {
+    float: none;
+    position: absolute;
+    inset: 0 auto 0 0;
+    display: flex;
+    align-items: center;
+  }
+  [data-live] .preference-group .appearance legend + label {
+    margin-left: auto;
+  }
+  [data-live] .shade [role="dialog"]:has(.preferences) {
+    width: clamp(620px, 62vw, 800px);
+    max-width: 94vw;
+    height: min(640px, 88dvh);
+  }
+  [data-live] [role="dialog"]:has(.preferences) > h2 {
+    display: none;
+  }
+  [data-live] .shade .preferences {
+    grid-template-columns: 184px minmax(0, 1fr);
+  }
+  :root[data-appearance] [data-live] .preferences nav {
+    padding: 11px 10px;
+    background: color-mix(in srgb, var(--ink, #eee) 2.5%, var(--sheet));
+    border-right: 0.5px solid var(--line);
+    scrollbar-width: none;
+  }
+  .preferences nav .search {
+    height: 30px;
+    margin: 0 0 11px;
+    padding-inline: 9px;
+    border-radius: 9px;
+  }
+  [data-live] .shade .preferences nav button:not(.close) {
+    height: 30px;
+    margin: 0 0 2px;
+    padding: 0 9px;
+    gap: 9px;
+    font-size: 13px;
+    border-radius: 8px;
+    color: var(--ink-soft);
+  }
+  [data-live] .shade .preferences nav button svg {
+    width: 16px;
+    height: 16px;
+    color: var(--muted);
+  }
+  [data-live] .shade .preferences nav button:hover {
+    background: color-mix(in srgb, var(--ink, #eee) 5%, transparent);
+  }
+  [data-live] .shade .preferences nav button[aria-current="page"] {
+    font-weight: 500;
+    color: var(--ink);
+    background: color-mix(in srgb, var(--ink, #eee) 9%, transparent);
+  }
+  [data-live] .shade .preferences nav button[aria-current="page"] svg {
+    color: var(--ink);
+  }
+}
+/* Three buttons leave no room for the words beside them. */
+@media (max-width: 1000px) {
+  .preference-page .account {
+    grid-template-columns: 34px minmax(0, 1fr);
+  }
+  .preference-page .account-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    max-width: none;
+    margin-top: 6px;
+  }
+}
+@media (max-width: 680px) {
+  [data-live] .preferences .preference-page {
+    padding: 0 16px 24px;
+  }
+  [data-live] .preferences .preference-page > h3 {
+    height: 46px;
+    margin: 0 -16px 6px;
+  }
+  [data-live] [role="dialog"]:has(.preferences) > h2 {
+    left: 0;
+    right: 0;
+    top: 15px;
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    text-align: center;
+  }
+  :root[data-appearance] [data-live] .preferences nav {
+    padding: 52px 12px 10px;
+    background: color-mix(in srgb, var(--ink, #eee) 2.5%, var(--sheet));
+    border-bottom: 0.5px solid var(--line);
+  }
+}

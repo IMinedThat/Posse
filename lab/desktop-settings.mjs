@@ -188,16 +188,20 @@ export async function settings({ page, click, request, path }) {
     ]);
     await fits("Updates");
     await page.unroute("**/updates");
+    // A reload opens the last chat again, which was another bot's.
     await page.reload();
+    await page.locator(".chief").click();
     await page.locator(".turn").nth(3).waitFor();
     assert.equal(await pill.count(), 0, "a checkout has nothing to update");
 
-    // Four places, with the rest one row or one search away.
+    // Seven places, with the rest one row or one search away.
     await click("Settings");
     const nav = page.locator(".preferences nav button");
     assert.deepEqual(await nav.allTextContents(), [
       "General",
       "Accounts",
+      "Permissions",
+      "Vault",
       "Computer",
       "Usage",
       "About",
@@ -225,6 +229,7 @@ export async function settings({ page, click, request, path }) {
       .click();
     await page.getByText("Paired devices").waitFor();
     await click("Usage");
+    assert.equal(await page.getByLabel("Usage scope").inputValue(), "all");
     await page.getByText(/Based on retained runs with known rates/).waitFor();
     await shot("usage");
     await click("About");

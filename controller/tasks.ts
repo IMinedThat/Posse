@@ -7,12 +7,23 @@ const uuid = (s: unknown): s is string =>
 const active = "r.status IN ('coordinating','queued','running','writing')";
 const unread =
   "r.status NOT IN ('coordinating','queued','running','writing','review') AND r.seen_status IS DISTINCT FROM r.status";
-// Only a bot's newest reply matters here. A later one replaces the failure, and
-// a schedule note is not a reply.
-const failed = `(SELECT coalesce(jsonb_object_agg(l.conversation,l.status),'{}')
- FROM conversations v CROSS JOIN LATERAL (SELECT conversation,status,seen_status FROM runs
-  WHERE conversation=v.id AND side_id IS NULL AND round_id IS NULL AND status<>'schedule' ORDER BY created DESC,id DESC LIMIT 1) l
- WHERE v.lifecycle='active' AND l.status IN ('error','expired','interrupted') AND l.seen_status IS DISTINCT FROM l.status)`;
+// Keep the newest unseen failure even when another run finishes between polls.
+// No message content leaves the chat. A call card alone isn't a reply.
+// Pick one row per chat before building JSON or checking for call text.
+// Older successes need no event lookup, only failures share the cursor.
+const ended = `(SELECT coalesce(jsonb_object_agg(l.conversation,
+    jsonb_build_object('run',l.id,'status',l.status,'reason',l.reason,
+      'seq',(SELECT max(seq) FROM events WHERE run=l.id AND kind=l.status),
+      'silent',EXISTS(SELECT FROM events WHERE run=l.id AND kind='call')
+        AND NOT EXISTS(SELECT FROM events WHERE run=l.id AND kind='text'),
+      'failure',l.failure)),'{}')
+  FROM (SELECT DISTINCT ON (r.conversation) r.conversation,r.id,r.status,r.reason,
+    max((SELECT max(seq) FROM events WHERE run=r.id AND kind=r.status))
+      FILTER (WHERE r.status IN ('error','expired','interrupted'))
+      OVER (PARTITION BY r.conversation) AS failure
+  FROM runs r JOIN conversations c ON c.id=r.conversation
+  WHERE c.lifecycle='active' AND ${unread} AND r.side_id IS NULL AND r.round_id IS NULL AND r.status<>'schedule'
+  ORDER BY r.conversation,r.changed DESC,r.id DESC) l)`;
 const filters: Record<string, string> = {
   All: "true",
   Working: active,
@@ -54,7 +65,8 @@ export async function tasks(
       await pool.query(`SELECT count(*) FILTER(WHERE ${active})::int AS working,
  count(*) FILTER(WHERE r.status='review')::int AS review,
  coalesce(jsonb_object_agg(r.conversation,r.status) FILTER (WHERE r.status IN ('coordinating','queued','running','writing','review') AND r.round_id IS NULL),'{}') AS current,
- ${failed} AS failed,
+ coalesce(jsonb_object_agg(r.conversation,r.id) FILTER (WHERE (${active} OR r.status='review') AND r.round_id IS NULL),'{}') AS "activeRuns",
+ ${ended} AS ended,
  (SELECT coalesce(max(seq),0) FROM events)::float8 AS through,
  coalesce(array_agg(DISTINCT r.conversation) FILTER(WHERE ${unread} AND r.round_id IS NULL),'{}') AS updated,
  count(*) FILTER(WHERE ${unread})::int AS updates FROM runs r JOIN conversations c ON c.id=r.conversation WHERE r.side_id IS NULL AND c.lifecycle='active' AND (r.status IN ('coordinating','queued','running','writing','review') OR r.seen_status IS DISTINCT FROM r.status)`);

@@ -5,11 +5,21 @@ import { api } from "./bots.tsx";
 // Presentation of the last confirmed display state. An empty state means the
 // controller has not told us anything about this display yet.
 export type ScreenState =
-  "" | "off" | "view" | "working" | "paused" | "busy" | "lost";
+  | ""
+  | "care"
+  | "stopped"
+  | "off"
+  | "view"
+  | "working"
+  | "paused"
+  | "busy"
+  | "lost";
 export type Screen = { enabled: boolean; frame: string; state: ScreenState };
 const labels: Record<ScreenState, string> = {
   "": "View screen",
   off: "Open to connect",
+  care: "Maintenance",
+  stopped: "Desktop off",
   view: "Awake",
   working: "Working",
   paused: "Paused",
@@ -18,7 +28,7 @@ const labels: Record<ScreenState, string> = {
 };
 type Preview = {
   value?: string | null;
-  mode?: "view" | "paused" | "busy" | "manual";
+  mode?: "care" | "off" | "view" | "paused" | "busy" | "manual";
   task?: { id: string };
 };
 const unknown = { frame: "", state: "" as ScreenState };
@@ -46,11 +56,13 @@ export function useScreen(
     };
   }, [bot, online]);
   useEffect(() => {
-    if (!enabled || paused) return;
+    if (!enabled || paused || !online) return;
     const abort = new AbortController();
     let timer = 0;
     async function refresh() {
+      timer = 0;
       if (document.hidden) return;
+      timer = -1;
       const next = await fetch(
         "/computer?conversation=" + encodeURIComponent(bot),
         {
@@ -66,15 +78,20 @@ export function useScreen(
           const { value, mode, task }: Preview = await response.json();
           return {
             frame: value ? "data:image/jpeg;base64," + value : "",
-            state: !value
-              ? ("off" as const)
-              : mode === "busy" || mode === "manual"
-                ? ("busy" as const)
-                : mode === "paused"
-                  ? ("paused" as const)
-                  : task
-                    ? ("working" as const)
-                    : ("view" as const),
+            state:
+              mode === "care"
+                ? ("care" as const)
+                : mode === "off"
+                  ? ("stopped" as const)
+                  : !value
+                    ? ("off" as const)
+                    : mode === "busy" || mode === "manual"
+                      ? ("busy" as const)
+                      : mode === "paused"
+                        ? ("paused" as const)
+                        : task
+                          ? ("working" as const)
+                          : ("view" as const),
           };
         })
         .catch(() => ({ frame: "", state: "lost" as const }));
@@ -82,13 +99,25 @@ export function useScreen(
       set({ bot, ...next });
       timer = window.setTimeout(refresh, every);
     }
+    const resume = () => {
+      if (!document.hidden && !timer) void refresh();
+    };
+    document.addEventListener("visibilitychange", resume);
     void refresh();
     return () => {
+      document.removeEventListener("visibilitychange", resume);
       abort.abort();
       clearTimeout(timer);
     };
-  }, [bot, enabled, paused, every]);
-  return { enabled, ...(shown.bot === bot ? shown : unknown) };
+  }, [bot, enabled, paused, every, online]);
+  return {
+    enabled,
+    ...(!online
+      ? { frame: "", state: "lost" as const }
+      : shown.bot === bot
+        ? shown
+        : unknown),
+  };
 }
 
 // Docking keeps 420px of chat and gives the screen at least 320px. Anything
@@ -97,6 +126,11 @@ const chatRoom = 420,
   screenRoom = 320;
 function fits() {
   const root = document.querySelector("main");
+  if (
+    innerWidth > 900 &&
+    root?.matches("[data-live][data-list-hidden], [data-live][data-rail]")
+  )
+    return true; // Even with the 88px rail, at least 420px of chat remains.
   const chosen = parseFloat(root?.style.getPropertyValue("--left-width") ?? "");
   const roster = Math.max(
     208,
@@ -131,6 +165,7 @@ export function ScreenToggle({
     <button
       className="screen-toggle"
       aria-label={"View " + name + "’s computer"}
+      aria-description={state}
       aria-pressed={open}
       data-state={(!open && screen.state) || undefined}
       title={open ? "Close computer" : "Computer · " + state}
@@ -156,6 +191,7 @@ export function ScreenTile({
     <button
       className="desktop-tile"
       aria-label={name + "’s screen"}
+      aria-description={previews ? labels[screen.state] : "Preview off"}
       data-state={screen.state || undefined}
       onClick={open}
     >

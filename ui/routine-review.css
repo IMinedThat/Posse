@@ -1,0 +1,65 @@
+.routine-fields {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 0;
+  border: 0;
+  margin: 0;
+  color: var(--ink, #f5f5f5);
+}
+.routine-fields legend {
+  font-weight: 600;
+  padding: 0;
+}
+.routine-fields label {
+  display: block;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.routine-fields
+  :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin-top: 5px;
+  padding: 8px 10px;
+  border: 1px solid var(--edge, #505050);
+  border-radius: 9px;
+  background: var(--canvas);
+  color: var(--ink, #f5f5f5);
+  font: inherit;
+  resize: vertical;
+}
+.routine-fields small,
+.routine-history small {
+  display: block;
+  color: var(--subtle, #bbb);
+  line-height: 1.45;
+}
+.routine-history {
+  font-size: 12px;
+  color: var(--subtle, #bbb);
+  padding: 3px 8px 7px;
+  min-width: 0;
+}
+.routine-history summary {
+  cursor: pointer;
+  color: var(--link, #a8cbff);
+}
+.routine-history :is(button, span) {
+  display: block;
+  text-align: left;
+  width: 100%;
+  padding: 7px 0;
+  border-top: 1px solid var(--line, #393939);
+  margin-top: 5px;
+  color: var(--ink, #f5f5f5);
+}
+.routine-history button:hover {
+  background: var(--hover, #ffffff14);
+}
+:is(.routine-fields, .routine-history) :focus-visible {
+  outline: 2px solid var(--focus, #a8cbff);
+  outline-offset: 2px;
+}

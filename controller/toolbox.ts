@@ -1,6 +1,7 @@
 import { pool } from "./database.ts";
 import { returned } from "./context.ts";
-import type { Tool } from "./inference.ts";
+import type { Going, Tool } from "./inference.ts";
+import * as permissions from "./permission-store.ts";
 import { currentLogin, read, usable } from "./integrations.ts";
 import { host, listed } from "./official.ts";
 
@@ -28,28 +29,58 @@ const known: Record<string, { name: string; about: string }> = {
   learn: { name: "Microsoft Learn", about: "Searches Microsoft’s guides" },
   grafana: { name: "Grafana", about: "Finds dashboards by name" },
 };
+// What it was asked, without the names of its boxes.
+const words = (args: Record<string, unknown>): [string, string][] => {
+  const given = Object.values(args)
+    .filter((x) => typeof x === "string" || typeof x === "number")
+    .join(" · ");
+  return given ? [["", given]] : [];
+};
+const titled = (tool: string) =>
+  tool
+    .replaceAll(/[-_]+/g, " ")
+    .trim()
+    .replace(/^./, (x) => x.toUpperCase());
 const plain = (name: string) =>
   name.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
 // What the person added for this bot, as something its model can use itself.
 // Every one of these only reads. Its inputs are the ones that were there when
 // the person added it, so a publisher can't slip new wording to a bot later.
-export async function library(conversation: string): Promise<Tool[]> {
-  const rows: Row[] = (
+// Another bot that picked this one by itself only reaches what anyone can look
+// up. It never gets to an account of the person's that it wasn't given.
+export async function library(
+  conversation: string,
+  open = false,
+  canReview = true,
+): Promise<Tool[]> {
+  const access = await permissions.partFor(conversation, "library");
+  if (access === "block" || (!canReview && access === "ask")) return [];
+  const added: Row[] = (
     await pool.query(
       `SELECT i.id,i.revision,i.generation,i.provider,i.url,i.tool,i.account_alias,i.inputs FROM integrations i JOIN conversations c ON c.id=i.conversation
        WHERE i.conversation=$1 AND i.enabled AND i.generation=c.generation AND ${usable} ORDER BY i.provider,i.url,i.tool,i.account_alias LIMIT 40`,
       [conversation],
     )
   ).rows;
+  const rows = open
+    ? added.filter(
+        (row) =>
+          !row.account_alias &&
+          (["clock", "docs", "learn"].includes(row.provider) ||
+            (row.provider === "custom" &&
+              !!listed(row.url) &&
+              !listed(row.url)!.account)),
+      )
+    : added;
   const taken = new Set<string>();
   // One service answers one question at a time.
   const turn = new Map<string, Promise<unknown>>();
   return rows.map((row) => {
     const entry = row.provider === "custom" ? listed(row.url) : undefined;
-    const name =
-      entry?.name ?? known[row.provider]?.name ?? host(row.url).slice(0, 60);
-    const service = row.account_alias ? `${name} (${row.account_alias})` : name;
+    const official = entry?.name ?? known[row.provider]?.name;
+    const name = official ?? host(row.url).slice(0, 60);
+    const service = row.account_alias ? name + " · " + row.account_alias : name;
     const base = plain(service + " " + row.tool).slice(0, 56);
     let id = base;
     for (let n = 2; taken.has(id); n++) id = base + "_" + n;
@@ -97,14 +128,36 @@ export async function library(conversation: string): Promise<Tool[]> {
       );
       return output;
     };
+    // The person's rules, right before each use.
+    const allowed = async (signal: AbortSignal, going?: Going) => {
+      const now = await permissions.requirePart(conversation, "library");
+      if (now !== "ask") return;
+      if (!canReview) throw new Error("Approval requires the bot’s chat.");
+      await permissions.ask(
+        conversation,
+        {
+          title: titled(row.tool),
+          service,
+          why: "You chose to be asked before this bot uses a tool from Marketplace.",
+        },
+        signal,
+        going?.asks,
+      );
+      // It may have been turned off in the meantime.
+      await permissions.requirePart(conversation, "library");
+    };
     return {
       name: id,
       service,
+      // An address someone typed doesn't belong in the list of bots.
+      ...(!official && { step: `Using a tool · ${service}…` }),
+      about: (args) => ({ title: titled(row.tool), asked: words(args) }),
       description: `${known[row.provider]?.about ?? only?.about ?? (entry ? `${entry.about} (${row.tool.replaceAll(/[-_]+/g, " ")})` : `${row.tool.replaceAll(/[-_]+/g, " ")} on ${name}`)}. Only reads.`,
       parameters,
-      run(args, signal) {
+      run(args, signal, going) {
         const result = (turn.get(row.id) ?? Promise.resolve())
           .catch(() => {})
+          .then(() => allowed(signal, going))
           .then(() => ask(args, signal));
         turn.set(
           row.id,
@@ -121,6 +174,11 @@ export function lookBack(conversation: string, run: string): Tool {
   return {
     name: "earlier_in_this_chat",
     service: "",
+    step: "Looking back in this chat…",
+    about: (args) => ({
+      title: "Look back in this chat",
+      asked: words({ words: args.words }),
+    }),
     description:
       "Searches everything you and the person wrote in this chat, including messages from long ago that you weren’t given.",
     parameters: {

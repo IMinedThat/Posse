@@ -7,6 +7,8 @@ import {
 } from "react";
 import {
   SlidersHorizontal,
+  UserRound,
+  RefreshCw,
   Info,
   Bot,
   Blocks,
@@ -14,13 +16,17 @@ import {
   Laptop,
   Monitor,
   ChartNoAxesCombined,
+  Vault,
   Keyboard,
   KeyRound,
   ChevronRight,
   ChevronLeft,
   Search,
   MessagesSquare,
+  ShieldCheck,
 } from "lucide-react";
+import { PersonalVaultPanel } from "./personal-vault.tsx";
+import { Personalization } from "./settings-memory.tsx";
 import { AccountsPage } from "./accounts.tsx";
 import { circle, droplet } from "./avatar.tsx";
 import { Appearance } from "./appearance.tsx";
@@ -49,57 +55,99 @@ const defaults = {
   size: "Default",
 };
 type Options = typeof defaults;
-export function useOptions() {
-  const [options, set] = useState<Options>(() => {
+const legacyKey = "anybot.preferences";
+function readOptions(key: string): Options {
+  try {
+    const raw = localStorage.getItem(key);
+    return { ...defaults, ...JSON.parse(raw || "{}") };
+  } catch {
+    return defaults;
+  }
+}
+export function useOptions(workspace?: string) {
+  // Keep the first local installation’s existing choices. Never carry an
+  // unscoped profile into a server login or a different workspace.
+  const key = workspace === undefined ? legacyKey : legacyKey + "." + workspace;
+  function initial() {
+    let from = key;
     try {
-      return {
-        ...defaults,
-        ...JSON.parse(localStorage.getItem("anybot.preferences") || "{}"),
-      };
-    } catch {
-      return defaults;
-    }
-  });
-  const [storageError, warn] = useState(false);
+      if (
+        workspace &&
+        !sessionStorage.webOwner &&
+        localStorage.getItem(key) === null
+      )
+        from = legacyKey;
+    } catch {}
+    return {
+      key,
+      options: workspace === "" ? defaults : readOptions(from),
+      storageError: false,
+    };
+  }
+  const [state, set] = useState(initial);
+  if (state.key !== key) set(initial());
   useEffect(() => {
-    function sync(event: StorageEvent) {
-      if (event.key !== "anybot.preferences") return;
-      try {
-        set({ ...defaults, ...JSON.parse(event.newValue || "{}") });
-      } catch {
-        warn(true);
+    if (workspace === "") return;
+    try {
+      if (
+        workspace &&
+        !sessionStorage.webOwner &&
+        localStorage.getItem(key) === null
+      ) {
+        const old = localStorage.getItem(legacyKey);
+        if (old !== null) {
+          localStorage.setItem(key, old);
+          localStorage.removeItem(legacyKey);
+        }
       }
+    } catch {
+      set((prev) => ({ ...prev, storageError: true }));
+    }
+    function sync(event: StorageEvent) {
+      if (event.key === key || event.key === null)
+        set({ key, options: readOptions(key), storageError: false });
     }
     window.addEventListener("storage", sync);
     return () => window.removeEventListener("storage", sync);
-  }, []);
+  }, [key]);
   function change(patch: Partial<Options>) {
-    const next = { ...options, ...patch };
-    set(next);
+    const options = { ...state.options, ...patch };
     try {
-      localStorage.setItem("anybot.preferences", JSON.stringify(next));
-      warn(false);
+      if (workspace === "") throw Error();
+      localStorage.setItem(key, JSON.stringify(options));
+      set({ key, options, storageError: false });
     } catch {
-      warn(true);
+      set({ key, options, storageError: true });
     }
   }
-  return { options, change, storageError };
+  return { options: state.options, storageError: state.storageError, change };
 }
-// Five places people return to. The rest is one row deeper or one search away.
+// Seven places people return to. The rest is one row deeper or one search away.
 const sections = [
   [
     "General",
     SlidersHorizontal,
-    "appearance theme light dark grouping avatar motion startup name",
+    "appearance theme light dark grouping avatar startup login name profile",
   ],
   [
     "Accounts",
     KeyRound,
     "chatgpt claude openai anthropic google gemini elevenlabs voice api key sign in connect plan provider model",
   ],
+  [
+    "Permissions",
+    ShieldCheck,
+    "approval approve ask first allow trust block email rules recipients drafts access apps files commands sandbox safety",
+  ],
+  ["Vault", Vault, "personal login password contact environment secret keychain import"],
   ["Computer", Monitor, "screens previews desktop"],
   ["Usage", ChartNoAxesCombined, "cost models tokens spend alert"],
   ["About", Info, "version licenses open source notices update"],
+  [
+    "Personalization",
+    UserRound,
+    "language style reply memory import notes profile",
+  ],
   ["Chats", MessagesSquare, "message text size enter keyboard local"],
   [
     "Bots",
@@ -113,9 +161,9 @@ const sections = [
   ],
   ["Notifications", Bell, "alerts banners"],
   ["Devices", Laptop, "pair mobile phone revoke"],
-  ["Shortcuts", Keyboard, "keys commands"],
+  ["Shortcuts", Keyboard, "keys commands keyboard hotkeys"],
 ] as const;
-const primary = 5;
+const primary = 7;
 export type Template = {
   color?: string | null;
   role_label?: string;
@@ -211,13 +259,16 @@ function Toggle({
   title,
   on,
   toggle,
+  disabled,
 }: {
+  disabled?: boolean;
   title: string;
   on: boolean;
   toggle: () => void;
 }) {
   return (
     <button
+      disabled={disabled}
       role="switch"
       aria-checked={on}
       className="setting-row"
@@ -241,9 +292,11 @@ function About() {
   const { info } = useUpdates();
   return (
     <>
-      <div className="setting-row">
-        <strong>Posse</strong>
-        <small>Version {__ANY_BOT_VERSION__}</small>
+      <div className="preference-group">
+        <div className="setting-row">
+          <strong>Posse</strong>
+          <small>Version {__ANY_BOT_VERSION__}</small>
+        </div>
       </div>
       {info?.available ? (
         <UpdateSettings />
@@ -276,44 +329,74 @@ function About() {
 
 function LoginSetting({ bot }: { bot: string }) {
   const [enabled, set] = useState<boolean>(),
-    [error, fail] = useState(false);
+    [error, fail] = useState(false),
+    [busy, lock] = useState(false),
+    [attempt, retry] = useState(0);
   useEffect(() => {
     let active = true;
+    fail(false);
+    set(undefined);
     void api("preferences", bot, { op: "desktopLogin" })
       .then((r) => {
         if (active && r.available) set(r.enabled);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) fail(true);
+      });
     return () => {
       active = false;
     };
-  }, [bot]);
-  if (enabled === undefined) return null;
+  }, [bot, attempt]);
+  if (enabled === undefined)
+    return error ? (
+      <button className="setting-row" onClick={() => retry(attempt + 1)}>
+        Couldn’t check startup. Try again
+      </button>
+    ) : null;
   return (
     <>
       <h4>Startup</h4>
       <div className="preference-group">
         <Toggle
           title="Open Posse when I log in"
+          disabled={busy}
           on={enabled}
           toggle={() => {
             fail(false);
+            lock(true);
             void api("preferences", bot, {
               op: "desktopLogin",
               enabled: !enabled,
             })
-              .then((r) => set(r.enabled))
-              .catch(() => fail(true));
+              .then((r) => {
+                if (!r.available) throw Error();
+                set(r.enabled);
+              })
+              .catch(() => fail(true))
+              .finally(() => lock(false));
           }}
         />
       </div>
-      <small>
-        {error
-          ? "Couldn’t change your login item."
-          : "Routines can run while Posse is open and your Mac is awake."}
+      <small role="status">
+        {busy
+          ? "Updating login item…"
+          : error
+            ? "Couldn’t change your login item."
+            : "Routines can run while Posse is open and your Mac is awake."}
       </small>
     </>
   );
+}
+// Only for someone who signed in to a server of their own in a browser.
+export async function signOut() {
+  const response = await fetch("/owner-logout", {
+    method: "POST",
+    headers: { authorization: "Bearer " + sessionStorage.workspace },
+  });
+  if (!response.ok && response.status !== 401) throw Error();
+  sessionStorage.removeItem("webOwner");
+  sessionStorage.removeItem("workspace");
+  location.reload();
 }
 export function SettingsMenu({
   pauseAll,
@@ -327,6 +410,7 @@ export function SettingsMenu({
   edit,
   market,
   usage,
+  permissions,
   computer,
   local,
   active,
@@ -341,6 +425,7 @@ export function SettingsMenu({
   edit: (i: number) => void;
   market: (apps?: boolean) => void;
   usage?: ReactNode;
+  permissions?: ReactNode;
   computer: () => void;
   // Whether this computer has a model of its own.
   local: boolean;
@@ -349,7 +434,8 @@ export function SettingsMenu({
   go: (section: string) => void;
 }) {
   const [query, filter] = useState(""),
-    [deviceBot, select] = useState(active);
+    [deviceBot, select] = useState(active),
+    [logoutFailed, warnLogout] = useState(false);
   const wanted = query.toLowerCase().trim();
   const visible = wanted
     ? sections.filter(([name, , terms]) =>
@@ -364,20 +450,30 @@ export function SettingsMenu({
   // Returning to General puts focus on the row that was opened.
   const root = useRef<HTMLDivElement>(null);
   const left = useRef("");
+  const opened = useRef(false);
   useEffect(() => {
+    if (wanted) return;
+    // Opened right at such a page, the window places the focus itself and
+    // remembers where it came from.
+    if (!opened.current) {
+      opened.current = true;
+      left.current = nested ? section : "";
+      return;
+    }
     root.current
       ?.querySelector<HTMLElement>(
         nested ? ".settings-back" : '[data-page="' + left.current + '"]',
       )
       ?.focus();
     left.current = nested ? section : "";
-  }, [section, nested]);
+  }, [section, nested, wanted]);
   return (
     <div className="preferences" ref={root}>
       <nav aria-label="Settings sections">
         <label className="search">
           <Search />
           <input
+            aria-label="Search settings"
             placeholder="Search settings"
             value={query}
             onChange={(e) => filter(e.target.value)}
@@ -417,44 +513,48 @@ export function SettingsMenu({
           </small>
         )}
         {page === "About" && <About />}
-        {page === "Accounts" && <AccountsPage bot={active} />}
+        {page === "Accounts" && <AccountsPage key={active} bot={active} />}
+        {page === "Personalization" && (
+          <Personalization bots={bots} active={active} />
+        )}
         {page === "General" && (
           <>
-            <label className="display-name">
-              Your name
-              <input
-                autoComplete="off"
-                maxLength={40}
-                placeholder="You"
-                value={options.displayName}
-                onChange={(e) => change({ displayName: e.target.value })}
+            <div className="preference-group settings-identity page-rows">
+              <label className="display-name">
+                <b aria-hidden="true">
+                  {Array.from(
+                    options.displayName.trim() || "You",
+                  )[0].toUpperCase()}
+                </b>
+                Your name
+                <input
+                  autoComplete="off"
+                  maxLength={40}
+                  placeholder="You"
+                  value={options.displayName}
+                  onChange={(e) => change({ displayName: e.target.value })}
+                />
+              </label>
+              <PageRow
+                page="Personalization"
+                icon={<UserRound />}
+                value="Language & memory"
+                open={go}
               />
-            </label>
-            <LoginSetting bot={active} />
+            </div>
+            {active && <LoginSetting key={active} bot={active} />}
             {sessionStorage.webOwner && (
               <button
                 className="setting-row"
-                onClick={async () => {
-                  try {
-                    const response = await fetch("/owner-logout", {
-                      method: "POST",
-                      headers: {
-                        authorization: "Bearer " + sessionStorage.workspace,
-                      },
-                    });
-                    if (!response.ok && response.status !== 401) throw Error();
-                    sessionStorage.removeItem("webOwner");
-                    sessionStorage.removeItem("workspace");
-                    location.reload();
-                  } catch {
-                    window.alert(
-                      "Couldn’t reach the server. Reconnect to sign out.",
-                    );
-                  }
-                }}
+                onClick={() => signOut().catch(() => warnLogout(true))}
               >
                 Sign out of this server
               </button>
+            )}
+            {logoutFailed && (
+              <small role="alert">
+                Couldn’t reach the server. Reconnect to sign out.
+              </small>
             )}
             <h4>Display</h4>
             <div className="preference-group">
@@ -479,6 +579,7 @@ export function SettingsMenu({
               <label className="starter-setting">
                 <input
                   type="checkbox"
+                  role="switch"
                   checked={options.starters}
                   onChange={(e) => change({ starters: e.target.checked })}
                 />{" "}
@@ -487,9 +588,19 @@ export function SettingsMenu({
             </div>
             <h4>More</h4>
             <div className="preference-group page-rows">
-              {sections.slice(primary).map(([name, Icon]) => (
-                <PageRow key={name} page={name} icon={<Icon />} open={go} />
-              ))}
+              <PageRow
+                page="About"
+                label="Updates"
+                value={__ANY_BOT_VERSION__}
+                icon={<RefreshCw />}
+                open={go}
+              />
+              {sections
+                .slice(primary)
+                .filter(([name]) => name !== "Personalization")
+                .map(([name, Icon]) => (
+                  <PageRow key={name} page={name} icon={<Icon />} open={go} />
+                ))}
             </div>
           </>
         )}
@@ -533,29 +644,34 @@ export function SettingsMenu({
             </small>
           </>
         )}
+        {page === "Permissions" && permissions}
+        {page === "Vault" && <PersonalVaultPanel bots={bots} />}
         {page === "Usage" && (
           <>
-            <h4>{bots.find((b) => b.id === active)?.name}</h4>
             {usage ?? <small>Choose an active bot to see its usage.</small>}
           </>
         )}
         {page === "Computer" && (
           <>
             <h4>Computer access</h4>
-            {bots.find((b) => b.id === active)?.private_display ? (
-              <button className="setting-row" onClick={computer}>
-                <Monitor />
-                Open {bots.find((b) => b.id === active)?.name}’s computer
-                <ChevronRight />
-              </button>
-            ) : (
-              <small>Choose an active bot to open a computer.</small>
-            )}
-            <Toggle
-              title="Show live computer previews"
-              on={options.previews}
-              toggle={() => change({ previews: !options.previews })}
-            />
+            <div className="preference-group">
+              {bots.find((b) => b.id === active)?.private_display ? (
+                <button className="setting-row" onClick={computer}>
+                  <Monitor />
+                  Open {bots.find((b) => b.id === active)?.name}’s computer
+                  <ChevronRight />
+                </button>
+              ) : (
+                <div className="setting-row">
+                  <small>Choose an active bot to open a computer.</small>
+                </div>
+              )}
+              <Toggle
+                title="Show live computer previews"
+                on={options.previews}
+                toggle={() => change({ previews: !options.previews })}
+              />
+            </div>
             <small>
               Only running private displays can appear in Activity. Shared
               browsers stay hidden.
@@ -654,22 +770,40 @@ export function SettingsMenu({
             <Devices key={deviceBot} bot={deviceBot} />
           </>
         )}
-        {page === "Shortcuts" &&
-          [
-            ["Search chats", "K"],
-            ...bots.slice(0, 2).map((b, i) => [b.name, String(i + 1)]),
-            ["Focus composer", "/"],
-            ["Bot settings", ","],
-            ["Send message", "Enter"],
-          ].map(([label, key]) => (
-            <div key={key} className="setting-row">
-              {label}
-              <kbd>
-                {navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl + "}
-                {key}
-              </kbd>
+        {page === "Shortcuts" && (
+          <>
+            <div className="preference-group">
+              <Toggle
+                title="Enter sends a message"
+                on={options.sendOnEnter}
+                toggle={() => change({ sendOnEnter: !options.sendOnEnter })}
+              />
+              <div className="setting-row">
+                New line<kbd>Shift + Enter</kbd>
+              </div>
             </div>
-          ))}
+            <h4>In a chat</h4>
+            <div className="preference-group">
+              {[
+                ["Search chats", "K"],
+                ...(innerWidth > 640 ? [["Show or hide bot list", "B"]] : []),
+                ["Choose a model", "Shift + M"],
+                ...bots.slice(0, 2).map((b, i) => [b.name, String(i + 1)]),
+                ["Focus composer", "/"],
+                ["Bot settings or group details", ","],
+                ["Send message", "Enter"],
+              ].map(([label, key]) => (
+                <div key={key} className="setting-row">
+                  {label}
+                  <kbd>
+                    {navigator.platform.startsWith("Mac") ? "⌘" : "Ctrl + "}
+                    {key}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

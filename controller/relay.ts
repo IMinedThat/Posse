@@ -14,6 +14,7 @@ export async function use(
   const tool = tools.find((t) => t.name === name);
   if (!tool || !args || typeof args !== "object" || Array.isArray(args))
     return { output: "That tool isn’t available.", failed: true };
+  signal.throwIfAborted();
   try {
     const output = await tool.run(args as Record<string, unknown>, signal);
     return { output: output.slice(0, 24000), failed: false };
@@ -33,7 +34,13 @@ export async function use(
 // alone, and closes with it.
 export async function serve(tools: Tool[], signal: AbortSignal) {
   const token = randomUUID() + randomUUID();
+  // Nobody hears the answer once the reply is over or its program gave up on a
+  // tool. What the tool was waiting for ends with it, such as an open question.
+  const over = new AbortController();
+  const calls = new Map<unknown, AbortController>();
   const server = createServer(async (req, res) => {
+    const gone = new AbortController();
+    res.once("close", () => gone.abort());
     try {
       if (req.headers.authorization !== "Bearer " + token)
         return void res.writeHead(401).end();
@@ -44,7 +51,12 @@ export async function serve(tools: Tool[], signal: AbortSignal) {
         if (raw.length > 200000) return void res.writeHead(413).end();
       }
       const { id, method, params } = JSON.parse(raw);
-      if (id == null) return void res.writeHead(202).end();
+      if (id == null) {
+        // Giving up is a message of its own. The first request stays open.
+        if (method === "notifications/cancelled")
+          calls.get(params?.requestId)?.abort();
+        return void res.writeHead(202).end();
+      }
       let result: object | undefined;
       if (method === "initialize")
         result = {
@@ -63,12 +75,13 @@ export async function serve(tools: Tool[], signal: AbortSignal) {
           })),
         };
       else if (method === "tools/call") {
+        calls.set(id, gone);
         const { output, failed } = await use(
           tools,
           params.name,
           params.arguments ?? {},
-          signal,
-        );
+          AbortSignal.any([signal, over.signal, gone.signal]),
+        ).finally(() => calls.get(id) === gone && calls.delete(id));
         result = { content: [{ type: "text", text: output }], isError: failed };
       }
       res.writeHead(200, { "content-type": "application/json" }).end(
@@ -81,7 +94,7 @@ export async function serve(tools: Tool[], signal: AbortSignal) {
         }),
       );
     } catch {
-      if (!res.headersSent) res.writeHead(500);
+      if (!res.headersSent) res.writeHead(gone.signal.aborted ? 202 : 500);
       res.end();
     }
   });
@@ -93,6 +106,7 @@ export async function serve(tools: Tool[], signal: AbortSignal) {
     url: `http://127.0.0.1:${address.port}/mcp`,
     token,
     close() {
+      over.abort();
       server.close();
       server.closeAllConnections();
     },

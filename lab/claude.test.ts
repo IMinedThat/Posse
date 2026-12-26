@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Message } from "../controller/inference.ts";
+import { ended } from "../controller/endings.ts";
 test(
   "a Claude plan is only reached through the person's own Claude Code",
   { skip: process.platform !== "darwin" },
@@ -55,6 +56,11 @@ case "$line" in *control_request*)
 esac
 printf '%s' "$line" > "$HOME/prompt"
 /bin/cat > /dev/null
+if [ -f "$HOME/slow" ];then exec /bin/sleep 20;fi
+if [ -f "$HOME/fails" ];then
+ echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":'"$(/bin/cat "$HOME/fails")"',"result":"private answer"}'
+ exit 1
+fi
 if [ -f "$HOME/limit" ];then
  echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1800000000}}'
  echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"result":"limit"}'
@@ -65,10 +71,21 @@ for a in "$@";do case "$a" in *.json)
  echo '{"type":"stream_event","event":{"type":"message_start"}}'
  echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Looking."}}}'
  echo '{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","name":"mcp__posse__notes_find"}}}'
- echo '{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","name":"WebSearch"}}}'
+ echo '{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"t1","name":"WebSearch","input":{}}}}'
+ echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t0","name":"mcp__posse__notes_find","input":{"query":"notes"}}]}}'
+ echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"WebSearch","input":{"query":"best pasta"}}]}}'
+ echo '{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"t2","name":"WebFetch","input":{}}}}'
+ echo '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"WebFetch","input":{"url":"https://example.com/menu","prompt":"Read it"}}]}}'
+ echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t0","content":"Milk"},{"type":"tool_result","tool_use_id":"t1","content":"Results"}]}}'
+ echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"private"}]}}'
+ echo '{"type":"user","message":{"content":"Something else"}}'
  echo '{"type":"stream_event","event":{"type":"message_start"}}';;
 esac;done
 echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hidden"}}}'
+if [ -f "$HOME/silent" ];then
+ echo '{"type":"result","subtype":"success","is_error":false,"result":"","usage":{"input_tokens":3,"output_tokens":2}}'
+ exit
+fi
 echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hel"}}}'
 echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"lo"}}}'
 echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","usage":{"input_tokens":3,"cache_read_input_tokens":4,"cache_creation_input_tokens":5,"output_tokens":2}}'
@@ -188,15 +205,18 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","us
 
     // What it may use is listed, and nothing else is allowed.
     const doing: string[] = [];
+    const looks: [string, object][] = [];
     const { parts } = await turn(
       {
         web: true,
         sites: ["example.com"],
         doing: (what: string) => doing.push(what),
+        look: (id: string, news: object) => looks.push([id, news]),
         tools: [
           {
             name: "notes_find",
             service: "Notes",
+            about: () => ({ title: "Find notes" }),
             description: "Finds notes",
             parameters: { type: "object", properties: {} },
             run: async () => "",
@@ -206,7 +226,20 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","us
       [{ type: "image/png", data: "AAAA" }],
     );
     assert.deepEqual(parts, ["Looking.", "\n\nHel", "lo"]);
-    assert.deepEqual(doing, ["Checking Notes…", "Searching the web…"]);
+    assert.deepEqual(doing, [
+      "Checking Notes…",
+      "Searching the web…",
+      "Opening the page…",
+    ]);
+    // Its own searches and pages are steps. Posse's tools are kept elsewhere.
+    assert.deepEqual(looks, [
+      ["t1", { title: "Search the web" }],
+      ["t1", { asked: [["", "best pasta"]] }],
+      ["t2", { title: "Open a page" }],
+      ["t2", { asked: [["", "https://example.com/menu"]] }],
+      ["t1", { state: "done" }],
+      ["t2", { state: "failed" }],
+    ]);
     const allowed = readFileSync(dir + "/args", "utf8");
     assert.match(allowed, /\[--tools\]\n\[WebSearch,WebFetch\]\n/);
     assert.match(
@@ -217,11 +250,50 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","us
       type: "image",
       source: { type: "base64", media_type: "image/png", data: "AAAA" },
     });
+    // Once the vault has shared something, it is stopped at its first look
+    // outside, before what it wants to look for has been written.
+    const went: string[] = [];
+    let open = 0;
+    const tools = [
+      {
+        name: "notes_find",
+        service: "Notes",
+        about: () => ({ title: "Find notes" }),
+        description: "Finds notes",
+        parameters: { type: "object", properties: {} },
+        run: async () => "",
+      },
+    ];
+    const web = { web: true, sites: ["example.com"], tools };
+    await assert.rejects(
+      turn({
+        ...web,
+        closed: () => ++open > 0,
+        outside: () => went.push("outside"),
+        doing: (what: string) => went.push(what),
+        look: (_: string, news: object) => went.push(JSON.stringify(news)),
+      }),
+      (e) => {
+        assert.equal(ended(e).reason, "help");
+        assert.match(ended(e).message, /details from your vault/);
+        return true;
+      },
+    );
+    assert.equal(open, 1);
+    assert.deepEqual(went, ["Checking Notes…"]);
+    assert.deepEqual((await turn({ ...web, closed: () => false })).parts, [
+      "Looking.",
+      "\n\nHel",
+      "lo",
+    ]);
+
     // The way back into Posse is in a private file and closes with the reply.
-    const { url, headers } = JSON.parse(
+    const { url, headers, timeout } = JSON.parse(
       readFileSync(dir + "/connection", "utf8"),
     ).mcpServers.posse;
     assert.ok(!allowed.includes(headers.Authorization.slice(7)));
+    // A tool may wait longer for a yes than Claude Code's usual minute.
+    assert.ok(timeout > 180000);
     await assert.rejects(fetch(url, { method: "POST", headers }));
 
     // On a call the next answer is started before anything is said.
@@ -235,11 +307,46 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","us
     expect("opus", "You are Chief.");
     dismiss();
 
+    // Each way it can fail has its own reason.
+    const why = async (extras = {}) => {
+      const e = await turn(extras).then(
+        () => assert.fail("it answered"),
+        (e) => ended(e),
+      );
+      assert.doesNotMatch(e.message, /private/);
+      return e;
+    };
+    for (const [status, reason] of [
+      ["401", "signin"],
+      ["403", "signin"],
+      ["404", "model"],
+      ["429", "limit"],
+      ["500", "busy"],
+      ["529", "busy"],
+      ["null", "unknown"],
+    ]) {
+      writeFileSync(dir + "/fails", status);
+      assert.equal((await why()).reason, reason, status);
+    }
+    rmSync(dir + "/fails");
+    writeFileSync(dir + "/slow", "");
+    assert.equal((await why({ within: 400 })).reason, "time");
+    rmSync(dir + "/slow");
+    // Without a word it has no answer, unless it showed something instead.
+    writeFileSync(dir + "/silent", "");
+    assert.equal((await why()).reason, "unknown");
+    assert.equal((await why({ enough: () => false })).reason, "unknown");
+    assert.deepEqual((await turn({ enough: () => true })).parts, []);
+    rmSync(dir + "/silent");
     writeFileSync(dir + "/limit", "");
-    await assert.rejects(turn(), /reached your Claude plan’s limit.*resets/);
+    const limited = await why();
+    assert.match(limited.message, /reached your Claude plan’s limit.*resets/);
+    assert.equal(limited.reason, "limit");
     // A key in Claude Code would be billed by use, so it doesn't count.
     writeFileSync(dir + "/flag", '{"loggedIn":true,"authMethod":"api_key"}');
     assert.equal((await claudeStatus()).claude, false);
-    await assert.rejects(turn(), /isn’t connected/);
+    const signedOut = await why();
+    assert.match(signedOut.message, /isn’t connected/);
+    assert.equal(signedOut.reason, "signin");
   },
 );

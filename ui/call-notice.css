@@ -1,0 +1,102 @@
+/* What a call sends where, shown before the microphone opens. */
+.call-notice {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 0 4px 2px;
+}
+.call-notice-text {
+  max-height: min(380px, 48vh);
+  overflow-y: auto;
+  padding: 2px 4px;
+  border-radius: 8px;
+}
+.call-notice-text > div {
+  margin: 0 0 12px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.call-where {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 18px;
+}
+.call-where li {
+  display: flex;
+  gap: 10px;
+}
+.call-where li > div {
+  min-width: 0;
+}
+.call-where .who {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--ink-soft);
+}
+.call-where .who svg {
+  width: 16px;
+  height: 16px;
+}
+.call-where b {
+  font-weight: 550;
+}
+.call-where div > span {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.call-where small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+}
+.call-notice-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 0 0;
+}
+.call-notice-end small {
+  flex: 1 1 190px;
+  padding-left: 4px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--muted);
+}
+[data-live] .call button.wide {
+  width: auto;
+  padding: 0 16px;
+  font-size: 14px;
+  color: var(--ink);
+}
+[data-live] .call button.wide.go {
+  background: var(--ink, #eee);
+  color: var(--paper);
+}
+.call-more {
+  padding: 8px 0 0;
+}
+.call-more summary {
+  width: max-content;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.call-more[open] summary {
+  margin-bottom: 8px;
+}
+.call:focus {
+  outline: none;
+}
+/* Nothing is heard right now, so the ring stops following the voice. */
+.caller:is([data-phase="deaf"], [data-phase="failed"], [data-phase="asking"]) {
+  --level: 0 !important;
+}

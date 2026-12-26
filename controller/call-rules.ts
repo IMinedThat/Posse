@@ -27,11 +27,16 @@ const chat =
 // Something to keep, which is better read than heard.
 export const written = (text: string) =>
   new RegExp("\\b(?:" + things + ")s?\\b", "i").test(text);
+// Anything longer than a couple of spoken sentences belongs in the chat.
+export const worthReading = (text: string, request: string) =>
+  text.length > 240 ||
+  written(request) ||
+  /\n|```|https?:\/\/|\*\*|^\s*(?:[-*]|\d+\.)\s/m.test(text);
 const revise =
   /^(?:make|rewrite|redo|shorten|change|turn|translate|add|remove|cut|expand|fix)\b.*\b(?:it|that|this|them|one|list|plan|draft|email|letter|message|version)\b/i;
-const sentences = (text: string) =>
+export const sentences = (text: string) =>
   text.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)|[^.!?]+[.!?]+\S*/g) ?? [text];
-const bare = (sentence: string) => {
+export const bare = (sentence: string) => {
   let s = sentence.trim();
   for (let before = ""; before !== s;) {
     before = s;
@@ -57,6 +62,29 @@ export function jobRequest(text: string, earlier = false): Job | undefined {
     };
   }
 }
+// What to call a request that the talking model put into words.
+export const errand = "task you gave me";
+export const calledIt = (request: string) =>
+  jobRequest(request)?.label ??
+  (/\?\s*$/.test(request) ||
+  /^(?:what|who|when|where|why|how|which|is|are|do|does|did|will|can|check|find|look|search)\b/i.test(
+    bare(request),
+  )
+    ? "answer"
+    : errand);
+// They don't want it anymore, after all.
+export const callsOff = (text: string, fresh: boolean) =>
+  /^(?:(?:no|nah|actually|oh|sorry|okay|ok|you know what|wait)\b[,. ]*)*(?:never ?mind|cancel|forget (?:it|that|about|the)\b|scrap|stop (?:it|that|working|looking|searching)\b|don['’]?t (?:bother|do (?:it|that)))/i.test(
+    text.trim(),
+  ) &&
+  (fresh || /\b(?:it|that|the|this)\b/i.test(text));
+// Enough was said to be worth going over afterwards.
+export const saidMuch = (lines: string[]) =>
+  lines.filter(
+    (x) =>
+      x.trim().split(/\s+/).length > 2 &&
+      ![leaves, checksLine, smallTalk, agrees, declines].some((is) => is(x)),
+  ).length > 2;
 // Short enough to say aloud: "packing list for the move".
 function label(request: string) {
   const s = request
@@ -151,6 +179,16 @@ const only = (text: string) =>
     .replace(/[^\p{L}\p{N}'’ ]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+// The same words, however the recognizer wrote them this time.
+export const alike = (a: string, b: string) => {
+  const [x, y] = [a, b].map((text) =>
+    text
+      .split("\n")
+      .map((line) => only(line).toLowerCase())
+      .join(" "),
+  );
+  return x === y;
+};
 export const agrees = (text: string) =>
   /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|please|absolutely|definitely|correct|perfect|confirm)\b.{0,24}|(?:please )?(?:do|set|save) (?:it|that)(?: up)?|go ahead|sounds good|that['’]?s right|right|great)$/i.test(
     text
@@ -342,16 +380,37 @@ export function afterwards(text: string) {
       return s;
   }
 }
+// "Hello? Are you still there?" checks the line. Once the call is over there is
+// nothing left to answer.
+export const checksLine = (text: string) =>
+  sentences(text).every((sentence) =>
+    /^(?:(?:hello|hey|hi|sorry|pardon|what|huh|hm+|testing|one two(?: three)?)|(?:are )?you (?:still )?(?:there|with me)|(?:can|do|did) you (?:still )?hear (?:me|that)(?: (?:now|okay|ok))?|is (?:this|it|anyone|anybody|the (?:mic|microphone)) (?:on|working|there|connected)|did (?:we|you|i|it) (?:get cut off|cut out|freeze|drop))(?: (?:hello|hey|hi|there|now|again|anyone|anybody))*$/i.test(
+      sentence
+        .replace(/[^\p{L}\p{N}'’ ]+/gu, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/^(?:(?:hello|hey|hi|sorry|um|uh|okay|ok|so)\s+)+(?=\S)/i, ""),
+    ),
+  );
 // Keep the review tied to the recorded turns. A rejected job (for example,
 // a full queue) must not silently become a second request to the model.
 type Turn = { speaker: string; value: string; handled: boolean };
 export function followUps(lines: Turn[], jobs: { prompt: string }[]) {
   const tasks = new Set<string>();
   const missed = new Set<string>();
-  const prompts = new Set(jobs.map((j) => j.prompt));
+  // A request can take a few turns, one on each line.
+  const prompts = new Set(
+    jobs.flatMap((j) => [j.prompt, ...j.prompt.split("\n")]),
+  );
+  const final = lines.findLast((x) => x.speaker === "person");
   for (const line of lines) {
     const { value, handled } = line;
-    if (line.speaker !== "person" || prompts.has(value) || outside(value))
+    if (
+      line.speaker !== "person" ||
+      prompts.has(value) ||
+      outside(value) ||
+      checksLine(value)
+    )
       continue;
     const last = line === lines.at(-1);
     const task = afterwards(value);
@@ -368,6 +427,8 @@ export function followUps(lines: Turn[], jobs: { prompt: string }[]) {
       tasks.add(value);
     else if (
       (!handled && (request || jobRequest(value))) ||
+      // The bot had no answer to the last question before they hung up.
+      (!handled && line === final && !last && /\?\s*$/.test(value)) ||
       (inChat.test(value) &&
         /^put (?:it|this|that)\b/i.test(bare(value.replace(afterCall, " "))))
     )

@@ -1,6 +1,6 @@
 // Measures a disposable workspace the same way each time, so two versions of
 // Posse can be compared. It checks nothing and has no pass mark.
-//   npm run build && node lab/performance.mjs --bots 30 --turns 300 --save before
+//   npm run build && node lab/performance.mjs --bots 30 --turns 300 --cards 60 --working 12 --save before
 // Chromium without a window stands in for the Mac web view, so its own numbers
 // are useful for comparing versions, not as what a Mac owner will see.
 import { chromium } from "playwright";
@@ -20,6 +20,9 @@ const bots = Number(option("bots", 30));
 const turns = Number(option("turns", 300));
 const save = option("save");
 const seconds = Number(option("seconds", 5));
+// Sent emails in each long chat, and how many bots work in the second half.
+const cards = Number(option("cards", 0));
+const working = Number(option("working", 0));
 const origin =
   process.env.NATIVE_SMOKE === "1"
     ? "http://127.0.0.1:4328"
@@ -123,7 +126,7 @@ const middle = (list) => {
   return { n: sorted.length, median: pick(0.5), p95: pick(0.95), max: pick(1) };
 };
 
-const results = { bots, turns, seconds };
+const results = { bots, turns, cards, working, seconds };
 const browserServer = await chromium.launchServer();
 const browser = await chromium.connect(browserServer.wsEndpoint());
 try {
@@ -158,6 +161,14 @@ try {
        FROM made CROSS JOIN (VALUES(1,'user'),(2,'text'),(3,'done')) k(o,kind) ORDER BY created,o`,
       [id, count, answer("%n")],
     );
+    if (i < 2 && cards)
+      await db.query(
+        `INSERT INTO events(run,kind,value)
+         SELECT id,'step',json_build_object('n',1,'title','Send email','service','Gmail · Work','write',true,'ask',gen_random_uuid(),
+           'asked',json_build_array(json_build_array('To','person'||row_number() OVER ()||'@example.test'),json_build_array('Subject','Update'),json_build_array('Message',repeat('A few words for an email. ',20))),'state','done')::text
+         FROM (SELECT id FROM runs WHERE conversation=$1 ORDER BY created DESC LIMIT $2) latest`,
+        [id, cards],
+      );
   }
   await db.end();
   await stop();
@@ -173,8 +184,27 @@ try {
   });
   page.on("pageerror", (e) => console.error(e.message));
   let calls = 0;
-  page.on("request", () => calls++);
+  const routes = {};
+  page.on("request", (r) => {
+    calls++;
+    const { op = "" } = r.method() === "POST" ? (r.postDataJSON() ?? {}) : {};
+    const name = (new URL(r.url()).pathname + " " + op).trim();
+    routes[name] = (routes[name] ?? 0) + 1;
+  });
+  const streams = new Set();
+  page.on("request", (r) => r.url().includes("/events?") && streams.add(r));
+  for (const over of ["requestfinished", "requestfailed"])
+    page.on(over, (r) => streams.delete(r));
   await page.addInitScript(() => {
+    // React reports each time it changes the page, also in a finished build.
+    window.commits = 0;
+    window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+      supportsFiber: true,
+      inject: () => 1,
+      onCommitFiberRoot: () => void window.commits++,
+      onCommitFiberUnmount() {},
+      onPostCommitFiberRoot() {},
+    };
     let hidden = false;
     Object.defineProperty(document, "hidden", { get: () => hidden });
     Object.defineProperty(document, "visibilityState", {
@@ -216,6 +246,8 @@ try {
       ]),
     );
   db = await database(path);
+  // Closing the workspace ends this too. What went wrong before that counts.
+  db.on("error", () => {});
   const commits = async () =>
     Number(
       (
@@ -225,18 +257,21 @@ try {
       ).rows[0].n,
     );
   async function sample(length = seconds) {
-    const [cpu, page0, tx, net, at] = [
+    const before = { ...routes };
+    const [cpu, page0, drawn, tx, net, at] = [
       processes(browserServer.process().pid),
       await metrics(),
+      await page.evaluate(() => window.commits),
       await commits(),
       calls,
       performance.now(),
     ];
     await delay(length * 1000);
     const spent = (performance.now() - at) / 1000;
-    const [cpu1, page1, tx1] = [
+    const [cpu1, page1, drawn1, tx1] = [
       processes(browserServer.process().pid),
       await metrics(),
+      await page.evaluate(() => window.commits),
       await commits(),
     ];
     const per = (n) => Math.round((n / spent) * 1000) / 10;
@@ -260,6 +295,12 @@ try {
       scriptPercent: per(page1.ScriptDuration - page0.ScriptDuration),
       stylePerSecond: Math.round(
         (page1.RecalcStyleCount - page0.RecalcStyleCount) / spent,
+      ),
+      redrawsPerSecond: Math.round(((drawn1 - drawn) / spent) * 10) / 10,
+      requests: Object.fromEntries(
+        Object.entries(routes).flatMap(([name, n]) =>
+          n > (before[name] ?? 0) ? [[name, n - (before[name] ?? 0)]] : [],
+        ),
       ),
       heapMB: Math.round(page1.JSHeapUsedSize / 1e6),
       requestsPerMinute: Math.round(((calls - net) / spent) * 60),
@@ -331,7 +372,7 @@ try {
   const main = await page.locator(".chief").getAttribute("data-bot-name");
   const label = (i) => (i ? name(i) : main);
   const order =
-    bots > 3 ? [2, 3, 2, 4, 3, 2, 5, 4, 2, 3] : [2, 0, 2, 0, 2, 0, 2, 0];
+    bots > 5 ? [2, 3, 2, 4, 3, 2, 5, 4, 2, 3] : [2, 0, 2, 0, 2, 0, 2, 0];
   const short = [],
     blank = [];
   for (const i of order) {
@@ -349,6 +390,28 @@ try {
   results.switchShort = middle(short);
   results.switchBlank = middle(blank);
   results.switchLong = middle(long);
+
+  // Going back and forth leaves nothing behind: no listeners, streams or pages.
+  const held = async () => {
+    await delay(700);
+    await cdp.send("HeapProfiler.collectGarbage");
+    const { JSEventListeners, Nodes, JSHeapUsedSize } = await metrics();
+    return {
+      listeners: JSEventListeners,
+      nodes: Nodes,
+      heapMB: Math.round(JSHeapUsedSize / 1e5) / 10,
+      streams: streams.size,
+    };
+  };
+  const round = async (times) => {
+    for (let i = 0; i < times; i++)
+      for (const n of [1, 2, 3, 0])
+        if (n < bots) await visit(label(n), "Question " + (n < 2 ? turns : 6));
+  };
+  await round(2);
+  results.held = { before: await held() };
+  await round(10);
+  results.held.after40 = await held();
 
   // A reply that arrives in 25 parts a second at the end of the long chat.
   await visit(label(0), "Question " + turns);
@@ -381,6 +444,38 @@ try {
     "INSERT INTO events(run,kind,value) VALUES($1,'done','completed')",
     [reply],
   );
+  if (working) {
+    // Other bots work in chats nobody has open, and one of them writes.
+    const others = ids.slice(1, 1 + working).map((id) => [randomUUID(), id]);
+    for (const [run, id] of others) {
+      await db.query(
+        "INSERT INTO runs(id,conversation,prompt,status,auth,model) VALUES($1,$2,'Go on','running','none','qwen-0.5b')",
+        [run, id],
+      );
+      await db.query(
+        "INSERT INTO events(run,kind,value) VALUES($1,'user','Go on')",
+        [run],
+      );
+    }
+    let writing = true;
+    const words = (async () => {
+      while (writing) {
+        await db.query(
+          "INSERT INTO events(run,kind,value) VALUES($1,'text','more ')",
+          [others[0][0]],
+        );
+        await delay(100);
+      }
+    })();
+    await delay(5000);
+    results.busy = await sample(6);
+    // Without moving faces, what is left is the page redrawing itself.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await delay(1500);
+    results.busyStill = await sample(8);
+    writing = false;
+    await words;
+  }
   await db.end();
 } finally {
   await browser.close();

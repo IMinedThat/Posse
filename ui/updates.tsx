@@ -10,7 +10,7 @@ type Updates = {
   checked?: number;
   manual: boolean;
 };
-const page = "https://github.com/IMinedThat/Posse/releases";
+export const page = "https://github.com/IMinedThat/Posse/releases";
 
 export function useUpdates() {
   const [info, set] = useState<Updates>(),

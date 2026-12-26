@@ -1,3 +1,4 @@
+import { ReplyError } from "./endings.ts";
 import { hermesBinary } from "./hermes.ts";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -179,7 +180,11 @@ export function cli(
       stop = () => {
         child.kill("SIGKILL");
       };
-      const timeout = setTimeout(stop, 60000);
+      let late = false;
+      const timeout = setTimeout(() => {
+        late = true;
+        stop();
+      }, 60000);
       let reported = "";
       let text = "",
         raw = "";
@@ -198,6 +203,7 @@ export function cli(
       }
       const code = await done;
       clearTimeout(timeout);
+      if (late) throw new ReplyError("time");
       if (engine !== "opencode") {
         try {
           const value = JSON.parse(raw);

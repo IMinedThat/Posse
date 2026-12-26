@@ -322,7 +322,18 @@ main[data-live] {
   color: var(--muted);
   font-size: 14px;
 }
-.progress .face {
+.reply-face {
+  display: flex;
+  align-self: flex-start;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reply-face {
+    display: none;
+  }
+}
+.progress .face,
+.reply-face .face {
   width: 36px;
   height: 36px;
 }
@@ -608,6 +619,15 @@ button.team-step:hover {
 }
 .composer textarea::placeholder {
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A long bot name stays on one line, so an empty box never grows for it. */
+.composer textarea:placeholder-shown {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .composer textarea:focus-visible {
   outline: none;
@@ -892,7 +912,7 @@ button.team-step:hover {
   .response-actions > * {
     transition: opacity 0.15s;
   }
-  .progress [role="status"]:not([data-stale]) {
+  .progress:not([data-paused]) [role="status"]:not([data-stale]) {
     color: transparent;
     background: linear-gradient(
         100deg,

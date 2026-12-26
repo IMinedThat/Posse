@@ -9,6 +9,18 @@ import type { Binding } from "../lab/connectors.ts";
 export class ConnectionError extends Error {}
 // Nothing was refused. The service didn't answer, so asking again can help.
 export class Unreachable extends ConnectionError {}
+// It needed the person's yes and didn't get it, so nothing was changed.
+export class NotApproved extends ConnectionError {
+  constructor(
+    readonly how: "declined" | "late" | "over",
+    text: string,
+  ) {
+    super(text);
+  }
+}
+// Refused after it was announced and before anything went out. Only for code that
+// knows this for certain, because the chat then says that nothing was done.
+export class NotSent extends ConnectionError {}
 export function digest(data: string | Buffer) {
   return createHash("sha256").update(data).digest("hex");
 }

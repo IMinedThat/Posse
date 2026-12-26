@@ -37,9 +37,10 @@ export function route(s: string, source: string, members: Member[]) {
   const explicit = team.exec(request(s));
   const owner = members.find((m) => m.id === source);
   if (!explicit && (!owner?.auto_team || !included(owner.auth))) return;
+  // An email comes up on its card in this chat, so it isn't handed on either.
   if (
     !explicit &&
-    /["“”`]|https?:\/\/|\b(?:private|confidential|alone|yourself|no delegation)\b/i.test(
+    /["“”`]|https?:\/\/|\b(?:private|confidential|alone|yourself|no delegation|e-?mails?)\b/i.test(
       s,
     )
   )
@@ -136,4 +137,51 @@ export function roomResponder(text: string, members: Member[], lead: string) {
   return ranked[0]?.score && ranked[0].score !== ranked[1]?.score
     ? ranked[0].id
     : lead;
+}
+
+const said = (text: string) =>
+  new Set(text.toLowerCase().match(/[\p{L}]{4,}/gu) ?? []);
+// How far a role and the words of a task meet.
+function suits(task: string, m: Member) {
+  const profile = `${m.name} ${m.role_label ?? ""}`;
+  const words = said(profile);
+  return (
+    groups.filter((g) => g.test(task) && g.test(profile)).length * 10 +
+    [...said(task)].filter((w) => words.has(w)).length
+  );
+}
+// A model picked a bot nobody named. Its pick only stands if a role supports it
+// and no other bot could just as well have been picked.
+export type Pick =
+  | { how: "clear" }
+  // Nothing says what this bot is for.
+  | { how: "unknown" }
+  // These are for the same thing, so only the person can choose.
+  | { how: "same"; with: string[] }
+  // The words of the task point at these as much, or more.
+  | { how: "unsure"; with: string[] };
+export function specialist(
+  task: string,
+  chosen: string,
+  members: Member[],
+): Pick {
+  const pick = members.find((m) => m.id === chosen);
+  if (!pick) return { how: "unknown" };
+  const strength = suits(task, pick);
+  const role = (m: Member) =>
+    (m.role_label ?? "")
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu)
+      ?.join(" ") ?? "";
+  if (!role(pick) && !strength) return { how: "unknown" };
+  const others = members.filter((m) => m !== pick);
+  const twins = others.filter((m) => role(m) && role(m) === role(pick));
+  if (twins.length) return { how: "same", with: twins.map((m) => m.name) };
+  const rivals = others.filter((m) => {
+    const s = suits(task, m);
+    return s > 0 && s >= strength;
+  });
+  return rivals.length
+    ? { how: "unsure", with: rivals.map((m) => m.name) }
+    : { how: "clear" };
 }

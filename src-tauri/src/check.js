@@ -221,7 +221,10 @@ window.addEventListener("DOMContentLoaded", async () => {
     (await item("Organize")).dispatchEvent(
       new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
     );
-    (await item("Move up")).click();
+    // The main bot has a fixed position above the ordinary rows.
+    if (!(await item("Move up")).disabled)
+      throw Error("The first bot can move above the main bot");
+    (await item("Make main bot")).click();
     await wait(() => document.querySelector('.chief[data-placement="scout"]'));
     (
       await wait(() =>

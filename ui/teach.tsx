@@ -4,8 +4,20 @@ import {
   requirements,
   safeTask,
 } from "../controller/procedure-check.ts";
+import {
+  ask,
+  fieldName,
+  limit,
+  rehearsal,
+  tidy,
+  unclear,
+} from "./demonstration.ts";
+import { Path, StepList } from "./teach-steps.tsx";
+import { emptySkill, type Task as Skill } from "./teaching.ts";
+import "./teach.css";
 import { useIntegrations, taskAccess } from "./integrations.tsx";
 import {
+  fill,
   inputs,
   procedure,
   changes,
@@ -14,29 +26,27 @@ import {
 } from "./procedure.ts";
 import { useEffect, useState } from "react";
 import { api, type Roster } from "./bots.tsx";
-export type Skill = {
-  origin?: "Personal" | "Imported" | "Shared copy";
-  source_version?: number | null;
-  id: string;
-  name: string;
-  steps: string;
-  version: number;
-};
-export function emptySkill() {
-  return { id: crypto.randomUUID() as string, name: "", steps: "", version: 0 };
-}
+export { emptySkill, type Skill };
 export function TaskInputs({
   test,
   bot,
+  name,
   skill,
   insert,
+  done,
+  shown,
 }: {
+  name: string;
+  shown?: boolean;
+  // Right after a lesson was saved. Leaves without trying it.
+  done?: () => void;
   test?: (steps: string[]) => void;
   bot: string;
   skill: Skill;
   insert: (s: string) => void;
 }) {
   const [values, set] = useState(new Map<string, string>());
+  const fields = inputs(skill.steps);
   const result = procedure(skill, values);
   const links = useIntegrations(bot, !!requirements(skill.steps).length);
   const checks = checkRequirements(skill.steps, taskAccess(links.items));
@@ -45,14 +55,12 @@ export function TaskInputs({
   const [checking, wait] = useState(false);
   return (
     <form
-      className="identity"
+      className="identity teach-try"
       onSubmit={async (e) => {
         e.preventDefault();
         if (!result || result.length > 4000 || blocked || checking) return;
-        const rehearsal =
-          (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
-          "test";
         wait(true);
+        fail("");
         try {
           if (skill.version) {
             const { skills } = await api("skills", bot, { op: "list" });
@@ -73,28 +81,38 @@ export function TaskInputs({
             )
               throw Error();
           }
-          if (test && rehearsal)
-            test(
-              result
-                .split("\n")
-                .slice(2)
-                .map((s) => s.trim())
-                .filter((s) => s && !/^(Example|Requires):/i.test(s)),
-            );
-          else insert(result);
-        } catch {
-          fail("The task or its access changed. Reopen it from Library.");
+          insert(result);
+        } catch (e) {
+          fail(
+            // Nobody answered, which says nothing about the task.
+            e instanceof TypeError
+              ? "Posse didn’t answer. Nothing went to the chat. Try again in a moment."
+              : "The task or its access changed. Reopen it from Library.",
+          );
         } finally {
           wait(false);
         }
       }}
     >
+      {done && <Path at="try" shown={!!shown} />}
+      {done && (
+        <p className="teach-lead" role="status">
+          Saved in {name}’s Library. Nothing has run yet.
+        </p>
+      )}
       <strong>
-        {skill.name} · {skill.version ? "v" + skill.version : "draft"}
+        {skill.name}
+        {skill.version ? " · v" + skill.version : " · draft"}
       </strong>
-      {inputs(skill.steps).map((key) => (
+      {!!fields.length && (
+        <small>
+          {name} asks for {fields.length === 1 ? "this" : "these"} each time.
+          Use a sample now, and leave passwords out.
+        </small>
+      )}
+      {fields.map((key) => (
         <label key={key}>
-          {key}
+          {fieldName(key)}
           <input
             autoComplete="off"
             maxLength={500}
@@ -104,13 +122,14 @@ export function TaskInputs({
           />
         </label>
       ))}
-      <small>
-        Use sample values to check the steps. Leave passwords out. Nothing runs
-        until you send the message.
-      </small>
-      {result && <div className="procedure-diff">{result}</div>}
+      <details>
+        <summary>What {name} gets</summary>
+        <div className="procedure-diff">
+          {result ?? fill(skill.steps, values)}
+        </div>
+      </details>
       {result && result.length > 4000 && (
-        <small>Shorten the inputs to fit the message.</small>
+        <small role="alert">Shorten the inputs to fit the message.</small>
       )}
       {checks.map((c) => (
         <small key={c.name}>
@@ -121,16 +140,38 @@ export function TaskInputs({
         </small>
       ))}
       {issue && <small role="alert">{issue}</small>}
-      <button disabled={!result || result.length > 4000 || blocked || checking}>
-        Preview in chat
-      </button>
       {test && (
+        <div className="teach-way">
+          <span>
+            Go through the steps yourself first. Nothing is clicked, typed or
+            sent.
+          </span>
+          <button
+            type="button"
+            className={done ? "white" : ""}
+            onClick={() => test(rehearsal(fill(skill.steps, values)))}
+          >
+            Walk through it
+          </button>
+        </div>
+      )}
+      <div className="teach-way">
+        <span>
+          Put it in your message box. {name} starts only after you press Send,
+          with the permissions it has now. Its computer needs another yes.
+        </span>
         <button
-          value="test"
           disabled={!result || result.length > 4000 || blocked || checking}
         >
-          Test on computer
+          Preview in chat
         </button>
+      </div>
+      {done && (
+        <div className="teach-actions">
+          <button type="button" onClick={done}>
+            Done
+          </button>
+        </div>
       )}
     </form>
   );
@@ -377,81 +418,176 @@ export function Skills({
     </>
   );
 }
+// Forgets something on purpose, and never by one press.
+function Throw({
+  open,
+  words,
+  yes,
+  act,
+}: {
+  open: string;
+  words: string;
+  yes: string;
+  act: () => void;
+}) {
+  const [asking, ask] = useState(false);
+  return asking ? (
+    <>
+      <small>{words}</small>
+      <button type="button" onClick={act}>
+        {yes}
+      </button>
+      <button type="button" autoFocus onClick={() => ask(false)}>
+        Keep it
+      </button>
+    </>
+  ) : (
+    <button type="button" onClick={() => ask(true)}>
+      {open}
+    </button>
+  );
+}
 export function Teach({
   bot,
+  name,
   skill,
-  change,
+  change: update,
+  shown,
+  resumed,
+  flagged,
+  restart,
   observe,
   saved,
   insert,
 }: {
   bot: string;
+  name: string;
   skill: Skill;
   change: (s: Skill) => void;
+  // The steps come from a demonstration.
+  shown?: boolean;
+  // An unsaved task from before, which can be thrown away.
+  resumed?: boolean;
+  // Steps that didn't fit when the task was tried.
+  flagged?: string[];
+  restart?: () => void;
   observe?: () => void;
-  saved: () => void;
+  saved: (task: Skill) => void;
   insert: (s: Skill) => void;
 }) {
   const [origin, source] = useState<number>();
   const [busy, lock] = useState(false),
-    [error, fail] = useState("");
+    [error, fail] = useState(""),
+    // Somebody else saved this task in the meantime.
+    [clash, meet] = useState(false);
+  const [next, write] = useState(""),
+    [plain, type] = useState(false);
+  const rows = skill.steps.split("\n");
+  const vague = rows.filter(unclear).length;
+  // Whatever is still in the last box counts too.
+  const whole = {
+    ...skill,
+    name: skill.name.trim(),
+    steps: tidy([skill.steps, next.trim()].filter(Boolean).join("\n")).trim(),
+  };
+  const left = limit - whole.steps.length;
+  // What was wrong may be right now.
+  const change = (task: Skill) => {
+    fail("");
+    update(task);
+  };
+  const add = (line: string) =>
+    change({
+      ...skill,
+      steps: [skill.steps, line].filter(Boolean).join("\n"),
+    });
+  // Without an answer the task may be saved all the same.
+  async function arrived() {
+    const { skills } = await api("skills", bot, { op: "list" });
+    const now = skills.find((s: Skill) => s.id === whole.id);
+    if (
+      now?.version === whole.version + 1 &&
+      now.name === whole.name &&
+      now.steps === whole.steps
+    )
+      return true;
+    meet((now?.version ?? 0) !== whole.version);
+    return false;
+  }
   return (
     <form
-      className="identity"
+      className="identity teach-review"
       onSubmit={async (e) => {
         e.preventDefault();
-        if (!safeTask(skill.name + "\n" + skill.steps)) {
-          fail("Replace private values with variables before saving.");
+        if (busy) return;
+        meet(false);
+        if (!whole.steps) {
+          fail("Add at least one step before saving.");
           return;
         }
-        if (requirements(skill.steps).some((k) => !dependencies.includes(k))) {
-          fail("Choose a supported connection under Task checks.");
+        if (left < 0) {
+          fail("Shorten the steps to 3,000 characters before saving.");
+          return;
+        }
+        if (!safeTask(whole.name + "\n" + whole.steps)) {
+          fail("Take passwords and keys out before saving.");
+          return;
+        }
+        if (requirements(whole.steps).some((k) => !dependencies.includes(k))) {
+          fail("Choose a supported connection under More options.");
           return;
         }
         lock(true);
+        fail("");
         try {
-          await api("skills", bot, { ...skill, op: "save" });
-          saved();
-        } catch (e) {
-          fail((e as Error).message);
+          await api("skills", bot, { ...whole, op: "save" });
+          saved(whole);
+        } catch {
+          try {
+            if (await arrived()) return saved(whole);
+            fail("The task wasn’t saved. Your steps are still here.");
+          } catch {
+            fail(
+              "Posse didn’t answer. Your steps are still here, so try again in a moment.",
+            );
+          }
           lock(false);
         }
       }}
     >
-      <label>
-        Import instructions
-        <input
-          type="file"
-          accept=".md,.txt,.json"
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            if (!f) return;
-            if (f.size > 12000 || !/[.](md|txt|json)$/i.test(f.name)) {
-              fail("Choose Markdown, text or a task bundle under 12 KB.");
-              return;
-            }
-            try {
-              const content = new TextDecoder("utf8", { fatal: true }).decode(
-                await f.arrayBuffer(),
-              );
-              const { name, steps, origin } = readSkill(content, f.name);
-              source(origin);
-              change({
-                ...skill,
-                name: name || skill.name,
-                steps,
-                origin: "Imported",
-                source_version: origin ?? null,
-              });
-              fail("");
-            } catch {
-              fail(
-                "Use plain instructions up to 3,000 characters. Choose a single SKILL.md with reviewed connections and no scripts or secrets.",
-              );
-            }
-          }}
-        />
-      </label>
+      {!skill.version && <Path at="check" shown={!!shown} />}
+      {resumed && restart && (
+        <div className="teach-notice">
+          <small>
+            {skill.version
+              ? "You changed this task before and didn’t save it yet."
+              : "This task isn’t saved yet. You can go on where you left."}
+          </small>
+          <div className="teach-actions">
+            <Throw
+              open={skill.version ? "Go back to the saved one" : "Start over"}
+              words={
+                skill.version
+                  ? "Your changes will be gone."
+                  : "These steps will be gone."
+              }
+              yes="Throw them away"
+              act={restart}
+            />
+          </div>
+        </div>
+      )}
+      <p className="teach-lead">
+        {shown
+          ? "This is what " +
+            name +
+            " will follow. Correct anything that’s off."
+          : skill.steps.trim()
+            ? "This is what " + name + " will follow."
+            : "Tell " +
+              name +
+              " what to do, one step at a time. Say when to stop and what to give back."}
+      </p>
       <label>
         Task name
         <input
@@ -462,71 +598,104 @@ export function Teach({
           placeholder="Export a weekly report"
         />
       </label>
-      <label>
-        Steps
+      {vague > 0 && (
+        <div className="teach-notice">
+          <small>
+            {vague === 1
+              ? "One click has no name yet."
+              : vague + " clicks have no name yet."}{" "}
+            Places on a screen move, so say what it was, like “the blue Export
+            button”.
+          </small>
+          <div className="teach-actions">
+            <button
+              type="button"
+              onClick={() =>
+                change({
+                  ...skill,
+                  steps: rows
+                    .map((row) => (unclear(row) ? ask : row))
+                    .join("\n"),
+                })
+              }
+            >
+              Have {name} ask me instead
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="teach-steps-head">
+        <span>Steps</span>
+        <button type="button" onClick={() => type(!plain)}>
+          {plain ? "Edit as a list" : "Edit as text"}
+        </button>
+      </div>
+      {plain ? (
         <textarea
           aria-label="Steps"
-          rows={7}
-          required
-          maxLength={3000}
+          rows={Math.min(14, Math.max(7, rows.length + 1))}
           value={skill.steps}
           onChange={(e) => change({ ...skill, steps: e.target.value })}
           placeholder="Describe what to do, when to stop and what to return."
         />
-      </label>
-      <small>
-        Use double braces around a field like {"{{date}}"} to ask for a new
-        value each time.
-      </small>
-      {/^((?:Right-)?Click) at \d+, \d+ — describe the target$/im.test(
-        skill.steps,
-      ) && (
-        <details>
-          <summary>Review unclear targets</summary>
-          <small>
-            Screen positions can change. Replace them with a check and a pause
-            for manual confirmation.
-          </small>
-          <button
-            type="button"
-            onClick={() =>
-              change({
-                ...skill,
-                steps: skill.steps.replace(
-                  /^(?:Right-)?Click at \d+, \d+ — describe the target$/gim,
-                  "Check: Confirm the page and control label.\nStop before clicking an unverified target.",
-                ),
-              })
-            }
-          >
-            Apply to draft
-          </button>
-        </details>
+      ) : (
+        <StepList
+          name={name}
+          steps={skill.steps}
+          change={(steps) => change({ ...skill, steps })}
+          flagged={flagged}
+          next={next}
+          write={write}
+        />
       )}
-      {origin && (
+      {left < 300 && (
+        <small role="status">
+          {left < 0
+            ? -left + " characters too long to save."
+            : left + " characters left."}
+        </small>
+      )}
+      {!!origin && (
         <small>
           Imported from a Posse bundle · v{origin}. Verify the source and review
           the steps before saving.
         </small>
       )}
       <details>
-        <summary>Task checks</summary>
+        <summary>More options</summary>
         <small>
-          Use {"{{date}}"} for inputs. Add checks and examples on their own
-          lines. Saving grants no access.
+          {"{{date}}"} in a step asks for a new date each time. Any word works.
         </small>
+        <div className="teach-actions">
+          {[
+            ["Check: ", "Add a check"],
+            ["Stop before: ", "Add a stop"],
+            ["Example: ", "Add an example"],
+          ].map(([line, words]) => (
+            <button
+              type="button"
+              key={line}
+              onClick={(e) => {
+                const form = e.currentTarget.form;
+                add(line);
+                requestAnimationFrame(() =>
+                  form
+                    ?.querySelector<HTMLElement>("li:last-child textarea")
+                    ?.focus(),
+                );
+              }}
+            >
+              {words}
+            </button>
+          ))}
+        </div>
         <select
           aria-label="Required connection"
           value=""
           onChange={(e) => {
             const name = e.target.value;
             if (name && !requirements(skill.steps).includes(name))
-              change({
-                ...skill,
-                steps: [skill.steps, "Requires: " + name]
-                  .filter(Boolean)
-                  .join("\n"),
-              });
+              add("Requires: " + name);
           }}
         >
           <option value="">Add required connection…</option>
@@ -534,94 +703,89 @@ export function Teach({
             <option key={k}>{k}</option>
           ))}
         </select>
-        {["Check: ", "Stop before: ", "Example: "].map((label) => (
-          <button
-            type="button"
-            key={label}
-            onClick={() =>
-              change({
-                ...skill,
-                steps: [skill.steps, label].filter(Boolean).join("\n"),
-              })
-            }
-          >
-            {label.slice(0, -2)}
-          </button>
-        ))}
+        <label>
+          Import instructions
+          <input
+            type="file"
+            accept=".md,.txt,.json"
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              if (f.size > 12000 || !/[.](md|txt|json)$/i.test(f.name)) {
+                fail("Choose Markdown, text or a task bundle under 12 KB.");
+                return;
+              }
+              try {
+                const content = new TextDecoder("utf8", { fatal: true }).decode(
+                  await f.arrayBuffer(),
+                );
+                const { name, steps, origin } = readSkill(content, f.name);
+                source(origin);
+                change({
+                  ...skill,
+                  name: name || skill.name,
+                  steps,
+                  origin: "Imported",
+                  source_version: origin ?? null,
+                });
+                fail("");
+              } catch {
+                fail(
+                  "Use plain instructions up to 3,000 characters. Choose a single SKILL.md with reviewed connections and no scripts or secrets.",
+                );
+              }
+            }}
+          />
+        </label>
+        <small>
+          An import replaces the steps above. Saving grants no access.
+        </small>
+        <button
+          type="button"
+          disabled={!whole.steps}
+          onClick={() => insert({ ...whole, version: 0 })}
+        >
+          Use once without saving
+        </button>
       </details>
-      {skill.steps.trim() && (
-        <details>
-          <summary>Arrange steps</summary>
-          {skill.steps.split("\n").map((row, i, rows) => {
-            function move(delta: number) {
-              const list = rows.slice();
-              list.splice(i, 1);
-              if (delta) list.splice(i + delta, 0, row);
-              change({ ...skill, steps: list.join("\n") });
-            }
-            return (
-              <div
-                key={i}
-                style={{ display: "flex", alignItems: "center", gap: 6 }}
-              >
-                <span style={{ flex: 1, overflowWrap: "anywhere" }}>
-                  {i + 1}. {row}
-                </span>
-                <button
-                  type="button"
-                  aria-label={"Move step " + (i + 1) + " up"}
-                  disabled={!i}
-                  onClick={() => move(-1)}
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  aria-label={"Move step " + (i + 1) + " down"}
-                  disabled={i === rows.length - 1}
-                  onClick={() => move(1)}
-                >
-                  ↓
-                </button>
-                <button
-                  type="button"
-                  aria-label={"Remove step " + (i + 1)}
-                  onClick={() => move(0)}
-                >
-                  ×
-                </button>
-              </div>
-            );
-          })}
-        </details>
-      )}
-      {observe && (
-        <>
-          <button type="button" onClick={observe}>
-            Demonstrate on computer
+      <div className="teach-foot">
+        {error && <small role="alert">{error}</small>}
+        {clash && (
+          <div className="teach-actions">
+            <small>Somebody changed this task somewhere else.</small>
+            <button
+              type="button"
+              onClick={() => {
+                change({ ...skill, id: emptySkill().id, version: 0 });
+                fail("");
+                meet(false);
+              }}
+            >
+              Keep mine as a new task
+            </button>
+          </div>
+        )}
+        <div className="teach-actions">
+          <button className="white" disabled={busy}>
+            {busy ? "Saving…" : "Save task"}
           </button>
-          <small>
-            Take control to record common control labels, click locations and
-            navigation keys. Text, clipboard and screen images are excluded.
-            Pause before signing in.
-          </small>
-        </>
-      )}
-      <small>
-        Remove sensitive details. Saved tasks appear in Library and run only
-        when you send them.
-      </small>
-      {error && <small role="alert">{error}</small>}
-      <button
-        type="button"
-        disabled={!skill.steps.trim()}
-        onClick={() => insert({ ...skill, version: 0 })}
-      >
-        Preview in chat
-      </button>
-      <button className="white" disabled={busy}>
-        Save task
-      </button>
+          {observe && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (next.trim()) add(next.trim());
+                observe();
+              }}
+            >
+              {skill.steps.trim()
+                ? "Show more on the computer"
+                : "Show it on the computer instead"}
+            </button>
+          )}
+        </div>
+        <small>Goes to {name}’s Library and only runs when you send it.</small>
+      </div>
     </form>
   );
 }

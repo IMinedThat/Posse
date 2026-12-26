@@ -2,6 +2,8 @@ use std::io::{self, Read};
 use tauri::{webview::{DownloadEvent, PermissionKind, PermissionResponse}, Manager, WebviewUrl, WebviewWindowBuilder};
 
 mod alerts;
+mod lifecycle;
+mod point;
 
 fn main() {
     // The local launcher passes the workspace key by pipe, never in argv.
@@ -22,10 +24,14 @@ fn main() {
     let smoke = std::env::var("DESKTOP_CHECK").as_deref() == Ok("1");
     let port = if smoke { 4328 } else { 4317 };
     let url = format!("http://127.0.0.1:{port}/#{key}").parse().unwrap();
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(point::died);
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let mut app = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![alerts::alerts, alerts::alert, alerts::quiet])
+    let mut app = builder
+        .invoke_handler(tauri::generate_handler![alerts::alerts, alerts::alert, alerts::quiet, point::point_access, point::point_settings, point::point_open, point::point_room, point::point_still, point::point_under, point::point_private, point::point_icon, point::point_exact, point::point_tell, point::point_close])
         .setup(move |app| {
+            point::prepare(app.handle(), port, &key);
             let mut window = WebviewWindowBuilder::new(app,"workspace",WebviewUrl::External(url))
                 .title("Posse")
                 .on_download(move |view,event| {
@@ -107,7 +113,44 @@ fn main() {
                 }
             });
             window.build()?;
-            if !smoke { alerts::listen(app.handle().clone()); }
+            if !smoke {
+                alerts::listen(app.handle().clone());
+                let handle = app.handle().clone();
+                use std::sync::{Arc, atomic::{AtomicU64, Ordering}};
+                let latest = Arc::new(AtomicU64::new(0));
+                lifecycle::watch(move || {
+                    let generation = latest.fetch_add(1, Ordering::SeqCst) + 1;
+                    let script = |locked: bool| format!(
+                        "({})({generation}, {locked})", include_str!("vault-lock.js")
+                    );
+                    let pending = script(false);
+                    let confirmed = script(true);
+                    if let Some(window) = handle.get_webview_window("workspace") {
+                        let _ = window.eval(pending.as_str());
+                    }
+                    // Make the first attempts before sleep. A later event owns
+                    // its own acknowledgement and supersedes these retries.
+                    let mut locked = lifecycle::lock(port, &key);
+                    if locked {
+                        if let Some(window) = handle.get_webview_window("workspace") {
+                            if window.eval(confirmed.as_str()).is_ok() { return; }
+                        }
+                    }
+                    let (latest, handle, key) = (latest.clone(), handle.clone(), key.clone());
+                    std::thread::spawn(move || {
+                        loop {
+                            std::thread::sleep(std::time::Duration::from_secs(2));
+                            if latest.load(Ordering::SeqCst) != generation { return; }
+                            let Some(window) = handle.get_webview_window("workspace") else { return };
+                            if !locked {
+                                let _ = window.eval(pending.as_str());
+                                locked = lifecycle::lock(port, &key);
+                            }
+                            if locked && window.eval(confirmed.as_str()).is_ok() { return; }
+                        }
+                    });
+                });
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

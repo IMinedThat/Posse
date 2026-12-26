@@ -10,6 +10,7 @@ import {
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Extras } from "../controller/inference.ts";
+import { ended } from "../controller/endings.ts";
 
 // Everything goes to a stand-in, so no account is touched and no plan is used.
 const dir = mkdtempSync(tmpdir() + "/chatgpt-");
@@ -38,7 +39,9 @@ let identity: (nonce: string) => string,
   nonce = "",
   count = 0,
   refresh: () => Response | undefined = () => undefined,
-  answer: () => Response = () => new Response("", { status: 500 });
+  answer: () => Response = () => new Response("", { status: 500 }),
+  // What ends the latest request early.
+  line: AbortSignal | null | undefined;
 const json = (body: object, status = 200) =>
   new Response(JSON.stringify(body), { status });
 const stream = (...events: object[]) =>
@@ -53,6 +56,7 @@ globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
       ? Object.fromEntries(raw)
       : raw && JSON.parse(String(raw));
   const pass = new Headers(init.headers).get("authorization");
+  line = init.signal;
   seen.push({ path: url.pathname, body, pass });
   if (url.origin === "https://auth.openai.com") {
     assert.equal(pass, null);
@@ -266,17 +270,46 @@ test("replies stream from the plan, and its limits are explained", async () => {
   await assert.rejects(turn(), /stopped before finishing/);
   const fails = (code: string, status: number, param?: string) => () =>
     json({ error: { code, param } }, status);
-  for (const [reply, said] of [
+  for (const [reply, said, reason] of [
     [
       fails("subscription_sharing_usage_limit_exceeded", 429),
       /reached a limit/,
+      "limit",
     ],
-    [fails("subscription_sharing_user_not_eligible", 403), /doesn’t let this/],
+    [
+      fails("subscription_sharing_user_not_eligible", 403),
+      /doesn’t let this/,
+      "signin",
+    ],
     [
       fails("subscription_sharing_unsupported_capability", 400, "model"),
       /doesn’t offer this model/,
+      "model",
     ],
-    [() => json({ detail: "x" }, 503), /busy right now/],
+    [() => json({ detail: "x" }, 503), /isn’t answering right now/, "busy"],
+    [() => json({ detail: "x" }, 502), /isn’t answering right now/, "busy"],
+    [
+      () =>
+        stream({
+          type: "response.failed",
+          response: { error: { code: "server_error" } },
+        }),
+      /isn’t answering right now/,
+      "busy",
+    ],
+    // Nothing answered, or the line went dead halfway.
+    [
+      () => {
+        throw Object.assign(new TypeError("fetch failed"), { cause: "x" });
+      },
+      /AI service isn’t answering/,
+      "busy",
+    ],
+    [
+      () => json({ error: { code: "odd" } }, 400),
+      /couldn’t tell why/,
+      "unknown",
+    ],
     [
       () =>
         stream({
@@ -286,11 +319,72 @@ test("replies stream from the plan, and its limits are explained", async () => {
           },
         }),
       /reached a limit/,
+      "limit",
     ],
-  ] as [() => Response, RegExp][]) {
+  ] as [() => Response, RegExp, string][]) {
     answer = reply;
-    await assert.rejects(turn(), said);
+    const why = await turn().then(
+      () => assert.fail("it answered"),
+      (e) => ended(e),
+    );
+    assert.match(why.message, said);
+    assert.equal(why.reason, reason);
   }
+});
+
+test("a reply that takes too long says so, also while it uses a tool", async () => {
+  // Keeps the check going. A limit alone doesn't.
+  const awake = setInterval(() => {}, 50);
+  const why = (extras: Extras) =>
+    turn({ within: 60, ...extras }).then(
+      () => assert.fail("it answered"),
+      (e) => ended(e).reason,
+    );
+  // Resolves only by failing with whatever ended the reply.
+  const over = (signal: AbortSignal) =>
+    new Promise<never>((_, no) =>
+      signal.addEventListener("abort", () => no(signal.reason)),
+    );
+  // The answer stops coming halfway.
+  answer = () => {
+    const signal = line!;
+    return new Response(
+      new ReadableStream({
+        start(c) {
+          c.enqueue(
+            new TextEncoder().encode(
+              "data: " + JSON.stringify(delta("b", "Hel")) + "\n\n",
+            ),
+          );
+          over(signal).catch((e) => c.error(e));
+        },
+      }),
+    );
+  };
+  assert.equal(await why({}), "time");
+  // A tool waits for somebody, and stops waiting with the reply.
+  answer = () =>
+    stream(
+      {
+        type: "response.output_item.done",
+        item: { type: "function_call", name: "ask", call_id: "c" },
+      },
+      done,
+    );
+  let asked = 0;
+  const tools = [
+    {
+      name: "ask",
+      service: "",
+      about: () => ({ title: "Wait" }),
+      description: "",
+      parameters: {},
+      run: (_: unknown, signal: AbortSignal) => (asked++, over(signal)),
+    },
+  ];
+  assert.equal(await why({ tools }), "time");
+  assert.equal(asked, 1);
+  clearInterval(awake);
 });
 
 test("a reply can search, look things up and do without", async () => {
@@ -303,6 +397,7 @@ test("a reply can search, look things up and do without", async () => {
       {
         name: "notes_find",
         service: "Notes",
+        about: () => ({ title: "Find notes" }),
         description: "Finds notes",
         parameters: { type: "object", properties: {} },
         run: async (args) => {
@@ -372,6 +467,30 @@ test("a reply can search, look things up and do without", async () => {
   assert.match(outputs[0].output, /Milk/);
   assert.ok(!JSON.stringify(outputs).includes("private detail"));
 
+  // Once a tool has shared something from the vault, the next pass can't search.
+  let shared = false;
+  from = requests().length;
+  const later = [
+    () => stream({ type: "response.output_item.done", item: calls[0] }, done),
+    () => stream(delta("b", "Fine."), done),
+  ];
+  answer = () => later.shift()!();
+  await turn({
+    ...extras,
+    closed: () => shared,
+    tools: [
+      { ...extras.tools![0], run: async () => ((shared = true), "Milk") },
+    ],
+  });
+  assert.deepEqual(
+    requests()
+      .slice(from)
+      .map((r) =>
+        r.tools.map((t: { type: string; name?: string }) => t.name ?? t.type),
+      ),
+    [["web_search", "posse"], ["posse"]],
+  );
+
   // It thinks as long as the person chose, and on its own terms otherwise.
   // On a call it always hurries.
   answer = () => stream(delta("b", "Fine."), done);
@@ -393,6 +512,21 @@ test("a reply can search, look things up and do without", async () => {
   });
   answer = () => json({ error: { code: "access_program_not_enabled" } }, 403);
   await assert.rejects(turn({ cyber: "daybreak_blue" }), /Cyber access/);
+
+  // With an email on its card there may be nothing left to say.
+  const silent = () => {
+    const all = [
+      () => stream({ type: "response.output_item.done", item: calls[0] }, done),
+      () => stream(done),
+    ];
+    answer = () => all.shift()!();
+  };
+  silent();
+  await assert.rejects(turn(extras));
+  silent();
+  await assert.rejects(turn({ ...extras, enough: () => false }));
+  silent();
+  assert.deepEqual((await turn({ ...extras, enough: () => true })).parts, []);
 
   // A workspace may not allow searching. The reply still comes, and it isn't
   // asked for again.
@@ -421,6 +555,49 @@ test("a reply can search, look things up and do without", async () => {
       ? stream(delta("b", "Enough."), done)
       : stream({ type: "response.output_item.done", item: calls[0] }, done);
   assert.deepEqual((await turn(extras)).parts, ["Enough."]);
+});
+
+test("the plan's own searches are reported with what they looked for", async () => {
+  const search = (id: string, action: object, status = "completed") => [
+    {
+      type: "response.output_item.added",
+      item: { id, type: "web_search_call", status: "in_progress" },
+    },
+    {
+      type: "response.output_item.done",
+      item: { id, type: "web_search_call", status, action },
+    },
+  ];
+  const looks: [string, object][] = [];
+  answer = () =>
+    stream(
+      ...search("a", { type: "search", queries: ["best pasta", "pasta near"] }),
+      ...search("b", { type: "search", query: "milk price" }),
+      ...search("c", { type: "open_page", url: "https://example.com/menu" }),
+      ...search("d", {
+        type: "find_in_page",
+        url: "https://example.com/menu",
+        pattern: "vegan",
+      }),
+      ...search("e", { type: "something_new" }, "failed"),
+      delta("t", "Here."),
+      done,
+    );
+  await turn({ web: true, look: (id, news) => looks.push([id, news]) });
+  assert.deepEqual(looks[0], ["a", { title: "Search the web" }]);
+  assert.deepEqual(
+    looks.filter((_, i) => i % 2),
+    [
+      ["a", "Search the web", "best pasta · pasta near", "done"],
+      ["b", "Search the web", "milk price", "done"],
+      ["c", "Open a page", "https://example.com/menu", "done"],
+      ["d", "Look in a page", "vegan · https://example.com/menu", "done"],
+      ["e", "Search the web", "", "failed"],
+    ].map(([id, title, asked, state]) => [
+      id,
+      { title, state, ...(asked && { asked: [["", asked]] }) },
+    ]),
+  );
 });
 
 test("a pass is renewed once, and signing out ends it", async () => {

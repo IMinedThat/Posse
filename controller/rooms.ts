@@ -71,7 +71,8 @@ export async function roomAction(
     const history = await pool.query(
       `SELECT q.id,q.question,q.summary,
  json_agg(json_build_object('id',r.id,'speaker',r.speaker,'conversation',r.conversation,
- 'status',r.status,'engine',r.engine,'model',r.model,'reply',
+ 'status',r.status,'reason',r.reason,'why',(SELECT value FROM events WHERE run=r.id AND kind='error' ORDER BY seq DESC LIMIT 1),
+ 'engine',r.engine,'model',r.model,'reply',
  (SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text'))
  ORDER BY r.speaker) AS answers
  FROM rounds q JOIN runs r ON r.round_id=q.id

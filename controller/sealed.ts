@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { replaceFile } from "./safe-file.ts";
 import { keep, look, usable } from "./keychain.ts";
 
 // A file encrypted with a key from the Mac keychain. Without a keychain
@@ -23,7 +24,8 @@ export function sealed<T>(file: string, name: string) {
     async save(value: T) {
       if (!usable()) return;
       if (!lock) {
-        // Look first, so a key that is already there is never replaced.
+        // Look first, so a key that is already there is never replaced. A new
+        // one is read back by keep() before anything is encrypted with it.
         let key = await look(drawer, name);
         if (!key) {
           key = randomBytes(32).toString("hex");
@@ -37,12 +39,7 @@ export function sealed<T>(file: string, name: string) {
         seal.update(JSON.stringify(value)),
         seal.final(),
       ]);
-      writeFileSync(
-        file + ".tmp",
-        Buffer.concat([iv, seal.getAuthTag(), body]),
-        { mode: 0o600 },
-      );
-      renameSync(file + ".tmp", file);
+      await replaceFile(file, Buffer.concat([iv, seal.getAuthTag(), body]));
     },
   };
 }

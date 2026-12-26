@@ -139,15 +139,16 @@ def draft(app,text):
 
 # Only send fixed labels to the recorder. Never read field values or
 # serialize arbitrary accessibility text, window titles, URLs or clipboard data.
+# Typing is only reported as "typed". What was typed is never looked at here.
+SENSITIVE=r'passw|passcode|passkey|\bsign[ -]?(?:in|on|up)\b|\blog[ -]?[io]n\b|checkout|payment|verif|2fa|one[ -]time|\bpin\b|\botp\b|\bcvc\b|\bcvv\b|security code|card number|\biban\b|social security|\bssn\b|secret|api[ -]?key|token'
 def teaching(data):
     import pyatspi as at
     window=x('getactivewindow')
     if window not in (find('chromium'),find('mousepad'),find('galculator')):
         return 'pause'
-    if re.search(r'password|passkey|sign[ -]?in|login|checkout|payment|verification|2fa',x('getwindowname',window),re.I):
+    if re.search(SENSITIVE,x('getwindowname',window),re.I):
         return 'pause'
-    if data.get('kind')=='text':
-        return 'pause'
+    typing=data.get('kind')=='text'
     target=None
     labels={'export','download','open','save','copy','next','back','search','filter','reports','print','cancel','close','settings','refresh'}
     todo=list(at.Registry.getDesktop(0))
@@ -163,6 +164,9 @@ def teaching(data):
         if node.getState().contains(at.STATE_SHOWING):
             if 'password' in role:
                 return 'pause'
+            # The field's own label, never its value.
+            if typing and node.getState().contains(at.STATE_FOCUSED) and re.search(SENSITIVE,node.name or '',re.I):
+                return 'pause'
             if data.get('kind')=='click' and role in ('push button','menu item','toggle button','link'):
                 rect=node.queryComponent().getExtents(at.DESKTOP_COORDS)
                 if rect.x<=data['x']<rect.x+rect.width and rect.y<=data['y']<rect.y+rect.height:
@@ -174,7 +178,7 @@ def teaching(data):
         todo.extend(list(node)[:100])
     if todo or window!=x('getactivewindow'):
         return 'pause'
-    return target or 'position'
+    return 'typed' if typing else target or 'position'
 
 
 def manual(data):

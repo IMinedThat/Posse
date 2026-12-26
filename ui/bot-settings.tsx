@@ -181,3 +181,44 @@ export function BotIdentity({
     </form>
   );
 }
+
+// Automatic picks also count toward the overall limit, if set.
+export function PicksBots({
+  limit,
+  busy,
+  save,
+}: {
+  limit: number;
+  busy: boolean;
+  save: (limit: number) => void;
+}) {
+  return (
+    <>
+      <label>
+        Ask the right bot without being told
+        <select
+          value={limit}
+          disabled={busy}
+          onChange={(e) => save(Number(e.target.value))}
+        >
+          <option value={-1}>Unlimited</option>
+          <option value={0}>Never</option>
+          {[...new Set([3, 5, 10, limit])]
+            .filter((n) => n > 0)
+            .sort((a, b) => a - b)
+            .map((n) => (
+              <option key={n} value={n}>
+                Up to {n} {n === 1 ? "time" : "times"} a day
+              </option>
+            ))}
+        </select>
+      </label>
+      <small>
+        Automatic picks count toward the daily limit above. This bot goes by the
+        role in each bot’s settings, and asks you if two could do it. The other
+        bot gets only the task and can ask about it. It never gets this chat.
+        Bots on an API key are left out.
+      </small>
+    </>
+  );
+}

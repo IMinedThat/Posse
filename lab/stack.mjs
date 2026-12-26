@@ -98,9 +98,7 @@ try {
   const approval = (await read()).events.at(-1);
   compose("restart", "controller");
   await ready();
-  await p
-    .getByText("Interrupted by restart. Review before resending.")
-    .waitFor();
+  await p.getByText("Posse closed before this was finished.").waitFor();
   assert.equal(
     (
       await fetch(base + "/saved", {

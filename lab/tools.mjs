@@ -81,9 +81,7 @@ export async function testTools({
     .locator(".roster")
     .getByRole("button", { name: /AI Scout/ })
     .click();
-  await page
-    .getByText("Interrupted by restart. Review before resending.")
-    .waitFor();
+  await page.getByText("Posse closed before this was finished.").waitFor();
   assert.equal(readdirSync(path + "library-scout-0").length, 1);
   assert.equal(
     readdirSync(path).some((n) => n.startsWith("tool-")),
