@@ -397,6 +397,7 @@ lab/formatted.test.ts
 lab/fresh-display.mjs
 lab/google-read.test.ts
 lab/grafana.mjs
+lab/growing-cost.mjs
 lab/growing-reply.mjs
 lab/growing.test.ts
 lab/handoffs.mjs
