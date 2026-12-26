@@ -1,3 +1,4 @@
+import { decodeBase64 } from "./base64.ts";
 import { MailDraft } from "./mail-draft.tsx";
 import type { Team } from "./presence.ts";
 import { repeat } from "./repeat.ts";
@@ -268,11 +269,7 @@ export function Sandbox({ bot }: { bot: string }) {
       const result = await request(bot, { op, ...fields }, "sandbox");
       if (op === "download") {
         const a = document.createElement("a");
-        a.href = URL.createObjectURL(
-          new Blob([
-            Uint8Array.from(atob(result.data), (c) => c.charCodeAt(0)),
-          ]),
-        );
+        a.href = URL.createObjectURL(new Blob([decodeBase64(result.data)]));
         a.download = name;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 10000);

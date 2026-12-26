@@ -317,6 +317,7 @@ lab/architecture.ts
 lab/assistant.mjs
 lab/attention.mjs
 lab/auto-model.test.ts
+lab/base64.test.ts
 lab/beta.mjs
 lab/bot-list-size.test.ts
 lab/branches.mjs
@@ -452,6 +453,7 @@ lab/outcomes.mjs
 lab/own-ports.mjs
 lab/owner-login.test.ts
 lab/package-audit.mjs
+lab/perf-base64.mjs
 lab/perf-mac.mjs
 lab/perf-ports.mjs
 lab/perf-view.swift
@@ -580,6 +582,7 @@ ui/app-logos.tsx
 ui/appearance.tsx
 ui/attachment.tsx
 ui/avatar.tsx
+ui/base64.ts
 ui/bot-list-size.ts
 ui/bot-menu.tsx
 ui/bot-settings.tsx
