@@ -185,6 +185,7 @@ controller/relay.ts
 controller/relevance.ts
 controller/remote.ts
 controller/rooms.ts
+controller/roster.ts
 controller/router.ts
 controller/routine-triggers.ts
 controller/routine-work.ts
@@ -320,10 +321,12 @@ lab/architecture.ts
 lab/assistant.mjs
 lab/attention.mjs
 lab/auto-model.test.ts
+lab/avatar-hover.mjs
 lab/base64.test.ts
 lab/beta.mjs
 lab/bot-list-size.test.ts
 lab/branches.mjs
+lab/browser-speech.test.ts
 lab/cadence.test.ts
 lab/call-email.mjs
 lab/call-endings.mjs
@@ -370,6 +373,7 @@ lab/desktop-loop.mjs
 lab/desktop-screen.mjs
 lab/desktop-settings.mjs
 lab/desktop-tour.mjs
+lab/discussion.mjs
 lab/displays.py
 lab/drafts.test.ts
 lab/email-editing.mjs
@@ -391,10 +395,12 @@ lab/fixture-route.mjs
 lab/fixture.ts
 lab/fixtures-v1.ts
 lab/folders.test.ts
+lab/format-reply.mjs
 lab/formatted.test.ts
 lab/fresh-display.mjs
 lab/google-read.test.ts
 lab/grafana.mjs
+lab/growing-cost.mjs
 lab/growing-reply.mjs
 lab/growing.test.ts
 lab/handoffs.mjs
@@ -420,6 +426,7 @@ lab/linux-usage.py
 lab/live.mjs
 lab/login.py
 lab/login.test.ts
+lab/look-back.mjs
 lab/mac-connections.mjs
 lab/mac-native.py
 lab/mac-page.mjs
@@ -465,9 +472,13 @@ lab/outcomes.mjs
 lab/own-ports.mjs
 lab/owner-login.test.ts
 lab/package-audit.mjs
+lab/perf-annotated.mjs
 lab/perf-base64.mjs
+lab/perf-chat-looks.mjs
 lab/perf-mac.mjs
 lab/perf-ports.mjs
+lab/perf-roster.mjs
+lab/perf-stream.mjs
 lab/perf-view.swift
 lab/performance.mjs
 lab/permission-card.mjs
@@ -517,6 +528,7 @@ lab/replay-cost.mjs
 lab/retention.mjs
 lab/rollback.sh
 lab/rooms.mjs
+lab/roster-preview.mjs
 lab/roster.mjs
 lab/routine-events.mjs
 lab/routine-review.mjs
@@ -539,8 +551,11 @@ lab/separately.test.ts
 lab/server-soak.mjs
 lab/services.mjs
 lab/settings-wave.mjs
+lab/side-chat-recovery.mjs
+lab/side-chat.mjs
 lab/sidebar.mjs
 lab/signin.test.ts
+lab/speech-playback.test.ts
 lab/speech.test.ts
 lab/stack.mjs
 lab/standing.test.ts
@@ -747,6 +762,7 @@ ui/screen.tsx
 ui/settings-memory.tsx
 ui/settings.css
 ui/settings.tsx
+ui/side-chat.ts
 ui/sidebar.css
 ui/sidebar.tsx
 ui/speech.ts

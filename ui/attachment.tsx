@@ -196,7 +196,7 @@ export function SentFiles({
   return (
     <span className="sent-files">
       {files.map((f) => (
-        <SentFile key={f.id} bot={bot} {...f} />
+        <SentFile key={bot + ":" + f.id} bot={bot} {...f} />
       ))}
     </span>
   );
@@ -212,29 +212,45 @@ function SentFile({
 }) {
   const picture = /\.(png|jpe?g)$/i.exec(name)?.[1].toLowerCase();
   const [look, show] = useState("");
+  const placeholder = useRef<HTMLSpanElement>(null);
   useEffect(() => {
-    if (!picture) return;
+    const target = placeholder.current;
+    if (!picture || !target) return;
     let active = true;
     let url = "";
-    api("documents", bot, { op: "get", id })
-      .then((data) => {
-        if (!active) return;
-        const bytes = decodeBase64(data.encoded);
-        url = URL.createObjectURL(
-          new Blob([bytes], {
-            type: picture === "png" ? "image/png" : "image/jpeg",
-          }),
-        );
-        show(url);
-      })
-      .catch(() => {});
+    // Fetch once, just before the picture reaches either edge of the chat.
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!active || !entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        api("documents", bot, { op: "get", id })
+          .then((data) => {
+            if (!active) return;
+            const bytes = decodeBase64(data.encoded);
+            url = URL.createObjectURL(
+              new Blob([bytes], {
+                type: picture === "png" ? "image/png" : "image/jpeg",
+              }),
+            );
+            show(url);
+          })
+          .catch(() => {});
+      },
+      { root: target.closest("article"), rootMargin: "300px 0px" },
+    );
+    observer.observe(target);
     return () => {
       active = false;
-      URL.revokeObjectURL(url);
+      observer.disconnect();
+      if (url) URL.revokeObjectURL(url);
     };
-  }, [bot, id]);
+  }, [bot, id, picture]);
   return look ? (
     <img src={look} alt={name} title={name} />
+  ) : picture ? (
+    <span ref={placeholder} className="sent-file" role="img" aria-label={name}>
+      <FileText />
+    </span>
   ) : (
     <span className="sent-file">
       <FileText />

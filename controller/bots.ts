@@ -33,7 +33,7 @@ import {
   claudeSignout,
 } from "./claude.ts";
 import { includedAuth } from "./providers.ts";
-import { isHello } from "./hello.ts";
+import { rosterQuery } from "./roster.ts";
 const valid = (s: unknown, n: number): s is string =>
   typeof s === "string" &&
   !!s.trim() &&
@@ -41,20 +41,7 @@ const valid = (s: unknown, n: number): s is string =>
   !/[\p{Cc}\p{Cf}]/u.test(s);
 const uuid = /^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export async function roster() {
-  const { rows } = await pool.query(
-    `SELECT c.id,c.generation,b.identity_revision,b.name,b.color,b.role_label,c.private_display,c.lifecycle,s.featured,s.welcomed,s.folders,s.workspace_id,s.revision AS layout_revision,b.avatar,b.engine,b.category,b.auth,b.model,b.remote_model,b.auto_model,
-       latest.created,latest.preview
-     FROM conversations c JOIN bots b ON c.bot=b.id CROSS JOIN roster_settings s
-     LEFT JOIN LATERAL (
-       SELECT r.created, CASE WHEN ${isHello} THEN left((SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text'),120)
-         WHEN r.restricted AND r.status<>'schedule' THEN 'Inbox message'
-         ELSE left(coalesce((SELECT string_agg(value,'' ORDER BY seq) FROM events
-                             WHERE run=r.id AND kind='text'),r.prompt),120) END AS preview
-       FROM runs r WHERE r.conversation=c.id AND r.round_id IS NULL AND r.side_id IS NULL
-       ORDER BY r.created DESC,r.id DESC LIMIT 1
-     ) latest ON true
-     ORDER BY (s.featured=c.id) DESC,coalesce(c.placement,c.position),c.id`,
-  );
+  const { rows } = await pool.query(rosterQuery);
   const layout =
     rows[0] ??
     (

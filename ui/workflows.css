@@ -338,6 +338,17 @@ main[data-live][data-docked] {
   width: 15px;
   height: 15px;
 }
+/* Reserve space until the original tells us its actual proportions. */
+.sent-file[role="img"] {
+  width: 220px;
+  max-width: 100%;
+  aspect-ratio: 7 / 5;
+  justify-content: center;
+}
+/* Keep the text offsets used by reading.ts identical to the loaded image. */
+.sent-file[role="img"]::after {
+  content: attr(aria-label);
+}
 a.url {
   text-decoration: none;
 }

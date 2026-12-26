@@ -859,8 +859,8 @@
   width: 36px;
   height: 36px;
 }
-[data-live] .row .face:where(:not(.members > *)) svg {
-  transform: scale(1.48);
+[data-live] .row .face:where(:not(.members > *, [data-symbol])) svg {
+  --face-scale: 1.48;
 }
 [data-live] .row small {
   color: var(--muted);
@@ -1069,12 +1069,10 @@
     position: relative;
   }
 }
-.face[data-symbol] svg {
-  transform: none !important;
-}
 /* Heads rest at a slight tilt and straighten when something has their eye. */
 .face > svg {
-  rotate: var(--tilt, var(--home-tilt, -13deg));
+  --face-tilt: var(--tilt, var(--home-tilt, -13deg));
+  rotate: var(--face-tilt);
 }
 .face[data-symbol] > svg {
   rotate: var(--task-tilt, -6deg);
@@ -1106,7 +1104,8 @@
   opacity: 0;
 }
 .face[data-symbol][data-mood="asleep"] > svg {
-  rotate: 7deg;
+  --face-tilt: 7deg;
+  rotate: var(--face-tilt);
 }
 .face[data-symbol][data-mood="stuck"] > svg {
   rotate: 10deg;
@@ -1289,11 +1288,18 @@
     scale: 1.01 0.96;
   }
 }
-/* Asleep: a slow breath, with letters floating off. */
+/* Chromium can composite one transform on an SVG, but recalculates separate
+   translate and scale every frame. Undo the head tilt for the vertical motion
+   alone, then stretch along the head's own axes at its usual size. */
 @keyframes breathe {
+  0%,
+  100% {
+    transform: rotate(calc(-1 * var(--face-tilt, 0deg))) translateY(0%)
+      rotate(var(--face-tilt, 0deg)) scale(1) scale(var(--face-scale, 1));
+  }
   50% {
-    scale: 1.035 0.965;
-    translate: 0 2%;
+    transform: rotate(calc(-1 * var(--face-tilt, 0deg))) translateY(2%)
+      rotate(var(--face-tilt, 0deg)) scale(1.035, 0.965) scale(var(--face-scale, 1));
   }
 }
 @keyframes drift {

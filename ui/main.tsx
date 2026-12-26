@@ -1016,12 +1016,18 @@ function Workspace({ prefs, directory, refresh }: {
     live && chat.online ? botKey : "",
     chat.last?.id + ":" + chat.last?.status + ":" + revision,
   );
+  // PeopleProvider asks for every face. Keep the first match for each ID,
+  // just as findIndex does, and resolve the current look when requested.
+  const botIndices = new Map<string, number>();
+  directory.bots.forEach(({ id }, i) => {
+    if (!botIndices.has(id)) botIndices.set(id, i);
+  });
   const teamWork = {
     ...teams,
     bots: directory.bots,
     face: (key: string) => {
-      const i = directory.bots.findIndex((b) => b.id === key);
-      return i < 0 ? null : (
+      const i = botIndices.get(key);
+      return i === undefined ? null : (
         <Face
           photo={looks.all[localId(key)]?.photo}
           id={avatar(i)}
@@ -1030,9 +1036,9 @@ function Workspace({ prefs, directory, refresh }: {
       );
     },
     jump: (bot: string, run: string) => {
-      const index = directory.bots.findIndex((b) => b.id === bot);
+      const index = botIndices.get(bot);
       if (bot === botKey) return reveal(run);
-      if (index < 0) return;
+      if (index === undefined) return;
       choose(index);
       place.depart(bot);
       locate(run);
@@ -1900,31 +1906,34 @@ function Workspace({ prefs, directory, refresh }: {
     revision?: number;
     ids: string[];
   }>();
-  const isPinned = (i: number) =>
-    live && pinnedBots.includes(directory.bots[i].id);
-  const groups = [
-    ...new Set(
-      list.flatMap((_, i) =>
-        (featured && i === 0) || isPinned(i) ? [] : [groupFor(i)],
-      ),
-    ),
-  ];
-  if (live && grouping === "Custom groups" && directory.folders) {
-    groups.splice(
-      0,
-      groups.length,
-      ...directory.folders.filter(
-        (f) =>
-          groups.includes(f) ||
-          (!directory.bots.some((b) => b.category === f) && f !== "My bots"),
-      ),
-    );
-  }
-  const sections: (string | null)[] = list.some(
-    (_, i) => (!featured || i > 0) && isPinned(i),
-  )
-    ? [null, ...groups]
-    : groups;
+  // Keep the original indices for selection, drag targets and chat state.
+  // Search filters rows only after the section order has been decided.
+  const pinnedIds = new Set(pinnedBots);
+  const pinnedRows: number[] = [];
+  const byGroup = new Map<string, number[]>();
+  const folders =
+    live && grouping === "Custom groups" ? directory.folders : undefined;
+  const occupiedFolders = new Set<string>();
+  list.forEach(([, category], i) => {
+    if (folders) occupiedFolders.add(category);
+    if (featured && i === 0) return;
+    if (live && pinnedIds.has(directory.bots[i].id)) {
+      pinnedRows.push(i);
+      return;
+    }
+    const group = groupFor(i);
+    const rows = byGroup.get(group);
+    if (rows) rows.push(i);
+    else byGroup.set(group, [i]);
+  });
+  // Only genuinely empty folders get drop targets. Pinned and featured
+  // bots still occupy their original folders.
+  const groups = folders
+    ? folders.filter(
+        (f) => byGroup.has(f) || (!occupiedFolders.has(f) && f !== "My bots"),
+      )
+    : [...byGroup.keys()];
+  const sections = pinnedRows.length ? [null, ...groups] : groups;
   function changeGroupOrder(name: string, offset: number) {
     const order = [...groups],
       index = order.indexOf(name);
@@ -2292,7 +2301,7 @@ function Workspace({ prefs, directory, refresh }: {
     }
     if (action === "Pin bot" || action === "Unpin bot") {
       prefs.change({
-        pinnedBots: pinnedBots.includes(key)
+        pinnedBots: pinnedIds.has(key)
           ? pinnedBots.filter((b) => b !== key)
           : [...pinnedBots, key],
       });
@@ -2577,12 +2586,14 @@ function Workspace({ prefs, directory, refresh }: {
           )}
           {!live && groupControl}
           {sections.map((group) => {
-            const rows = list.map(([bot, , desc, stamp], i) =>
-              (!featured || i > 0) &&
-              (group === null
-                ? isPinned(i)
-                : !isPinned(i) && group === groupFor(i)) &&
-              matches(bot) ? (
+            const indices =
+              group === null ? pinnedRows : (byGroup.get(group) ?? []);
+            const visible = query
+              ? indices.filter((i) => matches(list[i][0]))
+              : indices;
+            const rows = visible.map((i) => {
+              const [bot, , desc, stamp] = list[i];
+              return (
                 <button
                   key={live ? directory.bots[i].id : i}
                   data-bot-name={bot}
@@ -2644,15 +2655,10 @@ function Workspace({ prefs, directory, refresh }: {
                     )}
                   </div>
                 </button>
-              ) : null,
-            );
+              );
+            });
             return (
-              (rows.some(Boolean) ||
-                (live &&
-                  !query &&
-                  grouping === "Custom groups" &&
-                  group !== null &&
-                  directory.folders?.includes(group))) && (
+              (rows.length > 0 || (folders && !query && group !== null)) && (
                 <RosterGroup
                   key={JSON.stringify(group)}
                   name={group ?? "Pinned"}
@@ -2675,9 +2681,9 @@ function Workspace({ prefs, directory, refresh }: {
                       : undefined
                   }
                   searching={!!query}
-                  count={rows.filter(Boolean).length}
+                  count={rows.length}
                 >
-                  {rows.some(Boolean) ? (
+                  {rows.length ? (
                     rows
                   ) : (
                     <div className="folder-drop" data-folder={group}>
@@ -3618,6 +3624,7 @@ function Workspace({ prefs, directory, refresh }: {
                 <SideChat
                   key={threadScope + (side.id ?? side.anchor ?? "new")}
                   scope={threadScope}
+                  disconnected={chat.lost}
                   bot={botKey}
                   side={side}
                   plan={onPlan(directory.bots[id]?.auth)}
@@ -4189,7 +4196,7 @@ function Workspace({ prefs, directory, refresh }: {
           key={anchor.key}
           anchor={anchor}
           muted={muted.includes(anchor.key)}
-          pinned={pinnedBots.includes(anchor.key)}
+          pinned={pinnedIds.has(anchor.key)}
           unread={!!updated(menuIndex)}
           featured={directory.featured === anchor.key}
           off={[

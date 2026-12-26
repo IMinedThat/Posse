@@ -237,6 +237,206 @@ const done = {
     },
   },
 };
+
+test("only adjacent text from the same item and content part shares a write", async () => {
+  const writes: string[] = [];
+  answer = () =>
+    stream(
+      delta("a", "One"),
+      delta("a", " "),
+      delta("a", "🌿"),
+      delta("b", "Two"),
+      delta("b", "\n"),
+      delta("b", "  "),
+      delta("c", "Three"),
+      {
+        type: "response.output_item.added",
+        item: { type: "web_search_call", id: "w" },
+      },
+      delta("c", "Four"),
+      { type: "response.reasoning_text.delta", delta: "hidden" },
+      delta("c", "Five"),
+      { ...delta("c", "Six"), content_index: 1 },
+      { type: "response.refusal.delta", item_id: "c", delta: "No" },
+      delta("c", "Seven"),
+      done,
+      delta("c", "Too late"),
+    );
+  await chatgptTurn(
+    "gpt-6.2-sol",
+    [],
+    new AbortController().signal,
+    (part) => writes.push(part),
+    { look: () => writes.push("search") },
+  );
+  assert.deepEqual(writes, [
+    "One 🌿",
+    "\n\nTwo\n  ",
+    "Three",
+    "search",
+    "Four",
+    "Five",
+    "Six",
+    "No",
+    "Seven",
+  ]);
+});
+
+test("a burst stays bounded and malformed data never joins its neighbors", async () => {
+  const large = "x".repeat(1024);
+  answer = () =>
+    stream(
+      delta("a", large),
+      delta("a", large),
+      delta("a", "!"),
+      delta("a", "\0"),
+      delta("a", "ok"),
+      delta("a", "\ud800"),
+      delta("a", "\udc00"),
+      done,
+    );
+  assert.deepEqual((await turn()).parts, [
+    large + large,
+    "!",
+    "\0",
+    "ok",
+    "\ud800",
+    "\udc00",
+  ]);
+  const frame = (event: object) => "data: " + JSON.stringify(event) + "\n\n";
+  answer = () =>
+    new Response(
+      frame(delta("a", "yes")) +
+        "data: {\n\n" +
+        frame(delta("a", "!")) +
+        frame(done),
+    );
+  assert.deepEqual((await turn()).parts, ["yes", "!"]);
+});
+
+test("complete lines arrive before another read, even across a split UTF-8 character", async () => {
+  const bytes = Buffer.from(
+    [delta("a", "A"), delta("a", " "), delta("a", "🌿"), delta("a", "B"), done]
+      .map((event) => "data: " + JSON.stringify(event) + "\n\n")
+      .join(""),
+  );
+  const cut = bytes.indexOf("🌿") + 2;
+  let source: ReadableStreamDefaultController<Uint8Array>;
+  answer = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          source = c;
+          c.enqueue(bytes.subarray(0, cut));
+        },
+      }),
+    );
+  const writes: string[] = [];
+  await chatgptTurn("gpt-6.2-sol", [], new AbortController().signal, (part) => {
+    writes.push(part);
+    if (writes.length === 1) {
+      source.enqueue(bytes.subarray(cut));
+      source.close();
+    }
+  });
+  assert.deepEqual(writes, ["A ", "🌿B"]);
+});
+
+test("a failed stream keeps text in order and never executes a pending call", async () => {
+  const call = {
+    type: "function_call",
+    name: "check",
+    call_id: "c",
+    arguments: "{}",
+  };
+  for (const [failure, reason] of [
+    [{ type: "response.incomplete" }, "unknown"],
+    [
+      {
+        type: "response.failed",
+        response: { error: { code: "rate_limit_exceeded" } },
+      },
+      "limit",
+    ],
+    [{ type: "error", error: { code: "server_error" } }, "busy"],
+  ] as const) {
+    answer = () =>
+      stream(
+        delta("a", "First"),
+        delta("a", "."),
+        { type: "response.output_item.added", item: call },
+        delta("a", " Then"),
+        delta("a", " this"),
+        { type: "response.output_item.done", item: call },
+        delta("a", " so"),
+        delta("a", " far."),
+        failure,
+        delta("a", "late"),
+        done,
+      );
+    const writes: string[] = [];
+    let calls = 0;
+    await assert.rejects(
+      chatgptTurn(
+        "gpt-6.2-sol",
+        [],
+        new AbortController().signal,
+        (part) => writes.push(part),
+        {
+          doing: () => writes.push("checking"),
+          tools: [
+            {
+              name: "check",
+              service: "",
+              description: "",
+              parameters: {},
+              about: () => ({ title: "Check" }),
+              run: async () => String(++calls),
+            },
+          ],
+        },
+      ),
+      (error) => ended(error).reason === reason,
+    );
+    assert.deepEqual(writes, ["First.", "checking", " Then this", " so far."]);
+    assert.equal(calls, 0);
+  }
+});
+
+test("stopping before or at the first write discards the rest of the same read", async () => {
+  for (const before of [false, true]) {
+    const stop = new AbortController();
+    const writes: string[] = [];
+    answer = () => {
+      if (before) stop.abort();
+      return stream(
+        delta("a", "Start"),
+        delta("a", "."),
+        {
+          type: "response.output_item.added",
+          item: { type: "web_search_call", id: "w" },
+        },
+        delta("a", "late"),
+        done,
+      );
+    };
+    await assert.rejects(
+      chatgptTurn(
+        "gpt-6.2-sol",
+        [],
+        stop.signal,
+        (part) => {
+          writes.push(part);
+          stop.abort();
+        },
+        { look: () => writes.push("search") },
+      ),
+      { name: "AbortError" },
+    );
+    assert.deepEqual(writes, before ? [] : ["Start."]);
+  }
+});
+
 test("replies stream from the plan, and its limits are explained", async () => {
   assert.deepEqual(await chatgptModels(), [
     {
@@ -261,7 +461,7 @@ test("replies stream from the plan, and its limits are explained", async () => {
       done,
     );
   assert.deepEqual(await turn(), {
-    parts: ["Hél", "lo"],
+    parts: ["Héllo"],
     usage: { input: 9, output: 2, cached: 4 },
   });
   assert.deepEqual(seen.at(-1)!.body, {
@@ -453,7 +653,7 @@ test("a reply can search, look things up and do without", async () => {
   ];
   answer = () => answers.shift()!();
   assert.deepEqual(await turn(extras), {
-    parts: ["One moment.", "\n\nYou need ", "milk."],
+    parts: ["One moment.", "\n\nYou need milk."],
     usage: { input: 18, output: 4, cached: 8 },
   });
   assert.deepEqual(doing.slice(0, 2), [

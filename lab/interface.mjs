@@ -190,6 +190,48 @@ try {
     assert.equal(await error.count(), 0);
     assert.ok(await download.isVisible());
   });
+  await check("sent pictures load once near the chat pane", async () => {
+    const files = Array.from({ length: 60 }, (_, i) => ({
+      id: String(i),
+      name: i > 0 && i < 4 ? `notes-${i}.txt` : `photo-${i}.png`,
+    }));
+    await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 480;
+      canvas.height = 340;
+      window.picture = canvas.toDataURL().split(",")[1];
+    });
+    const gets = () => page.evaluate(() => requests.length);
+    const pane = page.locator("article");
+    const photo = (n) => pane.locator(`img[alt="photo-${n}.png"]`);
+    await hold("get");
+    await show("sent", { files });
+    await requested("get");
+    const first = pane.locator(".sent-files").first();
+    const before = await first.boundingBox();
+    assert.equal(await first.textContent(), "");
+    await pane.getByText("notes-1.txt").waitFor();
+    await release();
+    await photo(0).evaluate((img) => img.decode());
+    assert.ok(Math.abs((await first.boundingBox()).height - before.height) < 3);
+    assert.equal(await gets(), 1);
+    const url = await photo(0).getAttribute("src");
+    await pane.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await photo(59).evaluate((img) => img.decode());
+    const fetched = await gets();
+    assert.ok(fetched < 12);
+    await pane.evaluate((el) => (el.scrollTop = 0));
+    await frame();
+    assert.equal(await photo(0).getAttribute("src"), url);
+    assert.equal(await gets(), fetched);
+    await hold("get");
+    await show("sent", { files, bot: "other" });
+    await page.waitForFunction((n) => requests.length > n, fetched);
+    await release(403);
+    await frame();
+    assert.equal(await photo(0).count(), 0);
+    await pane.getByRole("img", { name: "photo-0.png" }).waitFor();
+  });
   await check("next revision comment", async () => {
     await show("documents");
     await button("notes.txt").click();
