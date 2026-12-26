@@ -1,3 +1,4 @@
+import { refreshSide, sidePollDelay, type History } from "./side-chat.ts";
 import { plain } from "./plain.ts";
 import { ArrowUp, ChevronLeft, Pencil, Square } from "lucide-react";
 import { useEffect, useState, useLayoutEffect, useRef } from "react";
@@ -100,17 +101,6 @@ export function Threads({
   );
 }
 const lost = "Couldn’t load the side chat. Reopen it from Library.";
-type Turn = {
-  id: string;
-  prompt: string;
-  reply?: string;
-  model?: string;
-  selection?: string;
-  anchor: boolean;
-  status: string;
-  // Why it failed. Absent on an older controller.
-  why?: string | null;
-};
 export function SideChat({
   scope,
   bot,
@@ -138,10 +128,11 @@ export function SideChat({
   const [title, rename] = useState(side.name ?? ""),
     [editing, edit] = useState(false);
   const id = side.id,
-    [items, set] = useState<Turn[]>([]),
+    [history, set] = useState<History>({ items: [] }),
     [text, write] = useState(() => readLocal(draftKey).slice(0, 4000)),
     [busy, lock] = useState(false),
     [error, fail] = useState("");
+  const { items } = history;
   const last = items.at(-1),
     running = last && ["queued", "running"].includes(last.status);
   useLayoutEffect(() => {
@@ -160,25 +151,29 @@ export function SideChat({
     return () => document.removeEventListener("visibilitychange", visible);
   }, [scope, id, last]);
   useEffect(() => {
-    if (!id) return;
+    if (!id || busy) return;
+    // SideChat is keyed by workspace, bot and thread. Keep one read in flight
+    // and advance this window's cursor only after a successful response.
     let active = true,
-      going = false,
+      current = history,
       timer: number;
     async function read() {
+      let failed = false;
       try {
-        const result = await api("threads", bot, { op: "read", thread: id });
-        if (active) {
-          set(result.items);
-          fail((old) => (old === lost ? "" : old));
-          going = ["queued", "running"].includes(result.items.at(-1)?.status);
-          if (going) timer = window.setTimeout(read, 500);
-        }
+        const next = await refreshSide(current, (after) =>
+          api("threads", bot, { op: "read", thread: id, after }),
+        );
+        if (!active) return;
+        current = next;
+        set(next);
+        fail((old) => (old === lost ? "" : old));
       } catch {
         if (!active) return;
         fail(lost);
-        // The answer is still on its way, so one lost look isn't the last.
-        if (going) timer = window.setTimeout(read, 2000);
+        failed = true;
       }
+      const delay = sidePollDelay(current, failed);
+      if (delay) timer = window.setTimeout(read, delay);
     }
     void read();
     return () => {

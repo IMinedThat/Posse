@@ -59,13 +59,30 @@ export async function threads(
     return { status: updated.rowCount ? 200 : 409 };
   }
   if (op === "read") {
-    const rows = (
-      await pool.query(
-        `SELECT r.id,r.status,r.prompt,r.model,r.selection,r.id=ANY(t.context_ids) AS anchor,(SELECT value FROM events WHERE run=r.id AND kind='error' ORDER BY seq DESC LIMIT 1) AS why,(SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text') AS reply FROM runs r JOIN side_threads t ON t.conversation=r.conversation AND (r.side_id=t.id OR r.id=ANY(t.context_ids)) WHERE t.id=$1 AND r.conversation=$2 ORDER BY r.created`,
-        [thread, bot],
-      )
-    ).rows;
-    return { status: 200, body: { items: rows } };
+    const { after } = input;
+    if (after != null && !uuid(after)) return { status: 400 };
+    // Include the cursor itself: its answer and status can still change.
+    // Only a turn in this side chat can serve as a cursor, never shared context.
+    const read = async (cursor: string | null) =>
+      (
+        await pool.query(
+          `SELECT r.id,r.status,r.prompt,r.model,r.selection,r.id=ANY(t.context_ids) AS anchor,
+           (SELECT value FROM events WHERE run=r.id AND kind='error' ORDER BY seq DESC LIMIT 1) AS why,
+           (SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text') AS reply
+           FROM runs r JOIN side_threads t ON t.conversation=r.conversation AND (r.side_id=t.id OR r.id=ANY(t.context_ids))
+           WHERE t.id=$1 AND r.conversation=$2 AND ($3::uuid IS NULL OR (r.created,r.id)>=
+             (SELECT created,id FROM runs WHERE id=$3 AND conversation=$2 AND side_id=$1))
+           ORDER BY r.created,r.id`,
+          [thread, bot, cursor],
+        )
+      ).rows;
+    if (after) {
+      const items = await read(after);
+      if (items[0]?.id === after)
+        return { status: 200, body: { items, after } };
+    }
+    // A missing cursor (including a reset) replaces the whole view.
+    return { status: 200, body: { items: await read(null), after: null } };
   }
   if (
     !uuid(id) ||
