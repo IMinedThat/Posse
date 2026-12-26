@@ -418,6 +418,11 @@ export async function handoffs({
   assert.equal(withFile.status, 202);
   await ended(attached);
   assert.ok(!names(plan.asked[0]).includes("pass_to_bot"));
+  // That holds for as long as the file goes along with the chat.
+  got = await heard(want, [give("AI Scout")]);
+  assert.match(got.told[0], /already read things from outside/);
+  assert.equal(got.sent, 0);
+  await db("DELETE FROM uploads WHERE id=$1", [file]);
   // Its words fit another role better, so it is asked to think again.
   got = await heard(want, [give("Ink")]);
   assert.match(got.told[0], /could also be for AI Scout/);

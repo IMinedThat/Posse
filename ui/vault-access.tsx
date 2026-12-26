@@ -64,6 +64,18 @@ function AccessList({ bot }: { bot: string }) {
         window.removeEventListener(news, again);
     };
   }, [bot]);
+  // The vault locks by itself, and then nothing in it stays on screen.
+  useEffect(() => {
+    if (!seen || seen.locked || !Number.isFinite(seen.left)) return;
+    const timer = setTimeout(
+      () => {
+        set(undefined);
+        void load();
+      },
+      Math.max(0, seen.left) + 10,
+    );
+    return () => clearTimeout(timer);
+  }, [seen]);
   return (
     <>
       {!!seen?.entries.length && (

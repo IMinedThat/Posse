@@ -200,7 +200,31 @@ try {
   await route({ do: "part", part: "vault", choice: "usual" });
   assert.ok(await offered());
   assert.equal((await open("access", { bot: "main" })).entries.length, 1);
+  // A question that waits closes with the vault, however that locked.
+  const [vaultTool] = await toolsFromVault(
+    "main",
+    approvals,
+    vaultTurn,
+    "chatgpt",
+  );
+  const waiting = vaultTool.run(
+    {
+      entry: "Synthetic entry name",
+      details: ["username"],
+      why: "Synthetic check",
+    },
+    new AbortController().signal,
+    {
+      asks: async (_, answer) => await answer,
+      sent: async () => assert.fail("sent"),
+    },
+  );
+  waiting.catch(() => {});
+  assert.equal(approvals.pending.size, 1);
   await open("lock");
+  assert.equal(approvals.pending.size, 0);
+  await assert.rejects(waiting, /the vault locked/);
+  assert.equal(vaultTurn.shared, undefined);
 
   const approval = ask(
     "main",

@@ -5,11 +5,18 @@ import {
   answering,
   bounded,
   gathered,
+  goesAhead,
+  keepsOut,
+  keptPrivate,
   labelled,
+  leans,
   mayChoose,
   passedOn,
   room,
   standing,
+  touches,
+  unclear,
+  wanted,
 } from "../controller/teamwork.ts";
 
 const bots = [
@@ -148,4 +155,113 @@ test("every state of a task has one word for the outside", () => {
       "failed",
     ],
   );
+});
+test("an answer like “yes” means the message it answers", () => {
+  for (const text of ["Yes please", "ok, do that", "Sure!", "Sí, por favor"])
+    assert.ok(goesAhead(text), text);
+  for (const text of [
+    "Yesterday I saw a tent",
+    "Okra recipes",
+    "Which tent is best?",
+    "Yes, and " + "x".repeat(120),
+  ])
+    assert.ok(!goesAhead(text), text);
+  for (const text of ["Can AI Scout look into that?", "Compare them for me"])
+    assert.ok(leans(text), text);
+  for (const text of [
+    "Find a hotel that is cheap",
+    "Is it going to rain in Porto?",
+    "Find out which dishwasher under 60 cm is the quietest one.",
+  ])
+    assert.ok(!leans(text), text);
+  const before = "I need a tent for two";
+  assert.equal(wanted("Yes please", before), before + "\nYes please");
+  assert.equal(wanted("Which kettle?", before), "Which kettle?");
+  assert.equal(wanted("Yes please"), "Yes please");
+  // What was private or a password never goes along.
+  for (const kept of ["This is private: my rash", "My password: hunter2"])
+    assert.equal(wanted("Yes please", kept), "Yes please");
+});
+test("private words count for what follows, and only about the same thing", () => {
+  const now = new Date("2026-12-26T12:00:00Z");
+  const at = (text: string, hours = 1) => ({
+    text,
+    created: new Date(+now - hours * 3600000),
+  });
+  for (const text of [
+    "This is private: I have a rash",
+    "Please keep this between us, I may quit",
+    "Don’t tell anyone about my surgery",
+    "Never share this with another bot",
+  ])
+    assert.equal(keptPrivate([at(text)], now).length, 1, text);
+  for (const text of [
+    "Find a private villa in Faro",
+    "Don’t tell me the ending",
+    "What is a confidential informant?",
+  ])
+    assert.deepEqual(keptPrivate([at(text)], now), [], text);
+  assert.deepEqual(keptPrivate([at("This is private: x", 30)], now), []);
+  const hidden = ["This is private: research my rash"];
+  assert.ok(touches("Research creams for a rash", hidden));
+  assert.ok(!touches("Research the quietest kettle", hidden));
+});
+test("a bot can be named to keep it out", () => {
+  for (const text of [
+    "Don’t ask Scout",
+    "Do it without asking AI Scout",
+    "don't pass this to Scout, please",
+  ])
+    assert.ok(keepsOut(text, "AI Scout"), text);
+  for (const text of [
+    "Ask Scout, but don’t share my address",
+    "Don’t worry, Scout can do it",
+    "Don’t ask Scouting",
+  ])
+    assert.ok(!keepsOut(text, "AI Scout"), text);
+  // “Why don’t you ask Ink?” wants Ink.
+  assert.ok(!keepsOut("Why don’t you ask Ink?", "Ink"));
+  // A name is never a pattern.
+  assert.ok(!keepsOut("Don’t ask anyone", ".*"));
+  assert.ok(keepsOut("Don’t ask C++ (old)", "C++ (old)"));
+});
+test("a task has to make sense without the chat", () => {
+  for (const text of ["Research that", "Look into it please.", "Compare those"])
+    assert.ok(unclear(text), text);
+  for (const text of [
+    "Research tents for two people",
+    "Compare it with the Fern 45",
+    "Summarize this: tents are light",
+  ])
+    assert.ok(!unclear(text), text);
+});
+test("roles in everyday fields count, and small words don’t", () => {
+  const members = [
+    { id: "t", name: "Nomad", role_label: "Travel plans" },
+    { id: "r", name: "Scout", role_label: "Research" },
+    { id: "f", name: "Basil", role_label: "Everything about food with you" },
+  ];
+  const pick = (task: string, bot: string) => specialist(task, bot, members);
+  assert.deepEqual(pick("Find flights to Oslo in May", "t"), { how: "clear" });
+  assert.deepEqual(pick("Find flights to Oslo in May", "r"), {
+    how: "unsure",
+    with: ["Nomad"],
+  });
+  // “about” and “with” are in every task.
+  assert.deepEqual(pick("Tell me everything about tents with poles", "r"), {
+    how: "clear",
+  });
+  assert.deepEqual(pick("A dinner for six", "f"), { how: "clear" });
+});
+test("what comes back knows what was said around the request", () => {
+  const parts = [{ bot: "Scout", task: "Compare tents", reply: "Fern" }];
+  const prompt = gathered("chatgpt", "Yes please", parts, {
+    before: [{ person: "A tent under 300 euros", you: "Ask Scout?" }],
+    since: ["Make it 200"],
+  });
+  const data = JSON.parse(/\n(\{.*\})$/s.exec(prompt)![1]);
+  assert.deepEqual(Object.keys(data), ["before", "request", "since", "work"]);
+  assert.match(prompt, /it isn’t done yet/);
+  const alone = gathered("chatgpt", "Which tent?", parts);
+  assert.doesNotMatch(alone, /“before”|“since”/);
 });

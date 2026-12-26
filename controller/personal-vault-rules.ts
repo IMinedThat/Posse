@@ -65,6 +65,8 @@ export const isKind = (x: unknown): x is Kind =>
   typeof x === "string" && Object.hasOwn(kinds, x);
 export const bearer = "Authorization";
 export const titleMax = 80;
+// How a backup file begins, whatever it is called.
+export const backupStarts = '{"posse-vault-backup":';
 // What the page can offer next: the passphrase once more, the second copy of a
 // damaged file, or a new vault beside one that can’t be opened.
 export type Next = "confirm" | "copy";

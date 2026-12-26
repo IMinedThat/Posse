@@ -275,6 +275,112 @@ async function sheets(browser) {
   await page.context().close();
 }
 
+// Every way a connection can need the person, with what helps right there. The
+// address and the bots of an account stay in sight.
+async function troubles(browser, options, name) {
+  const plain = (id, label, more) =>
+    account(id, label, { app: "googlecalendar", ...more });
+  const apps = {
+    ...connected,
+    accounts: [
+      plain("less", "Less", { denied: ["GOOGLECALENDAR_CREATE_EVENT"] }),
+      plain("busy", "Busy", {
+        denied: ["GOOGLECALENDAR_CREATE_EVENT"],
+        signing: true,
+      }),
+      plain("never", "Never", { active: false, stopped: true }),
+      plain("over", "Over", { active: false, lapsed: true, stopped: true }),
+      plain("fine", "Fine"),
+    ],
+    grants: [grant("asks", "ask", "less"), grant("scout", "read", "over")],
+  };
+  const { page, dialog } = await open(
+    browser,
+    apps,
+    "Google Calendar",
+    options,
+  );
+  const card = (legend) =>
+    dialog.locator("fieldset", {
+      has: page.locator("legend", { hasText: legend }),
+    });
+  const says = async (part) => clean(await part.innerText());
+  const button = (part, name) =>
+    part.getByRole("button", { name, exact: true });
+  await dialog
+    .getByText(/Posse can’t delete events, invite or notify guests/)
+    .waitFor();
+  const less = card("Less · Missing a permission");
+  assert.match(
+    await says(less.getByRole("alert")),
+    /^Google Calendar didn’t allow: Add event without guests\. Sign in again.*What works now keeps working/,
+  );
+  // Access stays where it was, because the rest still works.
+  assert.equal(await less.getByLabel(/^Access for/).count(), 1);
+  const busy = card("Busy · Connected, new sign-in in your browser");
+  await button(busy, "Open a new sign-in page").waitFor();
+  const never = card("Never · Sign-in not finished");
+  assert.match(await says(never), /cancelled, refused or ran out of time/);
+  await button(never, "Start sign-in again").waitFor();
+  const over = card("Over · Needs a new sign-in");
+  assert.match(await says(over), /cancelled.*Scout keeps its access/);
+  await button(over, "Sign in again").waitFor();
+  const fine = card("Fine · Connected");
+  assert.equal(await button(fine, "Sign in again").count(), 0);
+  await fits(dialog, name);
+  await shot(dialog, name);
+  // Checking says what it found, and what it can't know.
+  await page.evaluate(() => {
+    window.mock.app = (body) => ({
+      ...window.mock.apps,
+      ...(body.op === "check" && { checked: body.id }),
+    });
+  });
+  await button(fine, "Check connection").click();
+  await fine
+    .getByText(/this sign-in works\. Whether Google Calendar allows each/)
+    .waitFor();
+  await button(less, "Sign in again").click();
+  await page.waitForFunction(() =>
+    window.mock.calls.some((c) => c.body.op === "renew"),
+  );
+  assert.equal(
+    await page.evaluate(
+      () => window.mock.calls.find((c) => c.body.op === "renew").body.id,
+    ),
+    "less",
+  );
+  assert.deepEqual(page.problems, []);
+  await page.context().close();
+}
+// Composio itself turned Posse away. Nothing has to be disconnected first, and
+// only the same kind of sign-in is offered.
+async function expired(browser, personal, name) {
+  const { page, dialog } = await open(
+    browser,
+    { ...connected, expired: true, personal },
+    "Gmail",
+    { dark: !personal },
+  );
+  const part = dialog.locator("fieldset", {
+    has: page.locator("legend", { hasText: "Composio needs a new sign-in" }),
+  });
+  assert.match(
+    clean(await part.getByRole("alert").innerText()),
+    /no connected app works\..*Your accounts, and what each bot may do, stay/,
+  );
+  const signIn = part.getByRole("button", { name: "Sign in with Composio" });
+  assert.equal(await signIn.count(), personal ? 1 : 0);
+  assert.equal(await part.getByPlaceholder("ak_…").count(), personal ? 0 : 1);
+  if (!personal) assert.ok(await part.getByPlaceholder("ak_…").isVisible());
+  // The accounts are still there.
+  await dialog.locator("legend", { hasText: "Work · Connected" }).waitFor();
+  await fits(dialog, name);
+  await shot(dialog, name);
+  assert.deepEqual(page.problems, []);
+  await page.context().close();
+}
+
 const browser = await chromium.launch();
 try {
   await Promise.all([
@@ -284,9 +390,17 @@ try {
     setup(browser, { dark: false }, "setup-light"),
     setup(browser, { width: 390, height: 760, still: true }, "setup-narrow"),
     sheets(browser),
+    troubles(browser, { dark: true }, "troubles-dark"),
+    troubles(
+      browser,
+      { width: 390, height: 760, still: true, dark: false },
+      "troubles-narrow",
+    ),
+    expired(browser, "Test", "expired-personal"),
+    expired(browser, undefined, "expired-key"),
   ]);
   console.log(
-    "Addresses, what each bot can do, permission values and terms passed, wide and narrow, light and dark",
+    "Addresses, what each bot can do, permission values, terms, and connections that need the person passed, wide and narrow, light and dark",
   );
 } finally {
   await browser.close();

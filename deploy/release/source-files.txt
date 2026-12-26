@@ -15,6 +15,8 @@ controller/actions.ts
 controller/adopt.ts
 controller/app-actions.ts
 controller/app-catalog.ts
+controller/app-doubts.ts
+controller/app-results.ts
 controller/asking.ts
 controller/attachments.ts
 controller/auto-model.ts
@@ -149,6 +151,7 @@ controller/migrations/064.sql
 controller/migrations/066.sql
 controller/migrations/070.sql
 controller/migrations/074.sql
+controller/migrations/075.sql
 controller/model.py
 controller/models.ts
 controller/native.ts
@@ -255,6 +258,7 @@ deploy/mac/verify-payload.mjs
 deploy/maintain.sh
 deploy/model.sh
 deploy/offline.yaml
+deploy/owner-https.mjs
 deploy/package-mac.sh
 deploy/personal-ai-update.service
 deploy/personal-ai-update.timer
@@ -289,6 +293,7 @@ deploy/release/scope.py
 deploy/release/sign-feed.mjs
 deploy/release/source-files.txt
 deploy/release/source.sh
+deploy/remote-setup.md
 deploy/restore.sql
 deploy/screens.sh
 deploy/screens.yaml
@@ -302,9 +307,12 @@ lab/accounts.test.ts
 lab/action-outcomes.test.ts
 lab/actions.test.ts
 lab/adapter.ts
+lab/agents.mjs
 lab/alerts.test.ts
 lab/anywhere.mjs
+lab/app-results.test.ts
 lab/app-schemas.json
+lab/app-world.mjs
 lab/architecture.ts
 lab/assistant.mjs
 lab/attention.mjs
@@ -329,6 +337,7 @@ lab/check-beta.sh
 lab/check-linux-lock.py
 lab/choice.mjs
 lab/claude.test.ts
+lab/clean-install.mjs
 lab/clients.mjs
 lab/compose.mjs
 lab/computer-care.mjs
@@ -337,6 +346,7 @@ lab/computer-window.mjs
 lab/computers.mjs
 lab/connected-apps.test.ts
 lab/connector-logos.test.ts
+lab/connector-workflows.mjs
 lab/connectors.ts
 lab/context.test.ts
 lab/contracts.test.ts
@@ -380,6 +390,8 @@ lab/formatted.test.ts
 lab/fresh-display.mjs
 lab/google-read.test.ts
 lab/grafana.mjs
+lab/growing-reply.mjs
+lab/growing.test.ts
 lab/handoffs.mjs
 lab/handoffs.test.ts
 lab/helping.test.ts
@@ -434,8 +446,10 @@ lab/official.test.ts
 lab/offline.mjs
 lab/offline.sh
 lab/on-device.swift
+lab/onboarding.mjs
 lab/outbox.test.ts
 lab/outcomes.mjs
+lab/own-ports.mjs
 lab/owner-login.test.ts
 lab/package-audit.mjs
 lab/perf-mac.mjs
@@ -478,6 +492,7 @@ lab/relay.test.ts
 lab/release.test.ts
 lab/relevance.test.ts
 lab/reliability.mjs
+lab/remote-setup.mjs
 lab/remote.test.ts
 lab/reopen.test.ts
 lab/repeat.test.ts
@@ -530,6 +545,7 @@ lab/voice.test.ts
 lab/walkthrough.mjs
 lab/webkit-shots.swift
 lab/webkit.swift
+lab/welcome.test.ts
 lab/workspace.mjs
 mobile/expo/App.tsx
 mobile/expo/app.json
@@ -611,6 +627,7 @@ ui/find.ts
 ui/folder.tsx
 ui/followups.tsx
 ui/formatted.tsx
+ui/growing.ts
 ui/handoffs.ts
 ui/integrations.tsx
 ui/intent.ts
@@ -674,6 +691,9 @@ ui/reading.ts
 ui/receipts.tsx
 ui/region.tsx
 ui/rehearsal.tsx
+ui/remote-login.tsx
+ui/remote-setup.css
+ui/remote-setup.tsx
 ui/reopen.ts
 ui/repeat.ts
 ui/rooms.tsx
@@ -718,6 +738,9 @@ ui/voice-grid.css
 ui/voice-languages.ts
 ui/voice-picker.tsx
 ui/voice.ts
+ui/welcome-provider.tsx
+ui/welcome-steps.ts
+ui/welcome.css
 ui/welcome.tsx
 ui/window.css
 ui/workflows.css

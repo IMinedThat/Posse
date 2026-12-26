@@ -532,7 +532,7 @@ const smooth = {
     { chat: 1 },
     "(i) => { wheel(); pane.scrollTop -= 80; return i < 60 || pane.scrollTop > 0 }",
   ],
-  "scroll up, busy": [
+  "scroll up while busy": [
     { chat: 1, faces: 12 },
     "(i) => { wheel(); pane.scrollTop -= 80; return i < 60 || pane.scrollTop > 0 }",
   ],
@@ -558,7 +558,45 @@ async function evenly() {
     }
     await rest();
   }
-  if (some && !some.includes("opening")) return { frames: result };
+  // From a key until everything that follows from it in the page is done, and
+  // how many of 120 keys took longer than one frame.
+  const typing = {};
+  for (const [what, scene] of Object.entries({
+    typing: { chat: 1 },
+    "typing while busy": {
+      chat: 1,
+      faces: 12,
+      stream: 20_000,
+      elsewhere: true,
+    },
+  })) {
+    if (some && !some.includes(what)) continue;
+    await prepare(scene);
+    typing[what] = await view.js(`
+      const box = document.querySelector(".composer textarea");
+      const put = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
+      const words = "Some ordinary words for a bot to read. ";
+      const took = [];
+      box.focus();
+      for (let i = 0; i < 120; i++) {
+        await new Promise((ok) => setTimeout(ok, 35));
+        const at = performance.now();
+        put.call(box, box.value + words[i % words.length]);
+        box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText" }));
+        // Whatever the change asks of the layout is part of it.
+        box.getBoundingClientRect();
+        took.push(performance.now() - at);
+      }
+      const typed = box.value.length;
+      const s = took.toSorted((a, b) => a - b);
+      put.call(box, "");
+      box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      if (typed !== 120) throw Error("Typed " + typed);
+      // WebKit's clock counts whole milliseconds, so only the mean says more.
+      return { mean: Math.round(took.reduce((a, b) => a + b) / 1.2) / 100, median: s[60], p95: s[114], worst: s[119], slow: s.filter((x) => x > 17).length };`);
+    await rest();
+  }
+  if (some && !some.includes("opening")) return { frames: result, typing };
   // From the press until the other chat has been drawn.
   await prepare({});
   const visit = async (i) =>
@@ -584,6 +622,7 @@ async function evenly() {
   }
   return {
     frames: result,
+    typing,
     opening: {
       "long chat, first time": round(first),
       "long chat again": round(middle(long)),
@@ -684,6 +723,8 @@ else {
       range: r.total.range.join("–"),
       page: r.page?.cpu,
       drawing: r.drawing?.cpu,
+      // Steadier than time while other work runs on this Mac.
+      "page Minstr/s": r.page?.minstr,
       controller: r.controller?.cpu,
       database: r.database?.cpu,
       "wakeups/s": r.total.interrupts,
@@ -696,8 +737,14 @@ else {
   console.log(`Middle of ${times} × ${seconds} s. 100% is one core.`);
   console.table(table);
   if (results.frames) {
-    console.log("Milliseconds between frames");
-    console.table(results.frames);
+    if (Object.keys(results.frames).length) {
+      console.log("Milliseconds between frames");
+      console.table(results.frames);
+    }
+    if (Object.keys(results.typing).length) {
+      console.log("Milliseconds for one key");
+      console.table(results.typing);
+    }
     if (results.opening) console.table({ "ms to open": results.opening });
   }
 }

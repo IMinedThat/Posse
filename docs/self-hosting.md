@@ -62,6 +62,8 @@ To detach, stop the workspace, remove only the marker `.lab/linux/screens`, disa
 
 ## Another trusted device
 
+For the Mac setup option **Another computer or server**, follow [the private HTTPS guide](../deploy/remote-setup.md). This opens the whole Linux workspace in a separate browser tab.
+
 For mobile file approvals and optional push, use the [private companion proxy](mobile.md#private-phone-access). For a separate viewer target, see [second Linux screen](milestones-23-25.md#second-linux-screen).
 
 Use an existing private SSH connection. Verify the server host key. On the second device keep this tunnel open. Replace the login and host with your own.

@@ -234,8 +234,9 @@ export async function automate(
       if ((await c.query(`SELECT 1 WHERE ${remainingTasks}=0`, [bot])).rowCount)
         return { status: 429 };
       const child = randomUUID();
+      // A bot does one thing at a time.
       if ((await enqueue(c, child, text.trim(), target)) !== 202)
-        return conflict;
+        return { status: 409, body: { reason: "busy" satisfies Refusal } };
       await c.query("UPDATE runs SET restricted=true WHERE id=$1", [child]);
       await c.query(
         "INSERT INTO delegation_usage(source,used) VALUES($1,1) ON CONFLICT(source,day) DO UPDATE SET used=delegation_usage.used+1",
@@ -283,7 +284,7 @@ export async function automate(
 }
 // Whether this must not go out: it already did, the reply that wants it is over,
 // or the bot has used up what it may start by itself. The chats are locked.
-export type Refusal = "stopped" | "twice" | "chosen" | "today";
+export type Refusal = "stopped" | "twice" | "chosen" | "today" | "busy";
 async function twice(
   c: PoolClient,
   source: string,

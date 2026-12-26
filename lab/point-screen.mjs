@@ -350,14 +350,17 @@ const checks = {
     await layer.mouse.click(1080, 230);
     await mac.gone();
     assert.equal(mac.took(), 1);
-    assert.deepEqual(
-      await layer.evaluate(() => 0).catch(() => "closed"),
-      "closed",
-    );
+    // Its page goes too. The stand-in closes it a moment after saying so.
+    if (!layer.isClosed()) await layer.waitForEvent("close");
     const chip = mac.main.locator(".point-chip");
     await chip.waitFor();
     assert.match(await chip.innerText(), /^Dentist\s*Calendar/);
-    await chip.locator("summary img").waitFor();
+    // The picture itself is on it, and the icon of its app.
+    assert.equal(await chip.locator("summary img").count(), 2);
+    assert.equal(
+      await chip.locator(".point-look").evaluate((i) => i.naturalWidth),
+      event.w * 2,
+    );
     const got = await mac.main.evaluate(() => window.got);
     assert.equal(got.name, "Dentist in Calendar.png");
     // The event at the full sharpness of the screen, and nothing around it.
@@ -410,6 +413,12 @@ const checks = {
     await chip.getByText("Your bot gets this name and this picture.").waitFor();
     await mac.main.getByRole("button", { name: "Remove Dentist" }).click();
     await chip.waitFor({ state: "detached" });
+    // The keys go back to the message and not nowhere.
+    assert.ok(
+      await mac.main.evaluate(() =>
+        document.activeElement.matches(".composer textarea"),
+      ),
+    );
     assert.notEqual(
       await composer(mac).getAttribute("placeholder"),
       "Add a message, or hit send",
@@ -478,7 +487,13 @@ const checks = {
     await layer.getByRole("button", { name: "Allow in macOS" }).click();
     await layer.getByText("Turn on Posse under Accessibility first.").waitFor();
     assert.ok(mac.askedExact && mac.calls.includes("point_room:bar"));
+    // Coming back without it says what still works.
+    await layer.getByRole("button", { name: "Point", exact: true }).click();
+    await layer.getByText("macOS hasn’t turned it on").waitFor();
+    await layer.getByRole("button", { name: "Outline single items" }).click();
+    await layer.getByRole("button", { name: "Allow in macOS" }).click();
     mac.exact = true;
+    await layer.getByText("That’s on. Point at something.").waitFor();
     await layer.getByRole("button", { name: "Point", exact: true }).click();
     await layer.locator(".point-pick[data-up]").waitFor();
     await layer.mouse.move(1081, 231);
@@ -520,6 +535,133 @@ const checks = {
     await mac.main.waitForFunction(() =>
       document.activeElement.matches(".composer textarea"),
     );
+    assert.deepEqual(await mac.sent(), []);
+  },
+  async "a drag says what it takes, also at the edge"() {
+    const mac = await start({ ask: false });
+    await mac.press();
+    const layer = await mac.up();
+    await layer.mouse.move(1130, 20);
+    await layer.mouse.down();
+    await layer.mouse.move(1279, 300, { steps: 4 });
+    const words = layer.locator(".point-hit b");
+    assert.equal(await words.innerText(), "Only this part · Let go to add");
+    const { x, y, width } = await words.boundingBox();
+    assert.ok(x >= 0 && y >= 0 && x + width <= 1280, `${x} ${y} ${width}`);
+    await mac.shot("pick-drag");
+    // Past the edge it still ends where the screen does.
+    await layer.mouse.move(1600, 300);
+    await layer.mouse.up();
+    await mac.gone();
+    await mac.main.locator(".point-chip").waitFor();
+    const got = await mac.main.evaluate(() => window.got);
+    assert.deepEqual(got.size, [150, 280]);
+  },
+  // Another display, or this one at another size: what was outlined there is
+  // not what is here.
+  async "the screen changes while pointing"() {
+    const mac = await start({ ask: false });
+    await mac.press();
+    const layer = await mac.up();
+    const edges = { top: 32, right: 0, bottom: 0, left: 0 };
+    await say(layer, { kind: "edges", edges });
+    await layer.mouse.move(1080, 230);
+    await layer.locator(".point-tag", { hasText: "Dentist" }).waitFor();
+    // Two displays of the same size.
+    await say(layer, { kind: "edges", edges: { ...edges, top: 0 } });
+    await layer.locator(".point-hit").waitFor({ state: "detached" });
+    // An answer about the old one comes too late.
+    mac.slow = 300;
+    await layer.mouse.move(1081, 231);
+    await layer.waitForTimeout(60);
+    await say(layer, { kind: "edges", edges });
+    await layer.waitForTimeout(450);
+    assert.equal(await layer.locator(".point-hit").count(), 0);
+    // In the middle of taking one, nothing is added.
+    await layer.mouse.click(1080, 230);
+    await layer.setViewportSize({ width: 1000, height: 700 });
+    await layer.getByText("The screen changed. Point again.").waitFor();
+    await layer.waitForTimeout(500);
+    assert.ok(mac.layer && !mac.took());
+    assert.equal(await mac.main.locator(".point-chip").count(), 0);
+    // Asking on a still picture starts over as well, and keeps the words.
+    mac.slow = 0;
+    await layer.setViewportSize({ width: 1280, height: 800 });
+    await layer.getByRole("button", { name: "Ask here" }).click();
+    await layer.mouse.click(400, 170);
+    await ready(layer);
+    await layer.keyboard.type("who was");
+    await layer.setViewportSize({ width: 1000, height: 700 });
+    await layer.getByText("The screen changed. Point again.").waitFor();
+    assert.equal(await layer.locator(".point-stage img").count(), 0);
+    assert.equal(
+      await layer.getByLabel("Question for Sol").inputValue(),
+      "who was",
+    );
+    assert.deepEqual(await mac.sent(), []);
+    assert.deepEqual(layer.problems, []);
+  },
+  async "typed words go along with what was picked"() {
+    const mac = await start();
+    await mac.press();
+    const layer = await mac.up();
+    await layer.keyboard.type("move this");
+    const add = layer.getByRole("button", { name: "Add to message" });
+    await add.click();
+    // Back and forth keeps them too.
+    await layer.getByRole("button", { name: "Ask here" }).click();
+    assert.equal(
+      await layer.getByLabel("Question for Sol").inputValue(),
+      "move this",
+    );
+    await add.click();
+    await layer.mouse.click(1080, 230);
+    await mac.gone();
+    await mac.main.locator(".point-chip").waitFor();
+    assert.equal(
+      await composer(mac).inputValue(),
+      "Half a thought\n\nmove this",
+    );
+    assert.deepEqual(await mac.sent(), []);
+    // It arrives with a short move, and without one for whoever asked for that.
+    const motion = () =>
+      mac.main
+        .locator(".point-chip")
+        .evaluate((chip) => getComputedStyle(chip).animationName);
+    await mac.main.emulateMedia({ reducedMotion: "no-preference" });
+    assert.equal(await motion(), "land");
+    await mac.main.emulateMedia({ reducedMotion: "reduce" });
+    assert.equal(await motion(), "none");
+    // They are in the message now, and not there a second time.
+    await mac.press();
+    const again = await mac.up();
+    assert.equal(await again.getByLabel("Question for Sol").inputValue(), "");
+  },
+  async "macOS takes the permission away"() {
+    const mac = await start({ ask: false });
+    await mac.press();
+    let layer = await mac.up();
+    mac.broken = true;
+    await layer.mouse.click(1080, 230);
+    await layer.getByRole("button", { name: "See what to do" }).click();
+    for (let i = 0; i < 60 && mac.layer; i++) await mac.main.waitForTimeout(30);
+    const main = mac.main;
+    await main.getByText("Your message is still here").waitFor();
+    if (shots) await main.screenshot({ path: shots + "/screen-refused.png" });
+    // Coming back from the settings while it is still off says so.
+    mac.allowed = false;
+    await main.getByRole("button", { name: "Open System Settings" }).click();
+    assert.equal(mac.calls.at(-1), "point_settings");
+    await main.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await main.getByText("macOS still says no.").waitFor();
+    mac.allowed = true;
+    mac.broken = false;
+    await main.getByRole("button", { name: "Try again" }).click();
+    layer = await mac.up();
+    await layer.mouse.click(1080, 230);
+    await mac.gone();
+    await main.locator(".point-chip").waitFor();
+    assert.equal(await composer(mac).inputValue(), "Half a thought");
     assert.deepEqual(await mac.sent(), []);
   },
   // The question comes up whole beside whatever was pressed, also at the edges.

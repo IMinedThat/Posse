@@ -11,6 +11,7 @@ import {
   introduction,
   mailNote,
   namedSites,
+  pastWithFiles,
   typedOut,
 } from "../controller/briefing.ts";
 import { serve } from "../controller/relay.ts";
@@ -152,6 +153,21 @@ test("a reply gets as much of the chat as fits", () => {
   assert.equal(some.at(-1)!.prompt, "p0", "the newest comes last");
   const [only] = fitting([{ prompt: "a", reply: "b".repeat(5000) }], 900);
   assert.ok(only.reply.length <= 600);
+  // One long answer is shortened. It used to hide itself and all before it.
+  const guide = [
+    { prompt: "Thanks", reply: "Sure" },
+    { prompt: "Write a guide", reply: "START " + "g".repeat(9000) },
+    { prompt: "Hi", reply: "Hello" },
+  ];
+  const cut = pastWithFiles(guide, () => [], true, 6000);
+  assert.deepEqual(
+    cut.past.map((x) => x.prompt),
+    ["Write a guide", "Thanks"],
+  );
+  assert.match(cut.past[0].reply, /^START g+…$/);
+  assert.ok(cut.past.reduce((n, x) => n + x.reply.length, 0) <= 6000);
+  assert.equal(cut.shortened, true);
+  assert.equal(pastWithFiles(guide, () => [], true, 20000).shortened, false);
   const files = [
     { name: "a.txt", body: "x".repeat(50), picture: false },
     { name: "b.txt", body: "y".repeat(50), picture: false },
@@ -205,6 +221,34 @@ test("a bot hears only what applies to it", () => {
   assert.match(local, /say Qwen 2\.5 in the Posse app/);
   assert.ok(!local.includes("Anthropic"));
   assert.ok(!local.includes("search the web"));
+});
+test("a bot acts, doesn’t ask twice, and knows the person when work comes back", () => {
+  const base = {
+    auth: "claude",
+    model: "claude-opus-5-6",
+    identity: { name: "Chief", instructions: "", memory: "Likes tea." },
+    web: true,
+    library: false,
+    restricted: false,
+    side: false,
+    facts: "Is allergic to nuts.",
+    tools: ["earlier_in_this_chat"],
+  };
+  const chat = introduction(base);
+  assert.match(chat, /do it right away/);
+  assert.match(chat, /Never ask again for something they already told you/);
+  assert.match(chat, /look with earlier_in_this_chat/);
+  // Nobody is there to ask when a schedule runs.
+  assert.doesNotMatch(
+    introduction({ ...base, scheduled: "This is your own schedule." }),
+    /one question at a time/,
+  );
+  const other = introduction({ ...base, restricted: true });
+  assert.doesNotMatch(other, /tea|nuts|right away/);
+  const back = introduction({ ...base, restricted: true, returned: true });
+  assert.match(back, /Likes tea/);
+  assert.match(back, /allergic to nuts/);
+  assert.doesNotMatch(back, /propose_schedule|right away/);
 });
 test("every bot shows every email on its card", () => {
   const base = {

@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { useEscape } from "./escape.ts";
 import { beside, goes, type Edges, type Place } from "./point-place.ts";
-import type { Room } from "./point-mac.ts";
+import { refusal, type Room } from "./point-mac.ts";
 import {
   PointReply,
   progress,
@@ -136,6 +136,7 @@ export function PointPicture({
   words: outside,
   pick: back,
   other,
+  refused,
 }: PointChatProps & {
   screen?: Screen;
   // What the menu bar and the Dock take of the screen.
@@ -145,6 +146,8 @@ export function PointPicture({
   // Picks something for the message instead.
   pick?: () => void;
   other?: () => void;
+  // Shows what to do when macOS gives no picture.
+  refused?: () => void;
 }) {
   const [source, show] = useState("");
   const [origin, from] = useState<Origin>("computer");
@@ -315,6 +318,7 @@ export function PointPicture({
       ]);
       if (!alive.current || taking.current !== mine) return;
       from("screen");
+      size(innerWidth + "x" + innerHeight);
       load(false);
       keepOut(secret);
       show(next);
@@ -333,6 +337,26 @@ export function PointPicture({
     replace("");
     void screen!.room(room).catch(() => {});
   }
+  // A still only fits the screen it was taken of. When that one is unplugged or
+  // changes its size, the mark would lie over something else.
+  const [sized, size] = useState("");
+  const moved = useRef(() => {});
+  moved.current = () => {
+    if (!source || sending || sized === innerWidth + "x" + innerHeight) return;
+    voice.cancel();
+    thaw();
+    fail("The screen changed. Point again.");
+  };
+  useEffect(() => {
+    if (!screen) return;
+    const changed = () => moved.current();
+    window.addEventListener("resize", changed);
+    return () => window.removeEventListener("resize", changed);
+  }, []);
+  // One that changed while the question was on its way is looked at after that.
+  useEffect(() => {
+    if (screen && !sending) moved.current();
+  }, [sending]);
   function unmark() {
     if (screen) thaw();
     setMark(undefined);
@@ -1019,6 +1043,13 @@ export function PointPicture({
             <small role="status">{blocked}</small>
           )}
           {error && <small role="alert">{error}</small>}
+          {refused && refusal(error) && (
+            <div className="point-more">
+              <button type="button" onClick={refused}>
+                See what to do
+              </button>
+            </div>
+          )}
           {screen && consent}
         </form>
       </div>

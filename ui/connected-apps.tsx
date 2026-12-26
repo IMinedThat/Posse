@@ -203,6 +203,55 @@ export function AppAccess({
     </>
   );
 }
+// Whether only the person can get an account going again, and what a list says.
+export const troubled = (a: AppAccount) =>
+  a.lapsed
+    ? "Needs a new sign-in"
+    : a.active && a.denied
+      ? "Missing a permission"
+      : "";
+// What Posse is sure of about one account, and what helps.
+function Standing({
+  account,
+  app,
+  keeps,
+}: {
+  account: AppAccount;
+  app: App;
+  // The bots that get their access back.
+  keeps?: string;
+}) {
+  const { active, denied, lapsed, stopped } = account;
+  const ended =
+    stopped &&
+    "The last sign-in was cancelled, refused or ran out of time, so it changed nothing. ";
+  if (active && denied) {
+    const names = [...app.actions, ...(app.owner ? [app.owner] : [])]
+      .filter((t) => denied.includes(t.slug))
+      .map((t) => t.title);
+    return (
+      <small role="alert">
+        {ended}
+        {app.name} didn’t allow: {names.join(", ") || "an action"}. Sign in
+        again with the same account and allow everything it asks for. What works
+        now keeps working until then.
+      </small>
+    );
+  }
+  if (active) return ended ? <small role="status">{ended}</small> : null;
+  return (
+    <small>
+      {ended}
+      {lapsed
+        ? `${app.name} ended this sign-in. Use the same account again${
+            keeps ? " and " + keeps + " keeps its access." : "."
+          }`
+        : ended
+          ? "Start again when you’re ready."
+          : "Nothing is connected yet. Start again when you’re ready."}
+    </small>
+  );
+}
 // The address comes from the service. The name beside it is whatever the person
 // typed, so it says nothing about whose mailbox this is.
 export type Shown = AppAccount & { address?: string };
@@ -276,6 +325,8 @@ export function ConnectedApps({
   const [issue, fail] = useState("");
   // Where to sign in, for when the browser didn't open by itself.
   const [page, show] = useState<{ id: string; url: string; opened: boolean }>();
+  // The account somebody just asked Composio about.
+  const [checked, checkedOne] = useState("");
   const [confirm, ask] = useState("");
   useEscape(!!confirm, () => ask(""));
   const [bot, pick] = useState(initial);
@@ -284,9 +335,11 @@ export function ConnectedApps({
     wait(true);
     fail("");
     ask("");
+    checkedOne("");
     try {
       const result = await appRequest(owner, op, data);
       set(result);
+      checkedOne(result.checked ?? "");
       offer(
         op === "available"
           ? { app: selected, items: result.choices }
@@ -347,7 +400,7 @@ export function ConnectedApps({
     state?.accounts.filter((a) => a.active && a.app === id).length ?? 0;
   const ready = state?.accounts.filter((a) => a.active).length ?? 0;
   const lapsed = (id: string) =>
-    !!state?.accounts.some((a) => a.lapsed && a.app === id);
+    !!state?.accounts.some((a) => a.app === id && troubled(a));
   // Rules live in their own list, and only this one fact is shown elsewhere.
   const refresh = () =>
     void appRequest(initial, "state").then(set, () => undefined);
@@ -385,7 +438,7 @@ export function ConnectedApps({
       .includes(search.trim().toLowerCase()),
   );
   const rows = [
-    ["Needs a new sign-in", found.filter((item) => lapsed(item.id))] as const,
+    ["Needs you", found.filter((item) => lapsed(item.id))] as const,
     [
       "Connected",
       found.filter((item) => count(item.id) && !lapsed(item.id)),
@@ -430,6 +483,12 @@ export function ConnectedApps({
           <br />
           <b>Changes:</b>{" "}
           {writes ? listing(app, true) : "None. Posse only reads here."}
+          {app.cannot && (
+            <>
+              <br />
+              <b>Not here:</b> Posse can’t {app.cannot}.
+            </>
+          )}
         </p>
       )}
       {/* Also without a mailbox, so there is always a way back. */}
@@ -469,9 +528,22 @@ export function ConnectedApps({
       {!state && !busy && (
         <button onClick={() => void run("state")}>Retry</button>
       )}
-      {state && !state.configured && (
+      {state && (!state.configured || state.expired) && (
         <fieldset className="grant-picker">
-          <legend>Connect your Composio account</legend>
+          <legend>
+            {state.expired
+              ? "Composio needs a new sign-in"
+              : "Connect your Composio account"}
+          </legend>
+          {state.expired && (
+            <small role="alert">
+              Composio no longer accepts the{" "}
+              {state.personal ? "sign-in" : "project key"} Posse has, so no
+              connected app works. Use the same{" "}
+              {state.personal ? "Composio account" : "project"} again. Your
+              accounts, and what each bot may do, stay as they are.
+            </small>
+          )}
           {login ? (
             <>
               {login.organizations ? (
@@ -530,60 +602,75 @@ export function ConnectedApps({
             </>
           ) : (
             <>
-              <Facts
-                rows={[
-                  ["Account", "Your own Composio For You account."],
-                  [
-                    "Reach",
-                    "Browser approval gives Posse a personal key that can reach all your Composio projects.",
-                  ],
-                  ["Where", "Only use this on your own device."],
-                ]}
-              />
-              <button
-                className="white"
-                disabled={busy}
-                onClick={() => void run("signin")}
-              >
-                Sign in with Composio
-              </button>
-              <details>
-                <summary>Use a project key instead</summary>
-                <div className="grant-picker">
-                  <small>
-                    For narrower access, create a Composio Platform project key
-                    with only these permissions.
-                  </small>
+              {/* A project key is renewed with a key, and an account with a
+                  sign-in. Anything else is another place. */}
+              {(!state.expired || state.personal) && (
+                <>
                   <Facts
                     rows={[
-                      ["Connected accounts", "Read only"],
-                      ["Session management", "Write only"],
-                      ["Session tool execution", "Write only"],
-                      ["Everything else", "Off"],
+                      ["Account", "Your own Composio For You account."],
+                      [
+                        "Reach",
+                        "Browser approval gives Posse a personal key that can reach all your Composio projects.",
+                      ],
+                      ["Where", "Only use this on your own device."],
                     ]}
                   />
-                  <button onClick={() => void run("dashboard")} disabled={busy}>
-                    Open Composio dashboard
-                  </button>
-                  <label>
-                    Project key
-                    <input
-                      type="password"
-                      autoComplete="off"
-                      placeholder="ak_…"
-                      value={key}
-                      onChange={(e) => changeKey(e.target.value)}
-                    />
-                  </label>
                   <button
                     className="white"
-                    disabled={busy || !key.trim()}
-                    onClick={() => void run("key", { key: key.trim() })}
+                    disabled={busy}
+                    onClick={() => void run("signin")}
                   >
-                    Check and save key
+                    Sign in with Composio
                   </button>
-                </div>
-              </details>
+                </>
+              )}
+              {!(state.expired && state.personal) && (
+                <details open={state.expired}>
+                  <summary>
+                    {state.expired
+                      ? "Use a new key for this project"
+                      : "Use a project key instead"}
+                  </summary>
+                  <div className="grant-picker">
+                    <small>
+                      For narrower access, create a Composio Platform project
+                      key with only these permissions.
+                    </small>
+                    <Facts
+                      rows={[
+                        ["Connected accounts", "Read only"],
+                        ["Session management", "Write only"],
+                        ["Session tool execution", "Write only"],
+                        ["Everything else", "Off"],
+                      ]}
+                    />
+                    <button
+                      onClick={() => void run("dashboard")}
+                      disabled={busy}
+                    >
+                      Open Composio dashboard
+                    </button>
+                    <label>
+                      Project key
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        placeholder="ak_…"
+                        value={key}
+                        onChange={(e) => changeKey(e.target.value)}
+                      />
+                    </label>
+                    <button
+                      className="white"
+                      disabled={busy || !key.trim()}
+                      onClick={() => void run("key", { key: key.trim() })}
+                    >
+                      Check and save key
+                    </button>
+                  </div>
+                </details>
+              )}
             </>
           )}
         </fieldset>
@@ -666,7 +753,9 @@ export function ConnectedApps({
                 <legend>
                   {account.label} ·{" "}
                   {account.active
-                    ? "Connected"
+                    ? account.signing
+                      ? "Connected, new sign-in in your browser"
+                      : troubled(account) || "Connected"
                     : account.signing
                       ? "Finish in your browser"
                       : account.lapsed
@@ -674,38 +763,29 @@ export function ConnectedApps({
                         : "Sign-in not finished"}
                 </legend>
                 {mail && <Mailbox account={account} service={name} />}
-                {!account.active &&
-                  (account.signing ? (
-                    <>
-                      <small role="status">
-                        Posse connects as soon as you’re done there. You can
-                        close Marketplace meanwhile.
-                      </small>
-                      {page?.id === id && (
-                        <details open={!page.opened} data-shown>
-                          <summary>Browser didn’t open?</summary>
-                          <label>
-                            Copy this private address into your browser
-                            <input
-                              readOnly
-                              value={page.url}
-                              onFocus={(e) => e.target.select()}
-                            />
-                          </label>
-                        </details>
-                      )}
-                    </>
-                  ) : (
-                    <small>
-                      {account.lapsed
-                        ? `${name} ended this sign-in. Use the same account again${
-                            holders(id)
-                              ? " and " + holders(id) + " keeps its access."
-                              : "."
-                          }`
-                        : "Nothing is connected yet. Start again when you’re ready."}
+                {account.signing ? (
+                  <>
+                    <small role="status">
+                      Posse connects as soon as you’re done there. You can close
+                      Marketplace meanwhile.
                     </small>
-                  ))}
+                    {page?.id === id && (
+                      <details open={!page.opened} data-shown>
+                        <summary>Browser didn’t open?</summary>
+                        <label>
+                          Copy this private address into your browser
+                          <input
+                            readOnly
+                            value={page.url}
+                            onFocus={(e) => e.target.select()}
+                          />
+                        </label>
+                      </details>
+                    )}
+                  </>
+                ) : (
+                  <Standing account={account} app={app} keeps={holders(id)} />
+                )}
                 {account.active && (
                   <>
                     <label>
@@ -776,7 +856,7 @@ export function ConnectedApps({
                   </>
                 )}
                 <div className="actions">
-                  {!account.active && (
+                  {(!account.active || account.denied) && (
                     <button
                       className={account.signing ? undefined : "white"}
                       disabled={busy}
@@ -784,9 +864,11 @@ export function ConnectedApps({
                     >
                       {account.signing
                         ? "Open a new sign-in page"
-                        : account.lapsed
+                        : account.lapsed || account.active
                           ? "Sign in again"
-                          : "Continue sign-in"}
+                          : account.stopped
+                            ? "Start sign-in again"
+                            : "Continue sign-in"}
                     </button>
                   )}
                   <button
@@ -799,6 +881,15 @@ export function ConnectedApps({
                     Remove…
                   </button>
                 </div>
+                {checked === id && (
+                  <small role="status">
+                    {account.active
+                      ? "Composio says this sign-in works. Whether " +
+                        name +
+                        " allows each action only shows when it is used."
+                      : "This sign-in doesn’t work right now."}
+                  </small>
+                )}
                 {confirm === id && (
                   <>
                     <small>

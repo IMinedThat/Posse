@@ -112,7 +112,7 @@ globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
 }) as typeof fetch;
 
 const login = await import("../controller/chatgpt-login.ts");
-const { chatgptModels, chatgptSignin, chatgptTurn } =
+const { chatgptCancel, chatgptModels, chatgptSignin, chatgptTurn } =
   await import("../controller/chatgpt.ts");
 const claims = (over: object = {}) => ({
   iss: "https://auth.openai.com",
@@ -172,6 +172,15 @@ test("Continue with ChatGPT only accepts a genuine sign-in", async () => {
   const cancelled = await begin();
   assert.equal(await back(cancelled, { error: "access_denied" }), false);
   assert.match((await login.loginState()).trouble, /cancelled/);
+  // Changing your mind in Posse is not a problem to report, and the page that
+  // is still open can't sign in any more.
+  const left = await begin();
+  assert.equal(chatgptCancel(), 200);
+  const quiet = { direct: false, signing: false, trouble: "" };
+  assert.deepEqual(await login.loginState(), quiet);
+  assert.equal(await back(left), false);
+  assert.deepEqual(await login.loginState(), quiet);
+  assert.equal(chatgptCancel(), 200, "twice does no harm");
 
   // Signing in without sharing the plan isn't enough to send anything.
   scope = "openid";

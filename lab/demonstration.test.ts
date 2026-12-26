@@ -14,6 +14,7 @@ import {
   rehearsal,
   remove,
   restore,
+  reword,
   seen,
   slot,
   spoken,
@@ -114,6 +115,37 @@ test("Explanations stay with their step and refuse secrets", () => {
       "Requires: Workspace clock\nClick Export\nNote: Send nothing\n\nExample: Friday\nCheck it",
     ),
     ["Click Export\nNote: Send nothing", "Check it"],
+  );
+});
+test("Own words can be changed, what was recorded can't", () => {
+  let steps = show([
+    [click(1, 1), "Export"],
+    [click(5, 5), "position"],
+    [{ kind: "text" }, "typed"],
+  ]);
+  steps = explain(steps, "Only last week", steps[0].id)!;
+  steps = describe(steps, "Click the total")!;
+  const [export_, note, place, typed, told] = steps;
+  assert.equal(reword(steps, told.id, "password: hunter2"), undefined);
+  assert.equal(reword(steps, told.id, " \n "), undefined);
+  assert.deepEqual(reword(steps, export_.id, "Click Send"), steps);
+  steps = reword(steps, note.id, "This\nweek")!;
+  steps = reword(steps, told.id, "Read the total")!;
+  // A password as the name of a step stays out of the task as well.
+  steps = steps.map((s) =>
+    s.id === place.id || s.id === typed.id
+      ? { ...s, words: "password: hunter2" }
+      : s,
+  ) as Step[];
+  assert.equal(
+    compose(steps),
+    [
+      "Click Export",
+      "Note: This week",
+      "Click at 5, 5 — describe the target",
+      "Type {{text}}",
+      "Read the total",
+    ].join("\n"),
   );
 });
 test("Notes, undo and steps in the person's own words keep their place", () => {

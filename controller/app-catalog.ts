@@ -68,6 +68,8 @@ const first: App[] = [
   {
     id: "gmail",
     name: "Gmail",
+    cannot:
+      "delete, archive, label or mark email, open attachments or attach files",
     note: "Composio may request full mailbox access.",
     owner: read("GMAIL_GET_PROFILE", "Get own address", {}, { user_id: "me" }),
     actions: [
@@ -121,6 +123,8 @@ const first: App[] = [
   {
     id: "googlesheets",
     name: "Google Sheets",
+    cannot:
+      "format cells, add working formulas, delete rows, or share a spreadsheet",
     actions: [
       read(
         "GOOGLESHEETS_SEARCH_SPREADSHEETS",
@@ -183,6 +187,8 @@ const first: App[] = [
   {
     id: "github",
     name: "GitHub",
+    cannot:
+      "read or change code, edit or close issues, or review or merge pull requests",
     actions: [
       read(
         "GITHUB_SEARCH_REPOSITORIES",
@@ -223,6 +229,8 @@ const first: App[] = [
   {
     id: "googledrive",
     name: "Google Drive",
+    cannot:
+      "read what is in a file, or upload, move, rename, delete or share one",
     actions: [
       read(
         "GOOGLEDRIVE_FIND_FILE",
@@ -244,6 +252,8 @@ const first: App[] = [
   {
     id: "googlecalendar",
     name: "Google Calendar",
+    cannot:
+      "delete events, invite or notify guests, change a title or place, add all-day or repeating events, or use other calendars",
     actions: [
       read(
         "GOOGLECALENDAR_FIND_EVENT",

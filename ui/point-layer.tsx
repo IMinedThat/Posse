@@ -29,8 +29,14 @@ declare global {
 }
 const setup = window.possePoint!;
 const screen = { still, secrets, room };
-const words = { first: setup.words, keep: keepWords };
 let typed = setup.words;
+// The newest ones, also after picking something in between.
+const words = {
+  get first() {
+    return typed;
+  },
+  keep: keepWords,
+};
 // Posse has them too, so they are there after this page is gone.
 function keepWords(text: string) {
   if (text === typed) return;
@@ -72,11 +78,21 @@ function Layer() {
   }, []);
   const add = (file: File, text: string, what?: Pointed) => {
     const reader = new FileReader();
+    reader.onerror = () => void leave();
     reader.onload = () =>
       void leave({ kind: "add", picture: String(reader.result), text, what });
     reader.readAsDataURL(file);
   };
+  // A question that was typed before goes along with what it was about, as
+  // long as the message has room for it. Otherwise it stays for the next time.
+  const withWords = () => {
+    const text = typed.trim();
+    if (!text || text.length > (state.remaining ?? 0)) return "";
+    keepWords("");
+    return text;
+  };
   const other = () => void leave({ kind: "other" });
+  const refused = () => void leave({ kind: "refused" });
   const close = () => void leave();
   return (
     <div
@@ -90,8 +106,9 @@ function Layer() {
         <PointPick
           full={state.full}
           edges={edges}
-          add={(file, what) => add(file, "", what)}
+          add={(file, what) => add(file, withWords(), what)}
           ask={() => pick(false)}
+          refused={refused}
           other={other}
           close={close}
         />
@@ -115,6 +132,7 @@ function Layer() {
           }
           add={(file, text) => add(file, text)}
           pick={() => pick(true)}
+          refused={refused}
           other={other}
           close={close}
         />

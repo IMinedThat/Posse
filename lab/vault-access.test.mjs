@@ -2,6 +2,8 @@
 // taken back, the switch in Permissions, the passphrase once more, sleep, and what
 // a bot can still do once details were shared. Portless, with synthetic values.
 import test from "node:test";
+import { createServer } from "node:http";
+import { connect } from "node:net";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { fixture, keychain } from "./personal-vault-fixture.mjs";
@@ -12,6 +14,7 @@ import {
   partRule,
   parts,
 } from "../controller/permission-rules.ts";
+import { vaultHttp } from "../controller/personal-vault-http.ts";
 import { read } from "../controller/personal-vault-import.ts";
 import {
   cardNumber,
@@ -19,6 +22,7 @@ import {
   VaultError,
 } from "../controller/personal-vault-rules.ts";
 import {
+  closeStale,
   influenced,
   staysHere,
   unshared,
@@ -32,7 +36,7 @@ const mac = { skip: process.platform !== "darwin" };
 const passphrase = "synthetic access phrase";
 const secret = "synthetic-access-value";
 
-async function begin(t) {
+async function begin(t, patience = 2000) {
   const f = fixture();
   t.after(f.close);
   const ask = async (op, more = {}, status = 200) => {
@@ -47,7 +51,8 @@ async function begin(t) {
     return id;
   };
   await ask("setup", { passphrase });
-  const approvals = new Approvals(2000);
+  const approvals = new Approvals(patience);
+  f.vault.watch(() => closeStale(approvals));
   let steps = [];
   const saved = [];
   const log = [];
@@ -308,6 +313,9 @@ test("Access can be taken back while the vault is locked", mac, async (t) => {
 
 test("Taking everything back ends what is on its way", mac, async (t) => {
   const v = await begin(t);
+  // Its question would close by itself. Even if it didn't, a yes counts for
+  // nothing.
+  v.vault.watch(() => {});
   await v.give("env", "API_TOKEN", env);
   const attempt = async (meanwhile) => {
     const going = run(v.tool("one", "check_with_saved_secret"), check);
@@ -454,6 +462,7 @@ test("One bot’s access can be seen without a secret", mac, async (t) => {
   assert.deepEqual(await v.ask("access", { bot: "one" }), {
     exists: true,
     locked: true,
+    left: 0,
     entries: [],
   });
 });
@@ -524,6 +533,237 @@ test("An import names everything it leaves behind", () => {
   );
   assert.ok(new VaultError("x") instanceof Error);
 });
+
+// Everything below stands for the Mac: no real notification, keychain or sleep.
+const sharing = (v, bot = "one", entry = "Robin") => {
+  const going = run(v.tool(bot, "ask_for_saved_details"), {
+    entry,
+    details: ["email"],
+    why: "x",
+  });
+  // Handled later. Until then it is no unhandled rejection.
+  going.catch(() => {});
+  return going;
+};
+const robin = { email: "robin@example.test" };
+
+test("However the vault locks, an open question closes", mac, async (t) => {
+  const v = await begin(t, 1e9);
+  await v.give("contact", "Robin", robin);
+  const ways = {
+    "Lock now": () => v.ask("lock"),
+    // The timer runs out with nobody looking.
+    idle: async () => {
+      const real = setTimeout;
+      let out;
+      const later = t.mock.method(globalThis, "setTimeout", (then, ms) => {
+        if (ms === 60000) out = then;
+        return real(then, ms);
+      });
+      await v.ask("wait", { minutes: 1 });
+      later.mock.restore();
+      assert.equal(v.approvals.pending.size, 1);
+      out();
+    },
+    // Awake again, and the window said nothing.
+    sleep: () => {
+      v.sleep(21000);
+      v.vault.state();
+    },
+    "clock set back": () => {
+      v.sleep(-3600000);
+      v.vault.state();
+    },
+    "another window": () =>
+      v.ask("unlock", { passphrase: "wrong synthetic one" }, 403),
+  };
+  for (const [way, lock] of Object.entries(ways)) {
+    const going = sharing(v);
+    const { id } = await v.question();
+    assert.ok(JSON.stringify(v.card().asked).includes(robin.email), way);
+    await lock();
+    assert.equal(v.approvals.pending.size, 0, way);
+    await assert.rejects(going, /the vault locked/, way);
+    // Whose entry it was leaves the card, and a late yes changes nothing.
+    assert.ok(!JSON.stringify(v.card()).includes(robin.email), way);
+    assert.equal(standing(v.card(), false), "not", way);
+    assert.throws(() => v.approvals.decide("one", id, true), /too late/);
+    assert.deepEqual(v.vault.granted("one"), [], way);
+    await v.ask("unlock", { passphrase });
+  }
+  assert.equal(v.turn.shared, undefined);
+});
+
+test(
+  "Access taken back closes only the questions it is about",
+  mac,
+  async (t) => {
+    const v = await begin(t, 1e9);
+    const id = await v.give("contact", "Robin", robin);
+    await v.give("contact", "Finch", { email: "finch@example.test" }, "two");
+    const other = sharing(v, "two", "Finch");
+    await v.question();
+    const entry = async () =>
+      (await v.ask("state")).entries.find((e) => e.id === id);
+    const ends = {
+      revoke: () => v.ask("revoke", { id, bot: "one" }),
+      // The switch in Permissions.
+      cut: () => v.vault.cut("one"),
+      withdraw: () => v.vault.withdraw("one"),
+      edit: async () =>
+        v.ask("edit", { ...(await entry()), values: { phone: "1" } }),
+    };
+    for (const [way, end] of Object.entries(ends)) {
+      const { id, revision } = await entry();
+      await v.ask("grant", { id, revision, bot: "one" });
+      const going = sharing(v);
+      while (v.approvals.pending.size < 2)
+        await new Promise((ok) => setTimeout(ok, 5));
+      await end();
+      assert.equal(v.approvals.pending.size, 1, way);
+      await assert.rejects(going, /its access changed/, way);
+    }
+    const [[left]] = v.approvals.pending;
+    v.approvals.decide("two", left, true);
+    assert.match(await other, /finch@example\.test/);
+  },
+);
+
+test(
+  "What the Mac sends on sleep, screen lock and user switch locks",
+  mac,
+  async (t) => {
+    const v = await begin(t, 1e9);
+    await v.give("contact", "Robin", robin);
+    // The bytes come from the window's own source, so the two can't drift apart.
+    const rust = readFileSync("src-tauri/src/lifecycle.rs", "utf8");
+    const body = /BODY: &str = r#"(.*?)"#;/.exec(rust)[1];
+    const server = createServer(async (req, res) => {
+      const r = await vaultHttp(
+        req,
+        req.headers.authorization === "Bearer synthetic",
+        v.call,
+      );
+      // As worker.ts answers.
+      if (r.status === 204) return void res.writeHead(204).end();
+      res.writeHead(r.status).end(JSON.stringify(r.body));
+    });
+    await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+    t.after(() => server.close());
+    const { port } = server.address();
+    const native = (key) =>
+      new Promise((ok, fail) => {
+        const text = /"(POST \/personal-vault .*?)\{BODY\}"/
+          .exec(rust)[1]
+          .replaceAll("\\r\\n", "\r\n")
+          .replace("{port}", port)
+          .replace("{key}", key)
+          .replace("{}", body.length);
+        let answer = "";
+        connect(port, "127.0.0.1")
+          .on("error", fail)
+          .on("data", (part) => (answer += part))
+          .on("close", () => ok(answer))
+          .end(text + body);
+      });
+    const going = sharing(v);
+    await v.question();
+    assert.match(await native("somebody else"), /^HTTP\/1\.1 403 /);
+    assert.equal(v.vault.state().locked, false);
+    // Sleep often comes together with a locked screen, so it arrives twice.
+    for (const answer of await Promise.all([
+      native("synthetic"),
+      native("synthetic"),
+    ]))
+      assert.ok(answer.startsWith("HTTP/1.1 204 No Content\r\n"), answer);
+    assert.ok(v.vault.state().locked);
+    await assert.rejects(going, /the vault locked/);
+    assert.match(await native("synthetic"), /^HTTP\/1\.1 204 /);
+    await v.ask("unlock", { passphrase });
+    assert.equal((await v.ask("state")).entries[0].grants.length, 1);
+  },
+);
+
+test(
+  "Nothing private reaches a log, an error or the list of programs",
+  mac,
+  async (t) => {
+    const v = await begin(t);
+    const said = [];
+    for (const how of ["log", "info", "warn", "error", "debug"])
+      t.mock.method(console, how, (...x) => void said.push(...x.map(String)));
+    // Writes down how it was started, which other programs can see.
+    const spying = (script) =>
+      v.become(script.replace("\n", '\nprintf "%s\\n" "$*" >> "$0.args"\n'));
+    spying(keychain);
+    const hidden = [secret, passphrase, "a-wrong-phrase", "private-note"];
+    const answers = [];
+    const ask = async (input) => {
+      const { body } = await v.call(input);
+      // The one answer that is meant to have it, and the code of a backup.
+      if (body.backup) hidden.push(body.backup.code);
+      else if (input?.op !== "reveal") answers.push(JSON.stringify(body));
+      return body;
+    };
+    const values = { username: "a", password: secret, notes: "private-note" };
+    const { added: id } = await ask({
+      op: "add",
+      kind: "login",
+      title: "Example",
+      values,
+    });
+    await ask({ op: "add", kind: "login", title: secret, values });
+    await ask({
+      op: "add",
+      kind: "env",
+      title: "K",
+      values: { value: secret, nope: secret },
+    });
+    await ask({ op: "details", id });
+    await ask({ op: "reveal", id, field: "password" });
+    await ask({ op: "preview", name: ".env", text: `K="${secret}` });
+    await ask({ op: "preview", name: ".env", text: `K=${secret}\n${secret}` });
+    const { backup } = await ask({ op: "backup", before: passphrase });
+    await ask({
+      op: "preview",
+      name: "x",
+      text: backup.file,
+      code: "a-wrong-phrase",
+    });
+    await ask({
+      op: "rekey",
+      before: passphrase,
+      passphrase: passphrase + " 2",
+    });
+    for (const script of [
+      keychain.replace("read -r line", "read -r line; echo $line >&2; exit 51"),
+      "#!/bin/sh\nexit 1\n",
+    ]) {
+      spying(script);
+      await ask({ op: "add", kind: "login", title: "Second", values });
+      await ask({ op: "rekey", before: passphrase + " 2", passphrase });
+    }
+    await ask({ op: "lock" });
+    await ask({ op: "unlock", passphrase: passphrase + " 2" });
+    spying(keychain);
+    await ask({ op: "unlock", passphrase: "a-wrong-phrase" });
+    writeFileSync(v.file, secret);
+    await ask({ op: "unlock", passphrase });
+    await ask(null);
+    await ask({ op: secret });
+    const args = readFileSync(v.dir + "/security.args", "utf8");
+    assert.match(args, /find-generic-password/);
+    for (const key of v.keys().filter((k) => !k.endsWith("-count")))
+      hidden.push(readFileSync(v.keyFile(key), "utf8"));
+    for (const word of hidden)
+      for (const [where, text] of [
+        ["answers", answers.join("\n")],
+        ["console", said.join("\n")],
+        ["programs", args],
+      ])
+        assert.ok(!text.includes(word), where + " has something private");
+  },
+);
 
 test("npm test runs every test of the vault", () => {
   const { scripts } = JSON.parse(readFileSync("package.json", "utf8"));
@@ -649,9 +889,10 @@ test(
       details: ["username"],
       why: "fixture",
     });
+    going.catch(() => {});
     const q = await v.question();
     await v.give("login", second.name, { username: "c" });
-    v.approvals.decide("one", q.id, true);
+    assert.throws(() => v.approvals.decide("one", q.id, true), /too late/);
     await assert.rejects(going);
     assert.equal(v.turn.shared, undefined);
   },

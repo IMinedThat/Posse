@@ -84,6 +84,7 @@ function before() {
     if (d.remote ? !pc.remote : !pc.local)
       return json({ error: "Not configured." }, 503);
     if (pc.lost) return json({ error: "The desktop disconnected." }, 503);
+    if (d.op === "frame") pc.looks = (pc.looks ?? 0) + 1;
     if (d.op === "input" && pc.hold) await pc.hold;
     if (d.op === "input" && pc.stuck) {
       pc.stuck = false;
@@ -314,6 +315,26 @@ const parts = {
     await page.getByLabel("Explain this step").fill("Ask me to sign in");
     await page.keyboard.press("Enter");
     assert.equal((await t.steps()).at(-1), "Ask me to sign in");
+    // Their own words can be corrected where they stand. Escape takes that
+    // back, and a password is refused.
+    const words = page.getByLabel("Words of step 7");
+    await button("Ask me to sign in").click();
+    await words.fill("Something else");
+    await page.keyboard.press("Escape");
+    assert.equal((await t.steps()).at(-1), "Ask me to sign in");
+    assert.equal(await state(page), "paused");
+    await button("Ask me to sign in").click();
+    await words.fill("password: hunter2");
+    await page.keyboard.press("Enter");
+    await page.getByText("Leave passwords and keys out.").waitFor();
+    await words.fill("Ask me to sign in first");
+    await page.keyboard.press("Enter");
+    assert.equal((await t.steps()).at(-1), "Ask me to sign in first");
+    await button("The blue one").click();
+    await page.getByLabel("Words of this note").fill("The blue one on top");
+    await page.keyboard.press("Enter");
+    // What was recorded stays as it happened.
+    assert.equal(await button("Click Export").count(), 0);
 
     await button("Remove step 5").click();
     await button("Finish").click();
@@ -325,12 +346,12 @@ const parts = {
       [
         "Open the browser",
         "Click Export",
-        "Note: The blue one",
+        "Note: The blue one on top",
         "Click the date box on top",
         "Type {{report_name}}",
         "Press Escape",
         "Note: Only last week’s numbers",
-        "Ask me to sign in",
+        "Ask me to sign in first",
       ].join("\n"),
     );
     await t.picture("4-review");
@@ -345,7 +366,7 @@ const parts = {
     await page.getByRole("dialog", { name: "Task saved" }).waitFor();
     const saved = await page.evaluate(() => window.pc.skills);
     assert.equal(saved.length, 1);
-    assert.match(saved[0].steps, /Ask me to sign in\nCheck the total$/);
+    assert.match(saved[0].steps, /Ask me to sign in first\nCheck the total$/);
     assert.doesNotMatch(JSON.stringify(saved), /hunter2|quarterly/);
     await t.picture("5-saved");
 
@@ -357,7 +378,7 @@ const parts = {
     await page.getByText("Step 1 of 7").waitFor();
     await page.getByText("Open the browser", { exact: true }).waitFor();
     await button("Looks right").click();
-    await page.getByText("Note: The blue one").waitFor();
+    await page.getByText("Note: The blue one on top").waitFor();
     await page.getByText(/can change or send something/).waitFor();
     assert.equal((await t.ops()).length, calls);
     // A closer look takes the computer, and a wrong answer is no dead end.
@@ -377,7 +398,20 @@ const parts = {
     await page.getByText("Type Sample", { exact: true }).waitFor();
     await button("Back").click();
     await page.getByText("Step 3 of 7").waitFor();
+    await page.getByText("You marked this one.").waitFor();
     await button("Needs work").click();
+    // Ending early keeps what was marked, and claims nothing about the rest.
+    await button("End test").click();
+    await page
+      .getByText("1 step needs work. 4 steps weren’t checked.")
+      .waitFor();
+    assert.equal(
+      await page.evaluate(() => document.activeElement.tagName),
+      "H3",
+    );
+    await button("Go on").click();
+    await page.getByText("Step 4 of 7").waitFor();
+    // A computer that doesn't answer never holds up a step.
     for (let i = 0; i < 4; i++) await button("Looks right").click();
     await page.getByText("1 step needs work.").waitFor();
     await t.picture("6-try-over");
@@ -491,6 +525,11 @@ const parts = {
     await page.getByLabel("Recorded steps").waitFor();
     await button("Cancel").click();
     await button("Keep going").click();
+    assert.equal((await t.steps()).length, 1);
+    // Escape answers that question and keeps the lesson.
+    await button("Cancel").click();
+    await page.keyboard.press("Escape");
+    await button("Throw away").waitFor({ state: "detached" });
     assert.equal((await t.steps()).length, 1);
     await button("Cancel").click();
     await button("Throw away").click();
@@ -647,6 +686,24 @@ const parts = {
     await lose(false);
     await button("Reconnect").click();
     await screen.waitFor();
+    await button("Resume").click();
+    await page.locator('.teach[data-state="recording"]').waitFor();
+    // Once it stopped trying, coming back to the window looks again, and the
+    // picture goes on moving instead of standing still.
+    await lose(true);
+    await page
+      .getByText("The computer didn’t answer.")
+      .waitFor({ timeout: 25000 });
+    await page.getByText(/^Your step is still here/).waitFor();
+    await lose(false);
+    await hide(true);
+    await hide(false);
+    await screen.waitFor();
+    const looks = () => page.evaluate(() => window.pc.looks);
+    const seen = await looks();
+    await page.waitForTimeout(1200);
+    assert.ok((await looks()) > seen + 2, "the picture stands still");
+    assert.equal(await state(page), "paused");
     await button("Resume").click();
     await page.locator('.teach[data-state="recording"]').waitFor();
     // Finishing works without the computer too.

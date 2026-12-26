@@ -1,3 +1,4 @@
+import { RemoteLogin } from "./remote-login.tsx";
 import { plain } from "./plain.ts";
 import { delivery, type PendingMessage } from "../mobile/expo/outbox.ts";
 import {
@@ -643,6 +644,15 @@ type Feed = {
   turns: { id: string; prompt: string; reply: string; status: string }[];
 };
 export function Companion() {
+  if (
+    location.protocol === "https:" &&
+    location.search === "?owner=1" &&
+    !sessionStorage.paired
+  )
+    return <RemoteLogin />;
+  return <PairedChat />;
+}
+function PairedChat() {
   const [token, set] = useState(sessionStorage.paired || ""),
     [text, type] = useState(""),
     [feed, show] = useState<Feed>(),

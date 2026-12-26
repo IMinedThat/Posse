@@ -79,7 +79,7 @@ export type Usage = {
 };
 import { refusedWith } from "./endings.ts";
 import type { Step } from "./steps.ts";
-import { headers, keyAuth, type Provider } from "./providers.ts";
+import { chatEndpoints, headers, keyAuth, type Provider } from "./providers.ts";
 import { standInParts } from "./stand-in.ts";
 export type Source = { provider?: Provider; apiKey: string; model: string };
 export const claudePicture = ({ type, data }: Picture) => ({
@@ -209,6 +209,59 @@ export async function* generate(
       if (body.stop_reason !== "end_turn") throw Error("No complete response");
       for (const part of body.content)
         if (part.type === "text") yield part.text;
+      return;
+    }
+    if (source.provider && source.provider !== "api-key") {
+      const response = await fetch(
+        chatEndpoints[source.provider] + "/chat/completions",
+        {
+          method: "POST",
+          redirect: "error",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]),
+          headers: { "content-type": "application/json", ...auth },
+          body: JSON.stringify({
+            model: source.model,
+            max_tokens: 2048,
+            stream: false,
+            messages: messages.map(({ role, content, images }) => ({
+              role,
+              content: images?.length
+                ? [
+                    { type: "text", text: content },
+                    ...images.map(({ type, data }) => ({
+                      type: "image_url",
+                      image_url: { url: `data:${type};base64,${data}` },
+                    })),
+                  ]
+                : content,
+            })),
+          }),
+        },
+      );
+      if (!response.ok) throw refusedWith(response.status);
+      const { choices, usage } = (await response.json()) as {
+        choices?: { message?: { content?: string }; finish_reason?: string }[];
+        usage?: { prompt_tokens: number; completion_tokens: number };
+      };
+      const answer = choices?.[0];
+      if (
+        usage &&
+        Number.isSafeInteger(usage.prompt_tokens) &&
+        Number.isSafeInteger(usage.completion_tokens)
+      )
+        meter({
+          input: usage.prompt_tokens,
+          output: usage.completion_tokens,
+          cached: 0,
+          truncated: answer?.finish_reason === "length",
+        });
+      if (
+        typeof answer?.message?.content !== "string" ||
+        !answer.message.content.trim() ||
+        !["stop", "length"].includes(answer.finish_reason ?? "stop")
+      )
+        throw Error("No complete response");
+      yield answer.message.content;
       return;
     }
     const response = await fetch("https://api.openai.com/v1/responses", {

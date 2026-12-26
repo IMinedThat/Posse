@@ -20,7 +20,7 @@ import { profileChange } from "../controller/preset.ts";
 import { acknowledged } from "../controller/outcomes.ts";
 import { ClientAccess } from "./client-access.tsx";
 import { DeleteReview } from "./deletion.tsx";
-import { Welcome } from "./welcome.tsx";
+import { Setup } from "./welcome.tsx";
 import { MemoryCard, memoryCommand } from "./chat-command.tsx";
 import { Threads, SideChat, useSideChat } from "./threads.tsx";
 import { Followups } from "./followups.tsx";
@@ -644,7 +644,18 @@ function Workspace({ prefs, directory, refresh }: {
   const roomy = useDockRoom();
   const docked =
     !!viewing && live && roomy && !(expanded ?? (observing || !!trial));
-  const covered = !!modal || (!!viewing && !docked);
+  // A new workspace starts with its setup. It comes back for whoever put it off
+  // and presses Connect.
+  const [setup, setUp] = useState<boolean>();
+  const settingUp =
+    live &&
+    !!botKey &&
+    (setup ??
+      (!!directory.welcome &&
+        botKey === directory.featured &&
+        // Someone who never answered the old question but chats already.
+        !directory.bots.some((b) => b.created)));
+  const covered = settingUp || !!modal || (!!viewing && !docked);
   const threadScope =
     directory.workspace && botKey ? "anybot.side." + localId(botKey) + "." : "";
   const [side, setSide] = useSideChat(botKey, threadScope);
@@ -1132,6 +1143,41 @@ function Workspace({ prefs, directory, refresh }: {
       pickModel(e.currentTarget);
     else show("Model", ["Bot settings"]);
   };
+  // Nothing behind the page can take the cursor until the page is gone.
+  const afterSetup = useRef<() => void>(undefined);
+  useEffect(() => {
+    if (settingUp) return;
+    afterSetup.current?.();
+    afterSetup.current = undefined;
+  }, [settingUp]);
+  // Nobody is asked twice. The empty chat still offers the way back.
+  async function endWelcome() {
+    if (!directory.welcome) return;
+    const next: Roster = await api("bots", botKey, { op: "welcomed" });
+    rosterVersion.current++;
+    refresh(next);
+  }
+  // The first request waits in the message box, and only the person sends it.
+  async function startChat(request = "") {
+    await endWelcome();
+    if (request && !draft.trim()) type(request);
+    if (fresh) {
+      greet(botKey);
+      open(false);
+    }
+    afterSetup.current = () => composer.current?.focus();
+    setUp(false);
+  }
+  function postponeSetup() {
+    // It says hello once something can answer.
+    if (fresh) greet(botKey);
+    afterSetup.current = () =>
+      document
+        .querySelector<HTMLElement>(".connect-first button")
+        ?.focus({ preventScroll: true });
+    setUp(false);
+    void endWelcome().catch(() => {});
+  }
   const openAccounts = () => {
     pickModel(undefined);
     show("Settings", modal ? [...trail, modal] : []);
@@ -1464,7 +1510,12 @@ function Workspace({ prefs, directory, refresh }: {
   const displayName = prefs.options.displayName.trim();
   // A bot that was just made speaks first, as soon as something can answer.
   const opening =
-    greeting === botKey && fresh && !chat.unavailable && !directory.welcome;
+    greeting === botKey &&
+    !chat.billed &&
+    fresh &&
+    !chat.unavailable &&
+    !directory.welcome &&
+    !settingUp;
   useEffect(() => {
     if (opening)
       void api("bots", botKey, { op: "hello", person: displayName }).catch(() =>
@@ -1489,7 +1540,7 @@ function Workspace({ prefs, directory, refresh }: {
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented && !e.isComposing) {
-        if (document.querySelector(":popover-open")) return;
+        if (settingUp || document.querySelector(":popover-open")) return;
         if (modal) {
           leave();
           return;
@@ -1510,7 +1561,7 @@ function Workspace({ prefs, directory, refresh }: {
     };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
-  }, [starting, nav, editing, panel, observing, modal, viewing]);
+  }, [starting, nav, editing, panel, observing, modal, viewing, settingUp]);
   useEffect(() => {
     if (!connected || covered || rooms.active || modelFrom || !botKey) return;
     function point(e: KeyboardEvent) {
@@ -1752,7 +1803,7 @@ function Workspace({ prefs, directory, refresh }: {
           window.dispatchEvent(
             new CustomEvent("desktop-download", {
               detail:
-                "Scheduled tasks don’t run on an API key, because every run would be billed. Choose ChatGPT or Claude from the model menu.",
+                "This model is for individual requests. Choose ChatGPT or Claude from the model menu to schedule work.",
             }),
           );
           return;
@@ -3026,36 +3077,6 @@ function Workspace({ prefs, directory, refresh }: {
                   <Conversation
                     ref={older}
                     wanted={found?.run || destination || place.line()}
-                    welcome={
-                      directory.welcome &&
-                      botKey === directory.featured &&
-                      chat.identity && (
-                        <Welcome
-                          name={chat.identity.name}
-                          remote={chat.remote && modelName(chat.remote)}
-                          ready={!chat.unavailable}
-                          busy={chat.sending}
-                          save={(name) =>
-                            chat.post("identity", "", undefined, undefined, {
-                              ...chat.identity!,
-                              name,
-                            })
-                          }
-                          look={() => {
-                            show("Bot settings");
-                            pickAvatar(true);
-                          }}
-                          close={async () => {
-                            const next: Roster = await api("bots", botKey, {
-                              op: "welcomed",
-                            });
-                            rosterVersion.current++;
-                            refresh(next);
-                            greet(botKey);
-                          }}
-                        />
-                      )
-                    }
                     fresh={unseen}
                     branch={
                       chat.billed
@@ -3094,7 +3115,7 @@ function Workspace({ prefs, directory, refresh }: {
                       }));
                       composer.current?.focus();
                     }}
-                    setup={() => openModel()}
+                    setup={() => (chat.local ? openModel() : setUp(true))}
                     routine={
                       editing
                         ? undefined
@@ -3147,7 +3168,12 @@ function Workspace({ prefs, directory, refresh }: {
                   )}
                   {chat.unavailable && !fresh && (
                     <div role="alert">
-                      <button className="entry" onClick={openModel}>
+                      <button
+                        className="entry"
+                        onClick={(e) =>
+                          chat.local ? openModel(e) : setUp(true)
+                        }
+                      >
                         {chat.local
                           ? "Model missing. Choose an installed model"
                           : "Connect ChatGPT or Claude to start"}
@@ -5565,6 +5591,45 @@ function Workspace({ prefs, directory, refresh }: {
             />
           )}
         </Dialog>
+      )}
+      {settingUp && (
+        <Setup
+          key={JSON.stringify([directory.workspace, botKey])}
+          hostChoice={
+            !!directory.welcome &&
+            !directory.bots.some((b) => b.created) &&
+            !sessionStorage.webOwner
+          }
+          generation={chat.generation}
+          local={!!chat.local}
+          workspace={directory.workspace ?? ""}
+          bot={botKey}
+          name={chat.identity?.name ?? name}
+          answers={{ auth: chat.auth, model: answering }}
+          online={chat.online}
+          ready={!chat.unavailable}
+          first={fresh && botKey === directory.featured}
+          face={(busy) => (
+            <Face
+              photo={looks.all[localId(botKey)]?.photo}
+              id={avatar(id)}
+              color={tintFor(id)}
+              signal={busy ? "working" : ""}
+              animated
+            />
+          )}
+          rename={async (name) => {
+            const done = await chat.post("identity", "", undefined, undefined, {
+              ...chat.identity!,
+              name,
+            });
+            return done
+              ? undefined
+              : "That name couldn’t be saved. Use letters and numbers, or try again in a moment.";
+          }}
+          finish={startChat}
+          later={postponeSetup}
+        />
       )}
       {modelFrom && connected && (
         <ModelPopover

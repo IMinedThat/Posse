@@ -13,17 +13,25 @@ import {
   isCyber,
   isEffort,
   keyAuth,
+  loopback,
+  fitsKey,
   discover,
 } from "./providers.ts";
 import { credentials, vault, scope, apiKey, everyone } from "./accounts.ts";
 import {
   standIn,
   chatgptModels,
+  chatgptCancel,
   chatgptSignin,
   chatgptSignout,
   manageUsage,
 } from "./chatgpt.ts";
-import { claudeModels, claudeSignin, claudeSignout } from "./claude.ts";
+import {
+  claudeCancel,
+  claudeModels,
+  claudeSignin,
+  claudeSignout,
+} from "./claude.ts";
 import { includedAuth } from "./providers.ts";
 import { isHello } from "./hello.ts";
 const valid = (s: unknown, n: number): s is string =>
@@ -31,6 +39,7 @@ const valid = (s: unknown, n: number): s is string =>
   !!s.trim() &&
   s.length <= n &&
   !/[\p{Cc}\p{Cf}]/u.test(s);
+const uuid = /^[a-f0-9]{8}-([a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 export async function roster() {
   const { rows } = await pool.query(
     `SELECT c.id,c.generation,b.identity_revision,b.name,b.color,b.role_label,c.private_display,c.lifecycle,s.featured,s.welcomed,s.folders,s.workspace_id,s.revision AS layout_revision,b.avatar,b.engine,b.category,b.auth,b.model,b.remote_model,b.auto_model,
@@ -134,7 +143,19 @@ export async function newBot(
   } catch {
     return { status: 400 };
   }
-  const id = randomUUID();
+  // The window names each new bot. If the answer got lost on the way, asking
+  // again finds the bot that is already there.
+  const id =
+    typeof input.key === "string" && uuid.test(input.key)
+      ? input.key.toLowerCase()
+      : randomUUID();
+  const made = async () =>
+    !!(
+      await pool.query(
+        "SELECT FROM conversations WHERE id=$1 AND lifecycle='active'",
+        [id],
+      )
+    ).rowCount;
   try {
     await transaction(async (c) => {
       await c.query(
@@ -176,8 +197,10 @@ export async function newBot(
       await claimMain(c, id);
     });
   } catch (e) {
-    if ((e as { code?: string }).code === "23505") return { status: 422 };
-    throw e;
+    if ((e as { code?: string }).code !== "23505") throw e;
+    return (await made())
+      ? { status: 201, body: { id, ...(await roster()) } }
+      : { status: 422 };
   }
   await start(id);
   return { status: 201, body: { id, ...(await roster()) } };
@@ -425,6 +448,9 @@ export async function preferences(
   if (provider === "claude" && op === "signout")
     return { status: claudeSignout() };
   if (op === "signin") return { status: await chatgptSignin(origin) };
+  // Someone changed their mind. A page they left open no longer counts.
+  if (op === "cancelSignin")
+    return { status: provider === "claude" ? claudeCancel() : chatgptCancel() };
   if (op === "manageUsage") return { status: await manageUsage() };
   if (op === "signout") return { status: await chatgptSignout() };
   if (op === "discover") {
@@ -435,6 +461,8 @@ export async function preferences(
         return { status: 200, body: { models: await chatgptModels() } };
       if (provider === "claude")
         return { status: 200, body: { models: await claudeModels() } };
+      if (loopback(provider))
+        return { status: 200, body: { models: await discover(provider, "") } };
       if (!keyAuth(provider)) return { status: 400 };
       const key = apiKey(bot, provider);
       if (!key) return { status: 403 };
@@ -451,8 +479,7 @@ export async function preferences(
   if (!keyAuth(provider)) return { status: 400 };
   if (
     op === "store" &&
-    (typeof value !== "string" ||
-      value.startsWith("sk-ant-") !== (provider === "anthropic"))
+    (typeof value !== "string" || !fitsKey(provider, value))
   )
     return { status: 400 };
   const whose = input.everyone === true ? everyone : bot;

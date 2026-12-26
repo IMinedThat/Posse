@@ -41,7 +41,7 @@ set -eu
 if [ "$1" = auth ];then
  case "$2" in
   status) if [ -f "$HOME/flag" ];then /bin/cat "$HOME/flag";else echo '{"loggedIn":false}';exit 1;fi;;
-  login) if [ -f "$HOME/refuse" ];then exit 1;fi; echo '{"loggedIn":true,"authMethod":"claude.ai","email":"private@example.com","subscriptionType":"pro"}' > "$HOME/flag";;
+  login) if [ -f "$HOME/refuse" ];then exit 1;fi; if [ -f "$HOME/wait" ];then exec /bin/sleep 20;fi; echo '{"loggedIn":true,"authMethod":"claude.ai","email":"private@example.com","subscriptionType":"pro"}' > "$HOME/flag";;
   *) exit 9;;
  esac
  exit
@@ -97,6 +97,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","us
       claudeSignout,
       exactClaude,
       keepClaude,
+      claudeCancel,
       claudeSignin,
       claudeStatus,
       claudeTurn,
@@ -128,6 +129,16 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"Hello","us
     assert.equal(await claudeSignin(), 202);
     assert.deepEqual(await settle(), { ...off, claudeFailed: true });
     rmSync(dir + "/refuse");
+    // Changing your mind ends the sign-in and is no failure.
+    writeFileSync(dir + "/wait", "");
+    assert.equal(await claudeSignin(), 202);
+    assert.equal((await claudeStatus()).claudeSigning, true);
+    assert.equal(await claudeSignin(), 409);
+    assert.equal(claudeCancel(), 200);
+    await delay(100);
+    assert.deepEqual(await claudeStatus(), off);
+    assert.equal(claudeCancel(), 200, "twice does no harm");
+    rmSync(dir + "/wait");
     assert.equal(await claudeSignin(), 202);
     const on = { ...off, claude: true, claudeFound: true, claudePlan: "Pro" };
     assert.deepEqual(await settle(), on);

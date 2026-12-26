@@ -494,6 +494,27 @@ html.point-over body {
     0 0 0 2px var(--bot-shown),
     0 0 0 3px #fffc;
 }
+/* What a drag takes, said right on it. */
+.point-hit b {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  padding: 3px 9px;
+  border-radius: 10px;
+  color: #fff;
+  background: #000c;
+  font: 500 12px/1.4 system-ui;
+  white-space: nowrap;
+}
+.point-hit[data-low] b {
+  top: 44px;
+  bottom: auto;
+  left: 6px;
+}
+:is(.point-hit, .point-bright)[data-end] b {
+  right: 0;
+  left: auto;
+}
 .point-hit[data-secure] {
   background: #6668;
   box-shadow:
@@ -620,6 +641,19 @@ html.point-over body {
   width: 20px;
   height: 20px;
 }
+.point-chip summary .point-look {
+  width: auto;
+  min-width: 20px;
+  max-width: 56px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 5px;
+  box-shadow: 0 0 0 1px var(--edge, #454545);
+}
+/* Opened, the large one says it. */
+.point-chip details[open] .point-look {
+  display: none;
+}
 .point-chip summary b {
   overflow: hidden;
   max-width: 34ch;
@@ -655,6 +689,11 @@ html.point-over body {
 }
 [data-live] .composer .point-chip > button:hover {
   background: var(--control, #8883);
+}
+.point-chip :is(summary, button):focus-visible {
+  outline: 2px solid var(--focus, #85baff);
+  outline-offset: -2px;
+  border-radius: 9px;
 }
 .point-chip > button svg {
   width: 14px;
@@ -695,6 +734,19 @@ html.point-over body {
       top 0.09s ease-out,
       width 0.09s ease-out,
       height 0.09s ease-out;
+  }
+}
+/* Outlines that hold up on any wallpaper for whoever asks for more contrast. */
+@media (prefers-contrast: more) {
+  .point-hit,
+  .point-hit[data-secure] {
+    box-shadow:
+      0 0 0 3px #000,
+      0 0 0 6px #fff;
+  }
+  .point-chat small,
+  .point-tag small {
+    color: inherit;
   }
 }
 @keyframes point-dim {

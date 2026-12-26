@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { decrypt, derive, encrypt } from "./personal-vault-file.ts";
 import {
+  backupStarts,
   checkLabels,
   isKind,
   tidy,
@@ -12,7 +13,6 @@ import type { Found, Read } from "./personal-vault-import.ts";
 // A backup has to open when this Mac and its keychain are gone. It is encrypted
 // with a code of 160 random bits instead, which Posse shows once and never keeps.
 // It has the entries and never which bot may use them.
-const starts = '{"posse-vault-backup":';
 const about = "posse-vault-backup 1";
 export const backupLimit = 2_000_000;
 // Crockford's letters, without the ones that look like others.
@@ -60,7 +60,7 @@ export async function make(entries: Found[], at: number) {
   return { code, file };
 }
 export const isBackup = (text: unknown): text is string =>
-  typeof text === "string" && text.startsWith(starts);
+  typeof text === "string" && text.startsWith(backupStarts);
 export async function restore(text: string, code: unknown): Promise<Read> {
   if (text.length > backupLimit) throw bad();
   let salt: Buffer, box: Buffer;

@@ -441,3 +441,14 @@ test("a chat keeps what became of an answer, and its day", () => {
     ],
   );
 });
+test("a chat says which words came back from another bot", () => {
+  const { before } = annotated([
+    { prompt: "Handoff to Scout · Tents", reply: "Fern.", returned: true },
+    { prompt: "Which tent?", reply: "Scout is on it." },
+  ]);
+  assert.match(
+    before[0].prompt,
+    /^\[Posse: This is what another bot sent back/,
+  );
+  assert.equal(before[1].prompt, "Which tent?");
+});

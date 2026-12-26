@@ -1,6 +1,6 @@
 # Contributing to Posse
 
-Work from a trusted source checkout. Use a short-lived branch and keep changes focused on one user workflow. Use fictional names and sample data in screenshots, tests and reports.
+Development happens on [Posse](https://github.com/IMinedThat/Posse). Start from the latest `main` and open a pull request against it. For the version that matches a download, use its release tag. Use a short-lived branch and keep changes focused on one user workflow. Use fictional names and sample data in screenshots, tests and reports.
 
 ## Local checks
 

@@ -3,6 +3,7 @@ import {
   ConnectedApps,
   appRequest,
   shelfOf as shelfOfApp,
+  troubled,
 } from "./connected-apps.tsx";
 import { repeat } from "./repeat.ts";
 import { apps } from "../controller/app-catalog.ts";
@@ -341,7 +342,7 @@ export function Integrations({
       {
         ...app,
         labels: accounts.map((a) => a.label),
-        lapsed: accounts.some((a) => a.lapsed),
+        lapsed: accounts.map(troubled).find(Boolean),
         botIds: [...granted],
       },
     ];
@@ -352,6 +353,7 @@ export function Integrations({
     if (!project) return "Checking…";
     if (project.login) return "Finish sign-in";
     if (!project.configured) return "Set up Composio";
+    if (project.expired) return "Composio needs a new sign-in";
     return `${linked.length} ${linked.length === 1 ? "app" : "apps"} · Manage`;
   }
 
@@ -778,7 +780,7 @@ export function Integrations({
                         <small>Composio · {app.labels.join(", ")}</small>
                         <small>
                           {app.lapsed
-                            ? "Needs a new sign-in"
+                            ? app.lapsed
                             : app.botIds.length
                               ? app.botIds.map((id) => bots[id].name).join(", ")
                               : app.actions.some((t) => t.draft)

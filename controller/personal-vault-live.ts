@@ -4,7 +4,7 @@ import { pool } from "./database.ts";
 import * as permissions from "./permission-store.ts";
 import { personalVault } from "./personal-vault.ts";
 import { vaultRequest } from "./personal-vault-api.ts";
-import { vaultTools } from "./personal-vault-use.ts";
+import { closeStale, vaultTools } from "./personal-vault-use.ts";
 import { pinned } from "./remote.ts";
 import { root } from "./workspace.ts";
 
@@ -15,6 +15,7 @@ Object.assign(permissions.vaultAccess, {
   withdraw: vault.withdraw,
   cut: vault.cut,
 });
+vault.watch(() => closeStale(permissions.approvals));
 export async function vaultRoute(input: any) {
   const result = await vaultRequest(
     vault,
@@ -26,9 +27,6 @@ export async function vaultRoute(input: any) {
       ).rows,
     input,
   );
-  if (input?.op === "lock")
-    for (const pending of permissions.approvals.pending.values())
-      if (pending.review.vaultRows) pending.finish("over");
   // Beside the answers to its questions, in the history of that bot. Which entry
   // it was stays in the vault.
   const done = {

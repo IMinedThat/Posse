@@ -1,5 +1,6 @@
 import { safeTask } from "./procedure-check.ts";
 import { included } from "./providers.ts";
+import { words } from "./relevance.ts";
 // Route owner instructions only. No chat history, memory or tool output enters ranking.
 export type Member = {
   id: string;
@@ -139,20 +140,31 @@ export function roomResponder(text: string, members: Member[], lead: string) {
     : lead;
 }
 
-const said = (text: string) =>
-  new Set(text.toLowerCase().match(/[\p{L}]{4,}/gu) ?? []);
+// What else a bot can be for. Only for checking a pick a model made, so requests
+// are still split up by the plain kinds of work above.
+const fields = [
+  /\b(?:travel\w*|trips?|flights?|hotels?|itinerar\w*|holidays?|vacations?)\b/i,
+  /\b(?:law|laws|legal\w*|lawyers?|attorneys?|contracts?|leases?|tenan\w*|landlords?|rental agreements?)\b/i,
+  /\b(?:health\w*|medic\w*|fitness|workouts?|exercis\w*|nutrition\w*|diet\w*)\b/i,
+  /\b(?:cook\w*|chef|recipes?|meals?|food|dinner|lunch)\b/i,
+  /\b(?:teach\w*|tutor\w*|learn\w*|study|studying|homework|lessons?|exams?)\b/i,
+  /\b(?:translat\w*|languages?)\b/i,
+  /\b(?:market\w*|advert\w*|campaigns?|branding|seo)\b/i,
+];
 // How far a role and the words of a task meet.
-function suits(task: string, m: Member) {
+export function suits(task: string, m: Pick<Member, "name" | "role_label">) {
   const profile = `${m.name} ${m.role_label ?? ""}`;
-  const words = said(profile);
+  const about = words(profile);
   return (
-    groups.filter((g) => g.test(task) && g.test(profile)).length * 10 +
-    [...said(task)].filter((w) => words.has(w)).length
+    [...groups, ...fields].filter((g) => g.test(task) && g.test(profile))
+      .length *
+      10 +
+    [...words(task)].filter((w) => about.has(w)).length
   );
 }
 // A model picked a bot nobody named. Its pick only stands if a role supports it
 // and no other bot could just as well have been picked.
-export type Pick =
+export type Choice =
   | { how: "clear" }
   // Nothing says what this bot is for.
   | { how: "unknown" }
@@ -164,7 +176,7 @@ export function specialist(
   task: string,
   chosen: string,
   members: Member[],
-): Pick {
+): Choice {
   const pick = members.find((m) => m.id === chosen);
   if (!pick) return { how: "unknown" };
   const strength = suits(task, pick);

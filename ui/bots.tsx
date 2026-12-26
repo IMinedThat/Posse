@@ -6,7 +6,7 @@ import { keyAuth, modelName } from "../controller/providers.ts";
 export { modelName };
 import type { Template } from "./settings.tsx";
 import { AvatarStyle, savedPortrait } from "./avatar.tsx";
-import { useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 export function modelOf(bot: {
   auth?: string;
@@ -122,6 +122,17 @@ export async function api(route: string, bot: string, input: object) {
     );
   return r.json();
 }
+// A window that was closed by accident opens again with what was in it.
+type Unfinished = {
+  key?: string;
+  name: string;
+  avatar: number;
+  color: string | null;
+  role_label: string;
+  instructions: string;
+  category: string;
+};
+let unfinished: Unfinished | undefined;
 export function NewBot({
   template,
   start,
@@ -148,20 +159,37 @@ export function NewBot({
 }) {
   const round = useContext(AvatarStyle);
   const [first] = useState(start);
-  const [role_label, role] = useState(template?.role_label ?? ""),
+  const [before] = useState(() => template ?? unfinished);
+  // The same bot, however often its creation is sent.
+  const [key] = useState(
+    () => (template ? undefined : unfinished?.key) ?? crypto.randomUUID?.(),
+  );
+  const [role_label, role] = useState(before?.role_label ?? ""),
     [color, tint] = useState<string | null>(
-      template ? (template.color ?? null) : first.color,
+      before ? (before.color ?? null) : first.color,
     ),
     [avatar, look] = useState(
-      savedPortrait(template?.avatar ?? first.avatar, round),
+      savedPortrait(before?.avatar ?? first.avatar, round),
     ),
-    [instructions, write] = useState(template?.instructions ?? ""),
-    [name, type] = useState(template?.name ?? ""),
-    [category, group] = useState(template?.category ?? "My bots"),
+    [instructions, write] = useState(before?.instructions ?? ""),
+    [name, type] = useState(before?.name ?? ""),
+    [category, group] = useState(before?.category ?? "My bots"),
     [busy, lock] = useState(false),
     [error, fail] = useState("");
   const [bundle, review] = useState<ReturnType<typeof extras>>(),
     [include, allow] = useState(false);
+  const over = useRef(false);
+  useEffect(() => {
+    if (template || over.current) return;
+    unfinished =
+      name.trim() || instructions.trim()
+        ? { key, name, avatar, color, role_label, instructions, category }
+        : undefined;
+  }, [key, name, avatar, color, role_label, instructions, category]);
+  function forget() {
+    over.current = true;
+    if (!template) unfinished = undefined;
+  }
   return (
     <form
       className="new-bot"
@@ -175,6 +203,7 @@ export function NewBot({
         try {
           const r = await api("bots", "main", {
             op: "create",
+            key,
             ...(include ? bundle : {}),
             name,
             category,
@@ -184,10 +213,15 @@ export function NewBot({
             instructions,
           });
           hold(false);
+          forget();
           created(r, r.id);
         } catch (err) {
           hold(false);
-          fail(err instanceof Error ? err.message : String(err));
+          fail(
+            err instanceof TypeError
+              ? "Posse didn’t answer. Try again in a moment. You won’t get the bot twice."
+              : (err as Error).message,
+          );
           lock(false);
         }
       }}
@@ -205,7 +239,7 @@ export function NewBot({
         />
       </label>
       {portraits(avatar, look, color, tint)}
-      <details className="bot-advanced" open={!!template || undefined}>
+      <details className="bot-advanced" open={!!(template || before?.instructions) || undefined}>
         <summary>More options</summary>
         <div>
           <label>
@@ -306,7 +340,14 @@ export function NewBot({
       </details>
       {error && <small role="alert">{error}</small>}
       <div className="actions">
-        <button type="button" disabled={busy} onClick={cancel}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            forget();
+            cancel();
+          }}
+        >
           Cancel
         </button>
         <button
@@ -761,6 +802,11 @@ export function Preferences({
                   <b>
                     {{
                       claude: "Claude · ",
+                      grok: "Grok · ",
+                      openrouter: "OpenRouter · ",
+                      zen: "OpenCode Zen · ",
+                      ollama: "Ollama · ",
+                      compatible: "Compatible server · ",
                       gemini: "Google · ",
                       anthropic: "Anthropic · ",
                       chatgpt: "ChatGPT · ",

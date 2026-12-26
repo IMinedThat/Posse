@@ -30,10 +30,29 @@ try {
     define: { "process.env.NODE_ENV": '"production"' },
   });
   const page = await browser.newPage({ acceptDownloads: true });
+  const said = [];
+  page.on("console", (m) => said.push(m.text()));
+  page.on("pageerror", (e) => said.push(String(e)));
+  // Nothing typed or shown may stay in the page, its boxes or its storage.
+  const gone = async (...words) => {
+    const left = await page.evaluate(() =>
+      [
+        document.documentElement.outerHTML,
+        ...[...document.querySelectorAll("input,textarea")].map((x) => x.value),
+        JSON.stringify([{ ...localStorage }, { ...sessionStorage }]),
+        location.href,
+        document.title,
+      ].join("\n"),
+    );
+    for (const word of words)
+      assert.ok(!(left + said.join("\n")).includes(word), word + " is left");
+  };
   // Each passphrase takes a moment on purpose, and longer on a busy computer.
   page.setDefaultTimeout(15000);
   // Holds a change back for as long as a check needs.
   let slow, go;
+  // How long the next look at one entry says that the vault stays open.
+  let soon;
   await page.route("**/*", async (route) => {
     const req = route.request();
     if (req.url() === "https://vault.test/")
@@ -52,6 +71,10 @@ try {
       req.headers().authorization === "Bearer fixture",
       f.call,
     );
+    if (soon && req.postDataJSON().op === "details") {
+      body.left = soon;
+      soon = undefined;
+    }
     return route.fulfill({ status, json: body });
   });
   await page.goto("https://vault.test/");
@@ -87,6 +110,7 @@ try {
   await button("Show saved password");
   await page.getByText("sample-hidden").waitFor();
   await button("Hide saved password");
+  await gone("sample-hidden", pass);
   await fill("title", "Renamed");
   await button("Save entry");
   await page.getByRole("searchbox").fill("missing");
@@ -122,9 +146,25 @@ try {
   // The review names it as well, so wait for the list.
   await row.waitFor();
   await button("Lock now");
+  await page.getByText("Your vault is locked").waitFor();
+  await gone("sample-private", "DEMO", pass);
   await fill("passphrase", pass);
   await button("Unlock");
   await row.waitFor();
+
+  // Showing a secret keeps the vault open for longer, and the page knows. It
+  // used to close by its old time, together with what someone was typing.
+  soon = 1500;
+  await row.click();
+  await fill("notes", "half a thought");
+  await button("Show saved value");
+  await page.getByText("sample-private").waitFor();
+  await page.waitForTimeout(2000);
+  assert.equal(
+    await page.locator('[name="notes"]').inputValue(),
+    "half a thought",
+  );
+  await button("Back to vault");
 
   // Locking doesn't wait for a change, and says that it may not have counted.
   slow = new Promise((ok) => (go = ok));
@@ -181,6 +221,28 @@ try {
   assert.ok((await access.innerText()).includes("robin-b"));
   await access.getByRole("button", { name: "Revoke Twin (2)" }).click();
   await access.getByText("has no access to entries").waitFor();
+
+  // The vault locks by itself while Permissions is open. Nobody touches the
+  // window, and still no name from it stays there.
+  await second.click();
+  await page.getByLabel("Bot", { exact: true }).selectOption("one");
+  await button("Grant access");
+  await page
+    .locator("main")
+    .getByRole("button", { name: "Revoke", exact: true })
+    .waitFor();
+  f.advance(299000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await access.getByText("Twin (2)").waitFor();
+  f.advance(2000);
+  await access.getByText("The vault is locked").waitFor();
+  assert.ok(!(await access.innerText()).includes("Twin"));
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("posse-vault-locked")),
+  );
+  await fill("passphrase", pass);
+  await button("Unlock");
+  await second.waitFor();
 
   // An import says what it leaves behind.
   await page.getByLabel("Import file").setInputFiles({
@@ -264,9 +326,11 @@ try {
   await fill("repeat", other);
   await button("Create vault");
   await page.getByText("get started").waitFor();
+  // Another name, such as one from a second download or an email, is no
+  // reason to refuse it.
   const choose = () =>
     page.getByLabel("Import file").setInputFiles({
-      name: "Posse.posse-vault",
+      name: "Posse.posse-vault (1).txt",
       mimeType: "application/octet-stream",
       buffer: file,
     });
@@ -287,6 +351,7 @@ try {
       path: process.env.VAULT_SHOTS + "/list.png",
       fullPage: true,
     });
+  await gone(code, code.replaceAll("-", ""), pass, other, "sample-hidden");
   console.log("Vault panel passed");
 } finally {
   await browser.close();

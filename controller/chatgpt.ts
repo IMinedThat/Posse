@@ -59,6 +59,10 @@ export async function chatgptSignin(origin: string) {
   cancelLogin("Your browser didn’t open. Try again.");
   return 503;
 }
+export function chatgptCancel() {
+  cancelLogin();
+  return 200;
+}
 export async function chatgptSignout() {
   try {
     await endLogin();

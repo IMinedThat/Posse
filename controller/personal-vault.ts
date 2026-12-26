@@ -80,8 +80,10 @@ export function personalVault(
 
   let epoch = 0;
   const cuts = new Map<string, number>();
-  function lock() {
-    epoch++;
+  // Told whenever something that was allowed may not count anymore, whichever
+  // way that happened. The timer and sleep have nobody else to say it.
+  let tell = () => {};
+  function forget() {
     open = undefined;
     picked = undefined;
     notice = undefined;
@@ -89,6 +91,11 @@ export function personalVault(
     box.close();
     clearTimeout(timer);
     clearInterval(pulse);
+  }
+  function lock() {
+    epoch++;
+    forget();
+    tell();
   }
   // Only the person keeps it open. What bots do doesn't count.
   function stay() {
@@ -100,8 +107,9 @@ export function personalVault(
     timer.unref();
   }
   // The window locks it when the Mac sleeps or its screen locks. This notices
-  // sleep without the window, once the Mac is awake again.
-  const slept = () => clock() - beat > nap;
+  // sleep without the window, once the Mac is awake again. A clock that was set
+  // back would keep it open for longer, so that counts too.
+  const slept = () => Math.abs(clock() - beat) > nap;
   function begin(kept: Kept) {
     until = now() + kept.minutes * 60000;
     open = kept;
@@ -192,7 +200,10 @@ export function personalVault(
       Buffer.from(JSON.stringify(Object.fromEntries(next))),
     );
   }
-  const cut = (bot: string) => void cuts.set(bot, (cuts.get(bot) ?? 0) + 1);
+  function cut(bot: string) {
+    cuts.set(bot, (cuts.get(bot) ?? 0) + 1);
+    tell();
+  }
   function clean(kept: Kept) {
     let changed = false;
     for (const entry of kept.entries) {
@@ -240,6 +251,7 @@ export function personalVault(
       label(next);
       await save(next);
       if (open === before) open = next;
+      tell();
       return result;
     });
   async function save(kept: Kept, passphrase?: string, original?: Buffer) {
@@ -345,6 +357,7 @@ export function personalVault(
 
   return {
     lock,
+    watch: (told: () => void) => void (tell = told),
     // Changes when anything allowed before doesn't count for this bot anymore.
     epoch: (bot: string) => epoch + "." + (cuts.get(bot) ?? 0),
     // Ends what this bot is about to do with it. Access stays as it is.
@@ -377,16 +390,22 @@ export function personalVault(
         if (box.exists())
           throw new VaultError("There is a vault already.", 409);
         const kept: Kept = { version: 2, minutes: 5, entries: [] };
-        await save(kept, passphrase);
-        if (!revoked) await record(new Map([["*", randomUUID()]]));
-        begin(kept);
+        try {
+          await save(kept, passphrase);
+          if (!revoked) await record(new Map([["*", randomUUID()]]));
+          begin(kept);
+        } finally {
+          if (!open) forget();
+        }
       }),
     // With `copy`, from the second copy, when the file itself is damaged.
     unlock: (passphrase: unknown, copy: unknown = false) =>
       inTurn(async () => {
         ready();
         if (!box.exists()) throw new VaultError("Create a vault first.", 404);
-        open = undefined;
+        // Another window may ask while it is open. It then starts over, and a
+        // wrong passphrase leaves it locked.
+        forget();
         try {
           const { kept, notice: news } = await attempt(passphrase, (typed) =>
             load(typed, copy === true),
@@ -394,7 +413,10 @@ export function personalVault(
           begin(kept);
           notice = news;
         } catch (e) {
-          if (!open) box.close();
+          if (!open) {
+            forget();
+            tell();
+          }
           if (
             !copy &&
             e instanceof VaultError &&
@@ -560,11 +582,13 @@ export function personalVault(
     // What one bot may use, for the page with its permissions.
     access(bot: unknown) {
       const kept = look();
-      if (!kept) return { exists: box.exists(), locked: true, entries: [] };
+      if (!kept)
+        return { exists: box.exists(), locked: true, left: 0, entries: [] };
       const called = names(kept.entries);
       return {
         exists: true,
         locked: false,
+        left: until - now(),
         entries: kept.entries.flatMap((e) => {
           const grant = may(e, String(bot));
           if (!grant) return [];

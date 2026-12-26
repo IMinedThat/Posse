@@ -58,7 +58,8 @@ export async function vaultRequest(
       case "reveal": {
         const value = vault.reveal(b.id, b.field);
         vault.stay();
-        return { status: 200, body: { value } };
+        // It stays open for longer now, and the page has to know that.
+        return { status: 200, body: { value, left: vault.state().left } };
       }
       case "grant": {
         const bot = (await bots()).find((x) => x.id === b.bot);

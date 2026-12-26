@@ -44,29 +44,20 @@
     transition: none !important;
   }
   /* Nobody has been here for a while, so after two minutes a sleeping face
-     stops breathing too. Its letters come back and stay. */
+     stops breathing too. Its letters end on their way up, where they can be
+     read, and stay there. That is part of the same animation, because WebKit
+     draws a letter with two of them on the processor, sixty times a second. */
   :root .face[data-mood="asleep"]:not([data-still]) > :is(svg, img) {
     animation-iteration-count: 32;
   }
   :root .face:not([data-still]) > .snore i {
-    --slept: calc(var(--seed, 0) * -0.7s);
-    animation:
-      drift 3.7s ease-out var(--slept) 32,
-      letters-stay 0.6s ease-out calc(var(--slept) + 118.4s);
-  }
-  :root .face:not([data-still]) > .snore i:last-child {
-    --slept: calc(var(--seed, 0) * -0.7s - 2.8s);
-    animation-delay: var(--slept), calc(var(--slept) + 118.4s);
+    animation-iteration-count: 32.4;
+    animation-fill-mode: forwards;
   }
 }
 @keyframes settle-down {
   45% {
     translate: 0 4%;
     scale: 1.03 0.95;
-  }
-}
-@keyframes letters-stay {
-  from {
-    opacity: 0;
   }
 }

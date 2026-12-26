@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { nameless, target, unclear } from "./demonstration.ts";
 import { Path, Words } from "./teach-steps.tsx";
 export type Trial = {
@@ -53,9 +53,20 @@ export function Rehearsal({
   const label = target(line);
   const looking = !!screen?.manual && !!label && !over;
   const flagged = steps.flatMap((_, i) => (verdicts[i] === false ? [i] : []));
+  // Ended early, so nothing is said about the steps nobody looked at.
+  const missed = steps.filter((_, i) => verdicts[i] === undefined).length;
+  // The buttons change at the end and at the start. The keys go along instead
+  // of falling out of the dialog, and the heading says where they are.
+  const head = useRef<HTMLHeadingElement>(null);
+  const before = useRef(over);
+  useEffect(() => {
+    if (before.current !== over) head.current?.focus({ preventScroll: true });
+    before.current = over;
+  }, [over]);
   function go(to: number) {
     step(to);
     set("");
+    wait(false);
   }
   function say(good: boolean) {
     judge({ ...verdicts, [index]: good });
@@ -86,9 +97,9 @@ export function Rehearsal({
                     Math.floor(((e.clientX - box.left) * 1024) / box.width),
                     Math.floor(((e.clientY - box.top) * 680) / box.height),
                   );
-                  wait(false);
                   // The answer belongs to the step that asked.
                   if (current.current !== at) return;
+                  wait(false);
                   set(
                     !name || name === "pause"
                       ? "Posse can’t tell on this screen. Go by what you see."
@@ -108,7 +119,9 @@ export function Rehearsal({
         </div>
       )}
       <div className="teach-guide">
-        <h3>{trial.title}</h3>
+        <h3 ref={head} tabIndex={-1}>
+          {trial.title}
+        </h3>
         {over ? (
           <>
             <p role="status">
@@ -116,9 +129,15 @@ export function Rehearsal({
                 ? flagged.length === 1
                   ? "1 step needs work."
                   : flagged.length + " steps need work."
-                : "All " +
-                  steps.length +
-                  " steps look right. Nothing has run yet."}
+                : missed
+                  ? "Nothing needs work so far."
+                  : "All " +
+                    steps.length +
+                    " steps look right. Nothing has run yet."}
+              {!!missed &&
+                (missed === 1
+                  ? " 1 step wasn’t checked."
+                  : " " + missed + " steps weren’t checked.")}
             </p>
             {!!flagged.length && (
               <ul className="teach-flagged">
@@ -141,6 +160,16 @@ export function Rehearsal({
               ) : (
                 <button type="button" className="white" onClick={trial.use}>
                   Use in chat
+                </button>
+              )}
+              {!!missed && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    go(steps.findIndex((_, i) => verdicts[i] === undefined))
+                  }
+                >
+                  Go on
                 </button>
               )}
               <button type="button" onClick={() => go(0)}>
@@ -168,6 +197,13 @@ export function Rehearsal({
               {notes.map((note) => (
                 <small key={note}>{note}</small>
               ))}
+              {verdicts[index] !== undefined && (
+                <small>
+                  {verdicts[index]
+                    ? "You said this looks right."
+                    : "You marked this one."}
+                </small>
+              )}
               {unclear(line) && (
                 <small className="teach-careful">
                   {bot} can’t find this one. Mark it, and then say what it was.
@@ -211,29 +247,26 @@ export function Rehearsal({
                   " do this from these words alone?"}
             </p>
             <div className="teach-actions">
-              <button
-                type="button"
-                className="white"
-                disabled={busy}
-                onClick={() => say(true)}
-              >
+              <button type="button" className="white" onClick={() => say(true)}>
                 Looks right
               </button>
-              <button type="button" disabled={busy} onClick={() => say(false)}>
+              <button type="button" onClick={() => say(false)}>
                 Needs work
               </button>
               {index > 0 && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => go(index - 1)}
-                >
+                <button type="button" onClick={() => go(index - 1)}>
                   Back
                 </button>
               )}
             </div>
             <div className="teach-quiet">
-              <button type="button" onClick={trial.close}>
+              <button
+                type="button"
+                // What was marked is worth more than one press.
+                onClick={() =>
+                  flagged.length ? go(steps.length) : trial.close()
+                }
+              >
                 End test
               </button>
               <small>Nothing is clicked, typed or sent.</small>

@@ -13,6 +13,7 @@ import type { AddressInfo } from "node:net";
 const url = "https://mcp.notion.com/mcp",
   home = "https://mcp.notion.com";
 const posts: { path: string; body: Record<string, string> }[] = [];
+let forbidden: unknown;
 let life = 3600,
   refuse = 0,
   issuer = home;
@@ -29,10 +30,12 @@ const server = createServer(async (req, res) => {
       req.headers.authorization !== "Bearer sheet-fixture"
     )
       return answer({}, 401);
+    if (forbidden) return answer({ error: forbidden }, 403);
     return answer({ path, values: [[42]] });
   }
   if (path === "/mcp/readonly") {
     const { method, id } = JSON.parse(raw);
+    if (forbidden) return answer({}, 403);
     if (
       req.headers.authorization !== "Bearer github_pat_" + "x".repeat(30) ||
       !req.headers["x-mcp-tools"]
@@ -266,6 +269,16 @@ test("GitHub validates a fine-grained token before saving and filters writes", a
     ["search_repositories"],
   );
   assert.ok(!JSON.stringify(accounts()).includes(token));
+  // It may not read one thing. That doesn't take the token away, so whatever
+  // else it is for goes on working.
+  const { AccessError } = await import("../controller/remote.ts");
+  forbidden = {};
+  await assert.rejects(
+    inspect(github, AbortSignal.timeout(2000), token),
+    (e: Error) => !(e instanceof AccessError) && /didn’t allow/.test(e.message),
+  );
+  forbidden = undefined;
+  assert.equal(await accountToken(github), token);
   await signOut(github);
   assert.equal(await accountToken(github), undefined);
 });
@@ -311,4 +324,24 @@ test("a pinned Sheets read sends a GET to Google and rejects changed grants", as
     managedRead(row, args, signal, "wrong-token"),
     /Reconnect Google/,
   );
+  // Google says no in several ways, and each has its own remedy.
+  for (const [said, help] of [
+    [
+      { message: "x", details: [{ reason: "SERVICE_DISABLED" }] },
+      /Turn on the Google Sheets API/,
+    ],
+    [
+      { message: "Request had insufficient authentication scopes." },
+      /missing a permission.*Sign out and in/,
+    ],
+    [
+      { message: "The caller does not have permission" },
+      /Check that this account can open it/,
+    ],
+    [{ errors: [{ reason: "rateLimitExceeded" }] }, /limit/],
+  ] as const) {
+    forbidden = said;
+    await assert.rejects(managedRead(row, args, signal, token), help);
+  }
+  forbidden = undefined;
 });

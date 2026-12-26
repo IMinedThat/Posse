@@ -13,6 +13,8 @@ export function PointChat(props: PointChatProps) {
     native() ? "" : "picture",
   );
   const [problem, report] = useState("");
+  // It was allowed when it opened, and then macOS gave no picture.
+  const [refused, refuse] = useState(false);
   useEffect(() => {
     if (way) return;
     let here = true;
@@ -27,13 +29,26 @@ export function PointChat(props: PointChatProps) {
   }, [way]);
   if (way === "picture") return <PointPicture {...props} />;
   if (way === "allow")
-    return <Allow other={() => go("picture")} again={() => go("")} />;
+    return (
+      <Allow
+        refused={refused}
+        other={() => go("picture")}
+        again={() => {
+          refuse(false);
+          go("");
+        }}
+      />
+    );
   if (way === "screen" && !problem)
     return (
       <OnScreen
         {...props}
         other={() => go("picture")}
         failed={(why) => report(why)}
+        refused={() => {
+          refuse(true);
+          go("allow");
+        }}
       />
     );
   return (
@@ -53,38 +68,69 @@ export function PointChat(props: PointChatProps) {
   );
 }
 
-function Allow({ other, again }: { other: () => void; again: () => void }) {
-  const [asked, ask] = useState(false);
+function Allow({
+  refused,
+  other,
+  again,
+}: {
+  // macOS said yes before and still gave no picture, so asking it proves
+  // nothing. Whoever is here presses Try again.
+  refused: boolean;
+  other: () => void;
+  again: () => void;
+}) {
+  const [asked, ask] = useState(refused);
+  // They were in System Settings, and macOS still says no.
+  const [still, stay] = useState(false);
+  const been = useRef(false);
   // Someone who comes back from System Settings doesn't press anything twice.
   useEffect(() => {
     if (!asked) return;
-    const look = () => void access().then((now) => now === "on" && again());
+    let here = true;
+    const look = () =>
+      void access().then((now) => {
+        if (!here) return;
+        if (now === "on" && !refused) again();
+        else if (been.current && now !== "on") stay(true);
+      });
     window.addEventListener("focus", look);
-    return () => window.removeEventListener("focus", look);
+    return () => {
+      here = false;
+      window.removeEventListener("focus", look);
+    };
   }, [asked]);
   return (
     <div className="point-chat">
       <p className="point-lead">
-        Point at anything on your Mac and ask about it. For that, macOS has to
-        let Posse see your screen.
+        {refused
+          ? "macOS didn’t let Posse see your screen. Your message is still here, and nothing was added or sent."
+          : "Point at anything on your Mac and ask about it. For that, macOS has to let Posse see your screen."}
       </p>
-      <p className="point-lead">
-        Posse takes one picture when you press, keeps the part you chose and
-        puts it in your message. Nothing is sent before you say so.
-      </p>
+      {!refused && (
+        <p className="point-lead">
+          Posse takes one picture when you press, keeps the part you chose and
+          puts it in your message. Nothing is sent before you say so.
+        </p>
+      )}
       {asked && (
         <small role="status">
-          Turn on Posse under Screen Recording. If macOS asks you to reopen
-          Posse, do that and press Point and chat again.
+          {still
+            ? "macOS still says no. If Posse is already turned on there, quit Posse and open it again. A picture works without this."
+            : "Turn on Posse under Screen Recording. If macOS asks you to reopen Posse, do that and press Point and chat again."}
         </small>
       )}
       <div className="point-choices">
         <button
           className="white"
+          // Someone who was just on the other screen has no focus here yet.
+          autoFocus={refused}
           onClick={() => {
             // The first time macOS asks by itself. After that only its settings
             // can change it.
-            if (asked) return void settings();
+            if (asked) {
+              been.current = true;
+              return void settings();
+            }
             void access(true).then((now) =>
               now === "on" ? again() : ask(true),
             );
@@ -92,6 +138,7 @@ function Allow({ other, again }: { other: () => void; again: () => void }) {
         >
           {asked ? "Open System Settings" : "Allow in macOS"}
         </button>
+        {(refused || still) && <button onClick={again}>Try again</button>}
         <button onClick={other}>Use a picture</button>
       </div>
     </div>
@@ -103,8 +150,13 @@ function Allow({ other, again }: { other: () => void; again: () => void }) {
 function OnScreen({
   other,
   failed,
+  refused,
   ...props
-}: PointChatProps & { other: () => void; failed: (why: string) => void }) {
+}: PointChatProps & {
+  other: () => void;
+  failed: (why: string) => void;
+  refused: () => void;
+}) {
   const now = useRef(props);
   now.current = props;
   const leaving = useRef<() => void>(undefined);
@@ -146,6 +198,7 @@ function OnScreen({
         if (file && what) pointed.set(file, what);
         leaving.current = file && (() => add(file, text));
       } else if (word.kind === "other") leaving.current = other;
+      else if (word.kind === "refused") leaving.current = refused;
       else if (word.kind === "closed") (leaving.current ?? now.current.close)();
     });
     const { bot, name, color, local, listens, billed, turns } = now.current;

@@ -132,7 +132,7 @@ const sections = [
   [
     "Accounts",
     KeyRound,
-    "chatgpt claude openai anthropic google gemini elevenlabs voice api key sign in connect plan provider model",
+    "chatgpt claude openai anthropic google gemini grok openrouter opencode zen ollama compatible elevenlabs voice api key sign in connect plan provider model",
   ],
   [
     "Permissions",

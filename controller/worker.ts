@@ -66,7 +66,14 @@ import { action, short, stepped, stepForOwner, thinking, writing } from "./steps
 import type { Step } from "./steps.ts";
 import { follow } from "./news.ts";
 import { separately } from "./separately.ts";
-import { included, isEffort, keyAuth, onPlan } from "./providers.ts";
+import {
+  included,
+  isEffort,
+  keyAuth,
+  onPlan,
+  loopback,
+  validModel,
+} from "./providers.ts";
 import { tasks } from "./tasks.ts";
 import { roomAction } from "./rooms.ts";
 import { cli, names, binary, standard } from "./cli.ts";
@@ -103,8 +110,10 @@ import {
   canAsk,
   collect,
   handoffs,
+  outstanding,
+  returning,
 } from "./handoffs.ts";
-import { passedOn } from "./teamwork.ts";
+import { passedOn, wanted } from "./teamwork.ts";
 import { access, devices, redeem } from "./devices.ts";
 import { manage, tick, plain } from "./routines.ts";
 import type { PoolClient } from "pg";
@@ -308,21 +317,20 @@ async function replaceProfile(
       return 400;
     if ("connection" in change) {
       if (
-        ![
-          "none",
-          "anthropic",
-          "api-key",
-          "chatgpt",
-          "claude",
-          "gemini",
-        ].includes(change.connection)
+        change.connection !== "none" &&
+        !keyAuth(change.connection) &&
+        !onPlan(change.connection) &&
+        !loopback(change.connection)
       )
         return 400;
       if (
         change.connection !== "none" &&
         (!change.remote ||
           typeof change.remote !== "string" ||
-          !/^[-a-zA-Z0-9_.:]{1,100}$/.test(change.remote))
+          !validModel(
+            change.remote,
+            change.connection === "openrouter" || loopback(change.connection),
+          ))
       )
         return 400;
       if (
@@ -727,7 +735,7 @@ async function listen(conversation: string) {
         const {
           rows: [identity],
         } = await pool.query(
-          "SELECT name,instructions,memory,input_rate,output_rate,auto_model,economy,usage_alert,remote_model,effort,cyber,auto_handoff FROM conversations JOIN bots ON bot=bots.id WHERE conversations.id=$1 AND identity_revision=$2",
+          "SELECT name,role_label,instructions,memory,input_rate,output_rate,auto_model,economy,usage_alert,remote_model,effort,cyber,auto_handoff FROM conversations JOIN bots ON bot=bots.id WHERE conversations.id=$1 AND identity_revision=$2",
           [conversation, claim.rows[0].identity_revision],
         );
         const { auth, side_id, round_id, team_task } = claim.rows[0];
@@ -738,6 +746,12 @@ async function listen(conversation: string) {
         const given =
           restricted && !side_id && !round_id
             ? await assignment(id)
+            : undefined;
+        // What came back from other bots is written up with nothing to act with.
+        // It is this bot's own chat, so it still knows the person.
+        const result =
+          plan && restricted && !given && !team_task && !side_id && !round_id
+            ? await returning(id)
             : undefined;
         // Mail and other things from outside are only ever read, never acted
         // on, so a bot gets nothing to act with while it reads them.
@@ -781,13 +795,17 @@ async function listen(conversation: string) {
               ])
             ).rowCount,
         };
-        if (own)
-          turn.earlier = (
-            await pool.query(
-              "SELECT coalesce(string_agg(prompt,E'\\n'),'') AS said FROM (SELECT prompt FROM runs r WHERE conversation=$1 AND id<>$2 AND NOT restricted AND NOT EXISTS(SELECT FROM deliveries d WHERE d.run=r.id) ORDER BY created DESC LIMIT 50) x",
-              [conversation, id],
-            )
-          ).rows[0].said;
+        // What the person wrote before, newest first.
+        const wrote = own
+          ? ((
+              await pool.query(
+                "SELECT prompt AS text,created FROM runs r WHERE conversation=$1 AND id<>$2 AND NOT restricted AND NOT EXISTS(SELECT FROM deliveries d WHERE d.run=r.id) ORDER BY created DESC LIMIT 50",
+                [conversation, id],
+              )
+            ).rows as { text: string; created: Date }[])
+          : [];
+        turn.earlier = wrote.map((x) => x.text).join("\n");
+        const work = own && plan ? await outstanding(conversation) : undefined;
         if (called) {
           turn.earlier = called.words + "\n" + turn.earlier;
           turn.heard = true;
@@ -844,7 +862,10 @@ async function listen(conversation: string) {
                 conversation,
                 run: id,
                 message: claim.rows[0].prompt,
+                earlier: wrote,
                 bots,
+                self: { name: identity.name, role: identity.role_label },
+                open: work?.open,
                 // Files can hold someone else's words, so whoever sends some
                 // also says which bot they want.
                 chooses:
@@ -902,16 +923,24 @@ async function listen(conversation: string) {
                   : spoken?.task,
               restricted: restricted && !first && !(plan && side_id),
               side: !!side_id,
+              returned: result !== undefined,
               facts:
-                restricted || !included(auth)
-                  ? ""
-                  : (await recall(conversation, prompt, id, 4, plan)) +
-                    (await lastCall(conversation, prompt)),
+                result !== undefined
+                  ? await recall(conversation, result, id, 4, plan)
+                  : restricted || !included(auth)
+                    ? ""
+                    : (await recall(
+                        conversation,
+                        schedule ? prompt : wanted(prompt, wrote[0]?.text),
+                        id,
+                        4,
+                        plan,
+                      )) + (await lastCall(conversation, prompt)),
               scheduled:
                 schedule &&
                 `This is your own schedule “${schedule.name}”, due ${day(schedule.due)} at ${clock(schedule.due)}. ${schedule.late ? "Posse wasn’t running then, so it is late. Mention that if the time matters. " : ""}The person set it up earlier and isn’t in the chat now. Do it now and write the result to them. Don’t ask questions first.`,
               around: own
-                ? [await schedules(conversation), otherBots(bots)]
+                ? [await schedules(conversation), otherBots(bots), work?.note]
                     .filter(Boolean)
                     .join("\n\n")
                 : "",
@@ -922,6 +951,9 @@ async function listen(conversation: string) {
             id,
             text: prompt + evidence,
             onAttachment: () => void (turn.outside = true),
+            cut: own
+              ? "[Posse: This chat goes further back than what you see here. Look with earlier_in_this_chat before you ask for something again or say you don’t know it.]"
+              : undefined,
             notes: [
               own && (await shownEmails(conversation)),
               called ? called.note : false,
@@ -1082,15 +1114,15 @@ async function listen(conversation: string) {
                 sites: web && (!restricted || side_id) ? namedSites(run.prompt) : [],
               },
             );
-            const wrote = before.slice(0, 3).map((x) => x.prompt);
-            wrote.reverse().push(turn.message);
+            const asked = before.slice(0, 3).map((x) => x.prompt);
+            asked.reverse().push(turn.message);
             if (
               mail &&
               !kept.left() &&
               typedOut(said) &&
-              wrote.some(asksForMail)
+              asked.some(asksForMail)
             ) {
-              const again = cardAfterAll(wrote, said);
+              const again = cardAfterAll(asked, said);
               turn.known = again[1].content;
               // The answer is there, so trouble with this changes nothing.
               const used = await ask(again, () => {}, {
@@ -1123,10 +1155,10 @@ async function listen(conversation: string) {
           );
         const provider = await bridge(
           messages,
-          key ? "" : modelPath(run.model),
+          key || loopback(run.auth) ? "" : modelPath(run.model),
           run.engine === "hermes" ? home : undefined,
-          key
-            ? { apiKey: key, model: run.model, provider: run.auth }
+          key || loopback(run.auth)
+            ? { apiKey: key ?? "", model: run.model, provider: run.auth }
             : undefined,
           (u) => {
             pending = pending.then(() => record(u));

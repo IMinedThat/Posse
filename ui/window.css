@@ -1203,45 +1203,7 @@ button.team-step:hover {
   color: #151515;
   font: bold 29px system-ui;
 }
-/* First run and choosing a main bot */
-[data-live] .first-run {
-  display: grid;
-  gap: 12px;
-  width: min(100%, 320px);
-  margin: 14px auto 0;
-  text-align: left;
-}
-[data-live] .first-run :is(h2, p) {
-  margin: 0;
-  text-align: center;
-}
-[data-live] .first-run h2 {
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-[data-live] article .first-run p {
-  max-width: none;
-  padding: 0;
-  border-radius: 0;
-  background: none;
-}
-[data-live] article .first-run p,
-.first-run label {
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.45;
-}
-.first-run input {
-  width: 100%;
-  margin-top: 5px;
-  padding: 9px 11px;
-  border: 1px solid var(--edge, #444);
-  border-radius: 10px;
-  background: var(--paper);
-  color: var(--ink-soft);
-  font-size: 14px;
-}
+/* Connecting from an empty chat, and choosing a main bot */
 .connect-first {
   display: grid;
   justify-items: center;
@@ -1263,18 +1225,6 @@ button.team-step:hover {
 }
 .connect-first button svg + svg {
   margin-right: 3px;
-}
-.first-run .connection-link {
-  justify-self: center;
-  color: var(--muted);
-}
-.first-run .actions {
-  justify-content: center;
-  margin: 0;
-}
-.first-run .actions button {
-  padding: 8px 16px;
-  border-radius: 18px;
 }
 [data-live] [role="dialog"] .replace-main .setting-row {
   display: flex;

@@ -4,7 +4,9 @@ import { pool } from "./database.ts";
 import { root } from "./workspace.ts";
 import { sealed } from "./sealed.ts";
 import { usable } from "./keychain.ts";
-import { ConnectionError, Unreachable } from "./native.ts";
+import { ConnectionError, NotSent, Unreachable } from "./native.ts";
+import { explain, Failed, Unchanged } from "./app-results.ts";
+import { unsettled } from "./app-doubts.ts";
 import { openPage } from "./pages.ts";
 import type { Going, Tool } from "./inference.ts";
 import { apps } from "./app-catalog.ts";
@@ -67,10 +69,11 @@ import {
   inputs,
   combined,
   parameters,
-  active,
   link,
   ownAddress,
   request,
+  standing,
+  turnedAway,
   validateKey,
   transport,
   personalAccounts,
@@ -112,17 +115,20 @@ async function save(next: Store) {
 async function state(): Promise<AppState> {
   return {
     configured: !!store.key,
+    expired: !!store.key && turnedAway(store.key),
     personal:
       typeof store.key === "string" ? undefined : store.key.name || "For You",
     login: login.view(),
     durable: usable(),
     accounts: store.accounts.map(
-      ({ id, label, active, app, lapsed, address }) => ({
+      ({ id, label, active, app, lapsed, address, denied }) => ({
         id,
         label,
         active,
         app,
         lapsed,
+        denied: denied?.length ? denied : undefined,
+        stopped: stopped.has(id) || undefined,
         signing: watching.has(id),
         // Only what is known already. Opening Marketplace asks nobody.
         address,
@@ -145,7 +151,7 @@ const appOf = (account: Linked) => apps.find((t) => t.id === account.app)!;
 const service = (a: Linked) => appOf(a).name + " · " + a.label;
 // Which account it is only matters to a person who has more than one.
 const shown = (a: Linked) =>
-  store.accounts.some((other) => other !== a && other.app === a.app)
+  store.accounts.some((other) => other.id !== a.id && other.app === a.app)
     ? service(a)
     : appOf(a).name;
 // What one use of an action does, for the chat.
@@ -174,7 +180,7 @@ const find = (id: string) => store.accounts.find((item) => item.id === id);
 const replace = (a: Linked, next: Linked) =>
   save({
     ...store,
-    accounts: store.accounts.map((item) => (item === a ? next : item)),
+    accounts: store.accounts.map((item) => (item.id === a.id ? next : item)),
   });
 // A name nobody has to think of, for the first account of an app.
 function unused(app: string, label: string) {
@@ -186,28 +192,46 @@ function unused(app: string, label: string) {
   for (let i = 2; taken(name); i++) name = label.slice(0, 26) + " " + i;
   return name;
 }
-// Asks Composio where one account stands. True once it can be used.
-async function settle(a: Linked) {
-  const { next, lapsed, ...known } = a;
-  // It could be another mailbox this time.
-  const now = { ...known, ...next, ...(next && { address: undefined }) };
-  const valid = await active(store.key, now);
-  if (valid && next) {
-    // Anything a bot had started with the old sign-in ends here.
-    await pool.query(
-      "UPDATE app_grants SET revision=gen_random_uuid() WHERE account=$1",
-      [a.id],
-    );
-    // It could be someone else's account now, so nothing goes unasked there.
-    await permissions.forget(a.id, "never");
+// Sign-ins that ended in the browser without an account.
+const stopped = new Set<string>();
+// Asks Composio where one account stands. True once it can be used. A new
+// sign-in only takes the place of the old one when it is finished, so one that
+// still works keeps working until then.
+async function settle(a: Linked): Promise<boolean> {
+  const { next, lapsed, denied, ...known } = a;
+  if (next) {
+    // It could be another mailbox this time.
+    const now = { ...known, ...next, address: undefined };
+    const how = await standing(store.key, now);
+    if (how === "active") {
+      // Anything a bot had started with the old sign-in ends here.
+      await pool.query(
+        "UPDATE app_grants SET revision=gen_random_uuid() WHERE account=$1",
+        [a.id],
+      );
+      // It could be someone else's account now, so nothing goes unasked there.
+      await permissions.forget(a.id, "never");
+      await replace(a, { ...now, active: true });
+      arrived(a.id);
+      return true;
+    }
+    if (how === "ended") {
+      stopped.add(a.id);
+      await replace(a, { ...known, lapsed, denied });
+      return settle(find(a.id)!);
+    }
+    if (!a.active) return false;
   }
-  if (valid && (next || !a.active)) {
-    await replace(a, { ...now, active: true });
+  const how = await standing(store.key, a);
+  const valid = how === "active";
+  if (valid && !a.active) {
+    stopped.delete(a.id);
+    await replace(a, { ...known, active: true });
     arrived(a.id);
   } else if (!valid && a.active) {
     await replace(a, { ...a, active: false, lapsed: true });
     void reseat(a.id);
-  }
+  } else if (how === "ended" && !a.lapsed) stopped.add(a.id);
   return valid;
 }
 // Finishes a sign-in even when Marketplace was closed in the meantime.
@@ -220,7 +244,9 @@ async function watch(id: string) {
     if (watching.get(id) !== turn) return;
     const done = await inTurn(async () => {
       const a = find(id);
-      return !a || settle(a);
+      if (!a) return true;
+      const usable = await settle(a);
+      return stopped.has(id) || (usable && !find(id)?.next);
     }).catch(() => false);
     if (done) break;
   }
@@ -228,8 +254,37 @@ async function watch(id: string) {
 }
 // Starts a sign-in in the person's browser. watch() finishes it.
 async function begin(id: string, url: string) {
+  stopped.delete(id);
   void watch(id);
   return { id, url, opened: await openPage(url) };
+}
+// Composio ended the sign-in of the person themselves. The same one can be renewed.
+const renewable = () =>
+  !!store.key && typeof store.key !== "string" && turnedAway(store.key);
+// A new sign-in to Composio, or a new key. If it is for the same place, every
+// account and what each bot may do with it stays. Otherwise nothing changes,
+// because those accounts can't be reached from there.
+async function signedIn(key: Credential) {
+  const before = store.key;
+  if (!before) return save({ key, accounts: [] });
+  const same =
+    typeof before === "string" || typeof key === "string"
+      ? typeof before === typeof key && (await reaches(key))
+      : key.user === before.user &&
+        key.org === before.org &&
+        key.project === before.project;
+  requireThat(
+    same,
+    "This is a different Composio account or project, so nothing was changed. Use the one from before, or disconnect Composio first.",
+  );
+  await save({ ...store, key });
+  for (const { id } of store.accounts) void reseat(id);
+}
+// Whether a key is for the project that has these accounts.
+async function reaches(key: Credential) {
+  for (const a of store.accounts)
+    if ((await standing(key, a)) === "active") return true;
+  return !store.accounts.length;
 }
 async function join(app: App, label: string) {
   const { account, url } = await link(store.key, app.id, label);
@@ -245,7 +300,9 @@ async function renew(a: Linked) {
   const { user, remote } = account;
   await replace(
     a,
-    a.lapsed ? { ...a, next: { user, remote } } : { ...a, user, remote },
+    a.active || a.lapsed
+      ? { ...a, next: { user, remote } }
+      : { ...a, user, remote },
   );
   return begin(a.id, url);
 }
@@ -313,6 +370,9 @@ function shownBoxes({ account, action, args }: Seat) {
     ]),
   );
 }
+// This mailbox said that its sign-in doesn't cover sending.
+const barred = (a: Linked, action: AppAction) =>
+  !!a.denied?.includes((action === email ? letter(a) : action)?.slug ?? "");
 function seen(draft: Seat): Partial<Step> {
   const { account, args } = draft;
   const a = account ? find(account) : undefined;
@@ -327,7 +387,7 @@ function seen(draft: Seat): Partial<Step> {
     .map((k): [string, string] => [named(action, k), own[k] ?? args[k]]);
   return {
     service: a ? shown(a) : "Email",
-    needs: !a ? "mailbox" : a.active ? null : "signin",
+    needs: !a ? "mailbox" : a.active && !barred(a, action) ? null : "signin",
     asked: a ? [["From", a.address ?? shown(a)], ...asked] : asked,
   };
 }
@@ -438,6 +498,16 @@ async function ruled(bot: string, b: any): Promise<MailRulesView> {
       : null,
   };
 }
+// Keeps what an app didn't allow, until it does or there is a new sign-in.
+const mark = (id: string, { slug }: AppAction, no: boolean) =>
+  inTurn(async () => {
+    const a = find(id);
+    if (!a || !!a.denied?.includes(slug) === no) return;
+    const denied = (a.denied ?? []).filter((s) => s !== slug);
+    if (no) denied.push(slug);
+    await replace(a, { ...a, denied: denied.length ? denied : undefined });
+    void reseat(id);
+  }).catch(() => {});
 // The change each account is busy with.
 const running = new Map<string, Promise<void>>();
 type How = {
@@ -449,6 +519,8 @@ type How = {
   strayed?: boolean;
   // It was asked for on a call.
   heard?: boolean;
+  // Nobody knows what became of the same change earlier in this chat.
+  repeat?: boolean;
   // Details from the vault are in this reply.
   shared?: () => boolean;
   going?: Partial<Pick<Going, "asks" | "sent">>;
@@ -459,7 +531,7 @@ async function run(
   action: AppAction,
   args: Record<string, unknown>,
   signal: AbortSignal,
-  { manual, own, strayed, heard, shared, going }: How = {},
+  { manual, own, strayed, heard, repeat, shared, going }: How = {},
 ) {
   const bot = grant.conversation;
   const key = store.key;
@@ -475,11 +547,17 @@ async function run(
       strayed,
       shared: shared?.(),
     });
-    return heard && action.write && found.says === "allow"
-      ? {
-          says: "ask" as const,
-          why: "You said this on a call. Check that it was heard right.",
-        }
+    if (!action.write || found.says === "block") return found;
+    const why = [
+      found.why,
+      heard &&
+        found.says === "allow" &&
+        "You said this on a call. Check that it was heard right.",
+      repeat &&
+        `The same change may already have been made earlier. Check ${shown(a)} first, so it isn’t made twice.`,
+    ].filter(Boolean);
+    return heard || repeat
+      ? { says: "ask" as const, why: why.join(" ") || undefined }
       : found;
   };
   const { says, why } = await judged();
@@ -487,6 +565,11 @@ async function run(
     await permissions.log(bot, "blocked", action.title, service(a));
     throw new ConnectionError(why!);
   }
+  // Its details can change meanwhile. Another sign-in makes it another account.
+  const current = () => {
+    const now = find(a.id);
+    return now?.remote === a.remote && now.user === a.user ? now : undefined;
+  };
   let asked = false;
   const call: typeof request = (...args) => {
     asked = true;
@@ -495,10 +578,7 @@ async function run(
   const check = async () => {
     requireThat(!find(a.id)?.lapsed, again(a, manual));
     requireThat(
-      (own || (await allowed(grant))) &&
-        store.key === key &&
-        store.accounts.includes(a) &&
-        a.active,
+      (own || (await allowed(grant))) && store.key === key && current()?.active,
     );
     const now = await judged();
     requireThat(now.says !== "block", now.why);
@@ -536,7 +616,7 @@ async function run(
     running.set(a.id, new Promise((ok) => (free = ok)));
   }
   try {
-    return await execute(
+    const output = await execute(
       key,
       a,
       action,
@@ -549,20 +629,35 @@ async function run(
       sent,
       says === "ask",
     );
+    // It is allowed after all.
+    if (current()?.denied?.includes(action.slug))
+      await mark(a.id, action, false);
+    return output;
   } catch (error) {
+    if (!asked || signal.aborted || error instanceof Unreachable) throw error;
+    const known = error instanceof Failed || error instanceof Unchanged;
     // An expired or withdrawn sign-in looks like any other refusal.
-    if (asked && !signal.aborted && !(error instanceof Unreachable)) {
-      const usable = await inTurn(async () => {
-        const now = find(a.id);
-        return now !== a || settle(a);
-      }).catch(() => true);
-      if (!usable)
-        throw new ConnectionError(
-          (action.write ? (error as Error).message + " " : "") +
-            again(a, manual),
-        );
+    const usable = await inTurn(async () => {
+      const now = current();
+      return !now || settle(now);
+    }).catch(() => true);
+    if (!usable) {
+      const signin = again(a, manual);
+      throw error instanceof NotSent
+        ? new NotSent("Nothing was changed. " + signin)
+        : new ConnectionError(
+            (action.write ? (error as Error).message + " " : "") + signin,
+          );
     }
-    throw error;
+    if (!known) throw error;
+    // Composio sees nothing wrong with the sign-in, but the app does. Then only
+    // the person can put it right, so Marketplace and the card offer it.
+    if (current() && ["scope", "signin"].includes(error.kind))
+      await mark(a.id, action, true);
+    const { kind } = error;
+    throw error instanceof Unchanged
+      ? new NotSent(explain(kind, shown(a), true))
+      : new ConnectionError(explain(kind, shown(a), false, error.detail));
   } finally {
     if (action.write) running.delete(a.id);
     free();
@@ -741,11 +836,10 @@ async function deliver(bot: string, draft: Draft) {
     // It may have waited for days. Asking first keeps an ended sign-in from
     // looking like an email that may have gone out.
     requireThat(
-      await inTurn(() =>
-        find(id) === a && a.active && !a.next
-          ? settle(a)
-          : Promise.resolve(false),
-      ),
+      await inTurn(async () => {
+        const now = find(id);
+        return !!now?.active && now.remote === a.remote && settle(now);
+      }),
       `${appOf(a).name} ended this sign-in, so nothing was sent. Sign in again, then send it.`,
     );
     let { args } = draft;
@@ -800,14 +894,15 @@ async function deliver(bot: string, draft: Draft) {
     );
   } catch (e) {
     // Once it had gone out, nobody can say. Before that, it simply waits again.
-    await (out
+    // The mailbox can also have said no, and then it certainly didn't.
+    await (out && !(e instanceof NotSent)
       ? drafts.move(draft, "sending", "unsure", { state: "unsure" })
       : drafts.move(draft, "sending", "open", {
           ...news(),
           state: "draft",
           result:
             e instanceof ConnectionError
-              ? e.message
+              ? e.message.replace(/^Nothing was changed/, "Nothing was sent")
               : "This didn’t work, so nothing was sent. Try again.",
         }));
     // Its card can offer another mailbox.
@@ -1094,7 +1189,7 @@ export async function appTools(
       );
     },
   };
-  const start = (
+  const start = async (
     u: (typeof usable)[number],
     action: AppAction,
     args: Record<string, unknown>,
@@ -1112,14 +1207,26 @@ export async function appTools(
         "Already requested in this turn. Check the app before trying again.",
       );
     const doubtful = strayed(action, args, turn);
+    const repeat =
+      action.write &&
+      (await unsettled(bot, reply, appOf(a).name, about(action, args)));
     // From here on, what this answer does may come from someone else.
     if (!action.write) turn.outside = true;
     return run(grant, a, action, args, signal, {
       strayed: doubtful,
       heard: turn.heard,
+      repeat,
       shared: () => !!turn.shared,
       going,
     });
+  };
+  // Said once for each account. Without it a bot says that it did something it
+  // has no tool for, or that nobody could.
+  const limits = ({ a, grant }: (typeof usable)[number]) => {
+    const { cannot, actions } = appOf(a);
+    const locked =
+      grant.level === "read" && actions.some((t) => t.write && !t.draft);
+    return ` Only the listed actions work with ${service(a)}. ${cannot ? `Posse can’t ${cannot} there. ` : ""}${locked ? "The person gave you read access only, and can allow changes in Marketplace. " : ""}If they ask for anything else, say that you can’t do it here and never say it was done.`;
   };
   const careful =
     "Changes the account. Only on the person's explicit request. Never retry automatically.";
@@ -1133,7 +1240,7 @@ export async function appTools(
         service: shown(u.a),
         write,
         shows,
-        description: `${service(u.a)}. Choose one action and give only its fields.${write ? " For the ones that change the account: " + careful : ""}\n${description}`,
+        description: `${service(u.a)}. Choose one action and give only its fields.${write ? " For the ones that change the account: " + careful : ""}${limits(u)}\n${description}`,
         parameters: shows ? withOlder(parameters) : parameters,
         about({ action: name, ...args }) {
           const action = u.actions.find((t) => known(t) === name);
@@ -1160,19 +1267,19 @@ export async function appTools(
     return [...(drafting ? [write] : []), ...each];
   }
   const each = usable.flatMap((u) =>
-    u.actions.map((action): Tool => ({
+    u.actions.map((action, i): Tool => ({
       name: toolName(known(action), u.a.id),
       service: shown(u.a),
       ...(action.draft
         ? {
             shows: true,
             step: "Writing an email…",
-            description: `${service(u.a)}. ${purpose(action)}.`,
+            description: `${service(u.a)}. ${purpose(action)}.${i ? "" : limits(u)}`,
             parameters: withOlder(parameters(action)),
           }
         : {
             write: action.write,
-            description: `${service(u.a)}. ${purpose(action)}. ${action.write ? careful : "Only reads."}`,
+            description: `${service(u.a)}. ${purpose(action)}. ${action.write ? careful : "Only reads."}${i ? "" : limits(u)}`,
             parameters: parameters(action),
           }),
       about: (args) => about(action, args),
@@ -1195,16 +1302,20 @@ async function connect(bot: string, id: unknown, app: unknown) {
   // It may have been finished in the meantime, while nobody was looking.
   const begun =
     own ?? store.accounts.find((a) => a.app === wanted.id && !a.active);
+  const ready = best(own ? [own] : mailboxes());
+  const missing = !!own && barred(own, actionOf(draft));
   if (
-    best(own ? [own] : mailboxes())?.active ||
-    (begun && (await settle(begun)))
+    (ready?.active && !missing) ||
+    (begun &&
+      (await settle(begun)) &&
+      !barred(find(begun.id)!, actionOf(draft)))
   ) {
     await reseat(draft.account ?? "");
     return {};
   }
   return {
     link: await (begun
-      ? renew(begun)
+      ? renew(find(begun.id) ?? begun)
       : join(wanted, unused(wanted.id, "Personal"))),
   };
 }
@@ -1268,14 +1379,14 @@ export async function connectedApps(bot: string, b: any) {
   return inTurn(async () => {
     const a = find(b.id);
     if (b.op === "signin") {
-      requireThat(!store.key);
+      requireThat(!store.key || renewable());
       const start = await login.begin();
       return { ...(await state()), opened: await openPage(start.url) };
     } else if (b.op === "pollLogin") {
-      if (store.key) return state();
+      if (store.key && !renewable()) return state();
       requireThat(typeof b.attempt === "string");
       const personal = await login.advance(b.attempt, b.org);
-      if (personal) await save({ key: personal, accounts: [] });
+      if (personal) await signedIn(personal);
     } else if (b.op === "available" || b.op === "adopt") {
       const key = store.key;
       requireThat(
@@ -1311,10 +1422,13 @@ export async function connectedApps(bot: string, b: any) {
         "Open dashboard.composio.dev in your browser and go to Project Settings → API Keys.",
       );
     } else if (b.op === "key") {
-      requireThat(!store.key, "Remove the current project before switching.");
+      requireThat(
+        !store.key || (typeof store.key === "string" && turnedAway(store.key)),
+        "Remove the current project before switching.",
+      );
       await validateKey(b.key);
       login.cancel();
-      await save({ key: b.key, accounts: [] });
+      await signedIn(b.key);
     } else if (b.op === "forget") {
       login.cancel();
       await save({ key: "", accounts: [] });
@@ -1352,9 +1466,15 @@ export async function connectedApps(bot: string, b: any) {
         await permissions.forget(a.id);
         await reseat(a.id);
       } else if (b.op === "check") {
-        await settle(a);
+        // Whether the app allows more by now only shows when it is asked again.
+        if ((await settle(a)) && find(a.id)?.denied) {
+          const now = find(a.id)!;
+          await replace(now, { ...now, denied: undefined });
+          void reseat(a.id);
+        }
+        return { ...(await state()), checked: a.id };
       } else if (b.op === "renew") {
-        requireThat(!a.active);
+        requireThat(!a.active || a.denied);
         const link = await renew(a);
         return { ...(await state()), link };
       } else if (b.op === "access") {

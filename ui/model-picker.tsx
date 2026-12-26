@@ -8,7 +8,7 @@ import {
 } from "react";
 import { Check, ChevronDown, Laptop, Plus, Search, Star } from "lucide-react";
 import type { Model } from "../controller/providers.ts";
-import { onPlan } from "../controller/providers.ts";
+import { onPlan, loopback, keyProviders } from "../controller/providers.ts";
 import {
   brands,
   connected,
@@ -57,9 +57,9 @@ const order: Brand[] = [
   "none",
   "chatgpt",
   "claude",
-  "api-key",
-  "anthropic",
-  "gemini",
+  ...keyProviders,
+  "ollama",
+  "compatible",
 ];
 const levels: Record<string, string> = {
   none: "Off",
@@ -74,6 +74,11 @@ const about: Record<Brand, string> = {
   claude: "Claude plan. Sent to Anthropic with your email.",
   "api-key": "OpenAI bills you for each message.",
   anthropic: "Anthropic bills you for each message.",
+  grok: "xAI may bill for each message.",
+  zen: "OpenCode Zen API. Usage charges may apply.",
+  openrouter: "OpenRouter may bill for each message.",
+  ollama: "Ollama on port 11434. Check whether the model uses cloud services.",
+  compatible: "Local server on port 1234. Check its routing and fees.",
   gemini: "Google bills you for each message.",
 };
 const apple = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -122,7 +127,9 @@ export function ModelPicker({
   const current = (now.auth || "none") as Brand;
   // Most computers have no model of their own, and then there is no Local AI.
   const own = !!now.options?.some((m) => m.installed);
-  const first = order.filter((b) => b !== "none" && connected(state, b))[0];
+  const first = order.filter(
+    (b) => b !== "none" && !loopback(b) && connected(state, b),
+  )[0];
   const [seen, look] = useState<Brand | "favorites">(current);
   const tab = seen === "none" && !own ? (first ?? "chatgpt") : seen;
   const [query, filter] = useState(""),
@@ -140,7 +147,9 @@ export function ModelPicker({
   const cacheKey = (b: Brand) =>
     b + (b in (state?.keys ?? {}) && state!.keys[b as Keyed].own ? bot : "");
   useEffect(refresh, []);
-  const ready = order.filter((b) => b !== "none" && connected(state, b));
+  const ready = order.filter(
+    (b) => b !== "none" && (!loopback(b) || b === tab) && connected(state, b),
+  );
   useEffect(() => {
     for (const b of ready) {
       const key = cacheKey(b);
@@ -391,6 +400,7 @@ export function ModelPicker({
     (b) =>
       (b === "none" && own) ||
       onPlan(b) ||
+      loopback(b) ||
       (b === current && b !== "none") ||
       state?.keys[b as Keyed]?.stored,
   );
@@ -428,7 +438,7 @@ export function ModelPicker({
               onClick={() => open(b)}
             >
               <Icon />
-              {b !== "none" && !onPlan(b) && <i>API</i>}
+              {b !== "none" && !onPlan(b) && !loopback(b) && <i>API</i>}
             </button>
           );
         })}

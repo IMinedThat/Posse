@@ -78,7 +78,8 @@ export type Input = {
   double?: boolean;
 };
 type Seen =
-  | { kind: "say"; text: string }
+  // `own` are somebody's own words, which they can change again.
+  | { kind: "say"; text: string; own?: true }
   | { kind: "repeat"; text: string }
   | { kind: "place"; click: string; x: number; y: number; words: string }
   | { kind: "typed"; words: string; slot: string };
@@ -156,7 +157,7 @@ export function add(steps: Step[], next: Seen | Double): Step[] {
   if (next.kind === "double") {
     if (last?.kind === "place" && last.click === "Click")
       return [...steps.slice(0, -1), { ...last, click: "Double-click" }];
-    if (last?.kind === "say" && /^Click /.test(last.text))
+    if (last?.kind === "say" && !last.own && /^Click /.test(last.text))
       return [
         ...steps.slice(0, -1),
         { ...last, text: "Double-click " + last.text.slice(6) },
@@ -195,10 +196,12 @@ export function slot(words: string) {
 }
 const oneLine = (words: string) => words.replace(/\s+/g, " ").trim();
 export function line(step: Step) {
+  // A password typed as the name of a step never gets into the task.
+  const said = "words" in step && safeTask(step.words) ? step.words : "";
   if (step.kind === "typed")
-    return "Type {{" + (slot(step.words) || step.slot) + "}}";
+    return "Type {{" + (slot(said) || step.slot) + "}}";
   if (step.kind === "place") {
-    const words = oneLine(step.words).replace(
+    const words = oneLine(said).replace(
       /^(?:right-|double-)?click(?: on)? /i,
       "",
     );
@@ -228,7 +231,7 @@ export function explain(steps: Step[], words: string, about?: number) {
   const text = oneLine(words);
   if (!text || !safeTask(text)) return;
   const at = steps.findIndex((s) => s.id === about);
-  const [note] = add([], { kind: "say", text: "Note: " + text });
+  const [note] = add([], { kind: "say", text: "Note: " + text, own: true });
   const end = at < 0 ? steps.length : after(steps, at);
   return [
     ...steps.slice(0, end),
@@ -239,7 +242,20 @@ export function explain(steps: Step[], words: string, about?: number) {
 // A step nobody recorded, such as one on a private screen.
 export function describe(steps: Step[], words: string) {
   const text = oneLine(words);
-  return text && safeTask(text) ? add(steps, { kind: "say", text }) : undefined;
+  return text && safeTask(text)
+    ? add(steps, { kind: "say", text, own: true })
+    : undefined;
+}
+// Other words for a step or a note somebody wrote. What was recorded stays as
+// it happened, and what can't be kept changes nothing.
+export function reword(steps: Step[], id: number, words: string) {
+  const text = oneLine(words);
+  if (!text || !safeTask(text)) return;
+  return steps.map((step) =>
+    step.id === id && step.kind === "say" && step.own
+      ? { ...step, text: (isNote(step) ? "Note: " : "") + text }
+      : step,
+  );
 }
 // A step goes together with its notes, and comes back with them.
 export function remove(steps: Step[], id: number) {

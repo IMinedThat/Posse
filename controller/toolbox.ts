@@ -4,6 +4,7 @@ import type { Going, Tool } from "./inference.ts";
 import * as permissions from "./permission-store.ts";
 import { currentLogin, read, usable } from "./integrations.ts";
 import { host, listed } from "./official.ts";
+import { words as about } from "./relevance.ts";
 
 type Row = {
   id: string;
@@ -190,14 +191,19 @@ export function lookBack(conversation: string, run: string): Tool {
       additionalProperties: false,
     },
     async run(args) {
-      const words = String(args.words ?? "")
-        .toLowerCase()
-        .match(/[\p{L}\p{N}]{2,}/gu)
-        ?.slice(0, 8);
-      if (!words?.length) return "Say what to look for.";
+      const given = String(args.words ?? "").toLowerCase();
+      const all = given.match(/[\p{L}\p{N}]{2,}/gu) ?? [];
+      // “the” is in every message, so it finds nothing. Without its ending a
+      // word also finds its plural.
+      const telling = all.flatMap((w) => {
+        const [root] = about(w);
+        return root ? [w.startsWith(root) ? root : w] : [];
+      });
+      const words = [...new Set(telling.length ? telling : all)].slice(0, 8);
+      if (!words.length) return "Say what to look for.";
       const { rows } = await pool.query(
         `SELECT * FROM (SELECT r.created,r.prompt,coalesce(string_agg(e.value,'' ORDER BY e.seq),'') AS reply FROM runs r LEFT JOIN events e ON e.run=r.id AND e.kind='text'
-          WHERE r.conversation=$1 AND r.id<>$2 AND (NOT r.restricted OR ${returned}) AND r.status IN ('done','cancelled') AND r.side_id IS NULL AND r.round_id IS NULL GROUP BY r.id) t
+          WHERE r.conversation=$1 AND r.id<>$2 AND (NOT r.restricted OR ${returned}) AND r.status IN ('done','cancelled','error','interrupted') AND r.side_id IS NULL AND r.round_id IS NULL GROUP BY r.id) t
          ORDER BY (SELECT count(*) FROM unnest($3::text[]) w WHERE strpos(lower(t.prompt||' '||t.reply),w)>0) DESC,created DESC LIMIT 6`,
         [conversation, run, words],
       );

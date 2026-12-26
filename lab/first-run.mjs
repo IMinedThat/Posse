@@ -43,14 +43,11 @@ export async function firstRun({ page, click, request, start, stop }) {
   assert.deepEqual(fresh.inactive, []);
   assert.equal(fresh.featured, "main");
   assert.equal(fresh.welcome, true);
-  const card = page.getByRole("form", { name: "Meet your main bot" });
-  await card.waitFor();
-  await page.getByText(/ready to chat using the model on this/).waitFor();
-  // The card never blocks the message box.
-  const box = page.locator(".composer textarea");
-  await box.fill("Still works");
-  assert.equal(await box.inputValue(), "Still works");
-  await box.fill("");
+  const card = page.getByRole("region", { name: "Set up Posse" });
+  await card.getByRole("button",{name:/This Mac/}).click();
+  await card.getByRole("button",{name:"Use installed Qwen"}).click();
+  await card.getByRole("heading", { name: "Meet your first bot" }).waitFor();
+  await card.getByText(/ready to chat using the model on this/).waitFor();
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.screenshot({ path: ".lab/first-run-dark.png" });
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
@@ -69,7 +66,10 @@ export async function firstRun({ page, click, request, start, stop }) {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.reload();
   await card.getByLabel("Name").fill("Juniper");
-  await card.getByRole("button", { name: "Save" }).click();
+  const wanted = await card
+    .getByLabel("What should it help with first?")
+    .inputValue();
+  await card.getByRole("button", { name: "Start chatting" }).click();
   await card.waitFor({ state: "detached" });
   await tile("main").getByText("Juniper").waitFor();
   assert.equal((await list()).welcome, false);
@@ -79,13 +79,18 @@ export async function firstRun({ page, click, request, start, stop }) {
     page.locator(".turn .reply").getByText(text, { exact: true });
   await said("Hey! What are we working on?").waitFor();
   await page.locator(".turn .response").waitFor();
+  // The first request only waits in the message box.
+  const box = page.getByLabel("Message Juniper");
+  assert.match(wanted, /^Help me plan my day/);
+  assert.equal(await box.inputValue(), wanted);
+  await box.fill("");
   await stop();
   await start();
   await page.reload();
   await tile("main").getByText("Juniper").waitFor();
   assert.equal((await list()).bots.length, 1);
   assert.equal(await card.count(), 0);
-  console.log("One starter, optional welcome, rename and restart passed");
+  console.log("One starter, short setup, rename and restart passed");
 
   await said("Hey! What are we working on?").waitFor();
   assert.equal(await page.locator(".turn .mine").count(), 0);
@@ -112,6 +117,9 @@ export async function firstRun({ page, click, request, start, stop }) {
   await said("Hey Alex! What are we working on?").waitFor();
   const work = async (op) => (await request("/tasks", { op })).json();
   assert.deepEqual((await work("list")).items, []);
+  // Its words show a moment before the hello counts as finished.
+  for (let i = 0; i < 40 && (await work("counts")).updates; i++)
+    await page.waitForTimeout(100);
   assert.equal((await work("counts")).updates, 0);
   // It can still be pinned and found again.
   await page.locator(".turn .response").hover();

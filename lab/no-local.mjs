@@ -32,7 +32,10 @@ export async function noLocal({ page, click, request, start, stop }) {
   const chip = page.locator(".model-chip");
   const menu = page.locator(".model-picker");
 
-  // Nothing is connected yet.
+  // Nothing is connected yet. Setup can wait, and there is a way back to it.
+  const setup = page.getByRole("region", { name: "Set up Posse" });
+  await setup.getByRole("button", { name: "Set up later" }).click();
+  await setup.waitFor({ state: "detached" });
   await page
     .getByRole("button", { name: "Connect ChatGPT or Claude", exact: true })
     .waitFor();

@@ -598,6 +598,11 @@ export async function managedApps({
   const giveUp = { fail: { code: "server_error" } };
   provider.run = () => ({ sent: true });
   turn = await ask([post, giveUp]);
+  // Nobody knows about the one before, so the same message takes a yes now, even
+  // with full access.
+  await card.getByText(/may already have been made earlier/).waitFor();
+  assert.equal(posts(), 3);
+  await send.click();
   assert.equal((await turn.ended("error")).reason, "busy");
   await turn.line.waitFor();
   assert.equal(await turn.said(), "ChatGPT isn’t answering right now.");
@@ -651,9 +656,17 @@ export async function managedApps({
   const arrives = Promise.withResolvers();
   provider.run = () => arrives.promise;
   turn = await ask([post]);
+  // The one before wasn't confirmed either.
+  await send.click();
   await until(() => posts() === 6, "the message didn't go out");
-  for (const place of [scoutRow, turn.turn.locator(".progress")])
-    await place.getByText("Using Slack", { exact: true }).waitFor();
+  await scoutRow.getByText("Using Slack", { exact: true }).waitFor();
+  // After repeat approval the card itself shows progress in this turn.
+  const repeatSending = turn.turn.getByRole("button", {
+    name: "Sending…",
+    exact: true,
+  });
+  await repeatSending.waitFor();
+  assert.ok(await repeatSending.isDisabled());
   const pressed = Date.now();
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await turn.change.getByText("may have been sent").waitFor();

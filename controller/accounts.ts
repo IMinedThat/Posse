@@ -11,7 +11,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { googleKey } from "./providers.ts";
+import { fitsKey, keyProviders, type KeyProvider } from "./providers.ts";
 import { chatgptStatus } from "./chatgpt.ts";
 import { claudeStatus } from "./claude.ts";
 import { forgetCodex } from "./codex-login.ts";
@@ -21,11 +21,7 @@ import { root } from "./workspace.ts";
 const unlocked = new Map<string, string>();
 const file = (bot: string) => root + "/vault-" + bot;
 export const scope = (bot: string, provider: string) =>
-  provider === "gemini"
-    ? bot + "-gemini"
-    : provider === "anthropic"
-      ? bot + "-anthropic"
-      : bot;
+  provider === "api-key" ? bot : bot + "-" + provider;
 // A key saved under Accounts works for every bot. One that was saved for a
 // single bot before that still comes first there.
 export const everyone = "shared";
@@ -96,9 +92,10 @@ async function editVault(
 ) {
   const valid =
     typeof value === "string" &&
-    (bot.endsWith("-gemini")
-      ? googleKey(value)
-      : /^sk-[\w-]{16,512}$/.test(value));
+    fitsKey(
+      keyProviders.find((p) => bot.endsWith("-" + p)) ?? "api-key",
+      value,
+    );
   try {
     if (op === "lock" || op === "forget") {
       if (op === "forget") {
@@ -173,7 +170,7 @@ async function editVault(
   }
 }
 export async function clearBotAccount(id: string) {
-  const names = ["api-key", "anthropic", "gemini"].map((p) => scope(id, p));
+  const names = keyProviders.map((p) => scope(id, p));
   for (const name of names) {
     unlocked.delete(name);
     rmSync(file(name), { force: true });
@@ -197,7 +194,7 @@ export async function credentials(bot: string) {
     // Whether this computer keeps keys itself, without a passphrase.
     remembers: usable(),
     keys: Object.fromEntries(
-      (["api-key", "anthropic", "gemini"] as const).map((provider) => {
+      keyProviders.map((provider) => {
         const own = scope(bot, provider),
           all = scope(everyone, provider);
         return [
@@ -211,7 +208,7 @@ export async function credentials(bot: string) {
         ];
       }),
     ) as Record<
-      "api-key" | "anthropic" | "gemini",
+      KeyProvider,
       { own: boolean; stored: boolean; unlocked: boolean }
     >,
     canLogin:

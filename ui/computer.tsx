@@ -148,7 +148,8 @@ export function Computer({
     let active = true,
       generation = "",
       token = "",
-      timer = 0;
+      timer = 0,
+      stopped = false;
     let queue = Promise.resolve();
     render(undefined);
     show("");
@@ -309,13 +310,17 @@ export function Computer({
       if (!active) return;
       if (!document.hidden || !generation) {
         const result = await send("frame");
-        if (!result && !document.hidden) return;
+        if (!result && !document.hidden) {
+          stopped = true;
+          return;
+        }
       }
       if (active) timer = window.setTimeout(poll, 230);
     }
     if (shared)
       void send("claim").then((r) => {
         if (r) void poll();
+        else stopped = true;
       });
     else void poll();
     const visibility = () => {
@@ -328,6 +333,13 @@ export function Computer({
         if (stretch.current.now) toggle(false, "hidden");
         leave();
         enter("");
+      } else if (stopped) {
+        // Nobody asks for its picture any more, so one answer would leave a
+        // screen that stands still and looks live. This starts over.
+        clearTimeout(timer);
+        lost.current.tries = 0;
+        look(false);
+        reload((v) => v + 1);
       } else if (active) {
         void send("frame");
       }
@@ -519,15 +531,17 @@ export function Computer({
               )}
             </div>
           ),
-          inspect: async (x, y) =>
-            (
-              await session.current?.send("checkStep", {
+          // A computer that never answers can't hold up the step.
+          inspect: (x, y) =>
+            Promise.race([
+              session.current?.send("checkStep", {
                 kind: "click",
                 button: 1,
                 x,
                 y,
-              })
-            )?.value,
+              }),
+              new Promise<undefined>((late) => setTimeout(late, 6000)),
+            ]).then((answer) => answer?.value),
         }}
       />
     );

@@ -150,7 +150,7 @@ export async function recall(
   prompt: string,
   run: string,
   most: number,
-  // A plan's models read everything there is, so nothing has to be guessed.
+  // A plan's models read everything that fits, so little has to be guessed.
   all = false,
 ) {
   const rows = (
@@ -160,7 +160,7 @@ export async function recall(
     )
   ).rows;
   const selected = all
-    ? relevant(prompt, rows.slice(0, 60), 60, 60)
+    ? relevant(prompt, rows, 60, 60)
     : relevant(prompt, rows, most);
   if (!selected.length) return "";
   const notes = (

@@ -91,6 +91,11 @@ const people: Record<string, string> = {
 };
 const providers: Record<string, string> = {
   none: "Local",
+  grok: "Grok API",
+  openrouter: "OpenRouter",
+  zen: "OpenCode Zen",
+  ollama: "Ollama",
+  compatible: "Compatible server",
   chatgpt: "ChatGPT",
   claude: "Claude",
   gemini: "Google API",

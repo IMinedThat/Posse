@@ -10,6 +10,8 @@ export type Exchange = {
   status?: string;
   // It came from a schedule, so nobody typed it.
   scheduled?: boolean;
+  // Another bot's work came back here, so nobody typed this either.
+  returned?: boolean;
   // Which changes it had made before it stopped or failed.
   made?: string;
   // It showed an email on a card, or typed one out instead.
@@ -54,6 +56,8 @@ export function annotated(newestFirst: Exchange[], now = new Date()) {
             unfinished(older),
             mailed(older),
             x.scheduled && "This was your schedule, not typed by the person.",
+            x.returned &&
+              "This is what another bot sent back, not typed by the person.",
           ]) + x.prompt,
       };
     }),
@@ -76,19 +80,25 @@ export const clip = (text: string, limit: number) =>
     ? text
     : text.slice(0, Math.max(0, limit - 1)).trimEnd() + "…";
 // The newest exchanges that fit, oldest first. The last one always goes along,
-// shortened if it has to be.
+// and the one that doesn't fit anymore is shortened if there is room for it.
 export function fitting(newestFirst: Exchange[], limit: number) {
   const kept: Exchange[] = [];
   let left = limit;
   for (const { id, prompt, reply } of newestFirst) {
     const size = prompt.length + reply.length;
     if (size > left) {
-      if (!kept.length)
+      // One long message doesn't hide itself. A few words of it wouldn't help.
+      if (!kept.length || left >= Math.max(1000, limit / 4)) {
+        const asked = clip(prompt, Math.floor(left / 3));
         kept.push({
           id,
-          prompt: clip(prompt, Math.floor(limit / 3)),
-          reply: clip(reply, Math.floor((limit * 2) / 3)),
+          prompt: asked,
+          reply: clip(
+            reply,
+            kept.length ? left - asked.length : Math.floor((left * 2) / 3),
+          ),
         });
+      }
       break;
     }
     kept.push({ id, prompt, reply });
@@ -106,20 +116,27 @@ export function pastWithFiles(
   sees: boolean,
   limit: number,
 ) {
-  const past = fitting(
-    earlier.map((x) => {
-      const files = of(x.id);
-      return files.length
-        ? {
-            ...x,
-            prompt:
-              x.prompt + "\n\n" + describe(files, sees, limit / 3, limit / 3),
-          }
-        : x;
-    }),
-    limit,
-  );
-  return { past, hasFiles: past.some((x) => of(x.id).length > 0) };
+  const all = earlier.map((x) => {
+    const files = of(x.id);
+    return files.length
+      ? {
+          ...x,
+          prompt:
+            x.prompt + "\n\n" + describe(files, sees, limit / 3, limit / 3),
+        }
+      : x;
+  });
+  const past = fitting(all, limit);
+  // Only the oldest one that goes along can be cut short.
+  const oldest = all[past.length - 1];
+  return {
+    past,
+    hasFiles: past.some((x) => of(x.id).length > 0),
+    shortened:
+      past.length < all.length ||
+      (!!oldest &&
+        (past[0].prompt !== oldest.prompt || past[0].reply !== oldest.reply)),
+  };
 }
 // What a model gets to read of the files that came with one message.
 export function describe(
@@ -271,6 +288,7 @@ export function introduction({
   facts,
   scheduled,
   around,
+  returned,
   tools = [],
 }: {
   auth: string;
@@ -293,6 +311,9 @@ export function introduction({
   scheduled?: string;
   // Its schedules and the person's other bots.
   around?: string;
+  // Other bots' work came back to this chat. It has nothing to act with, so it can
+  // know what it always knows here.
+  returned?: boolean;
   // Names of what it can do in Posse itself.
   tools?: string[];
 }) {
@@ -332,6 +353,16 @@ export function introduction({
       "Notes in [Posse: …] come from the app, not from the person. Never write one yourself.",
     !alone && scheduled,
     !alone &&
+      !scheduled &&
+      "If it’s clear what they want, do it right away. Look things up yourself where you can. " +
+        "Before you ask anything, check this chat and what you remember" +
+        (tools.includes("earlier_in_this_chat")
+          ? ", and look with earlier_in_this_chat if they mean something you don’t see. "
+          : ". ") +
+        "Never ask again for something they already told you, or whether they really want what they just asked for. " +
+        "If something small is missing, choose what makes sense and name it in a few words. Ask only if a wrong guess would cost them something, and only one question at a time. " +
+        "If you notice something that matters for what they’re doing, such as a clash, a deadline or a mistake, say it in one sentence. Don’t end with a list of offers.",
+    !alone &&
       [
         writes
           ? "You can only change things through the listed tools."
@@ -352,8 +383,10 @@ export function introduction({
         .filter(Boolean)
         .join(" "),
     !alone && around,
-    !alone && memory && "What you remember about this person:\n" + memory,
-    !alone && facts.trim(),
+    (!alone || returned) &&
+      memory &&
+      "What you remember about this person:\n" + memory,
+    (!alone || returned) && facts.trim(),
   ]
     .filter(Boolean)
     .join("\n\n");

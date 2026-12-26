@@ -129,6 +129,8 @@ export async function conversationFor(
     id: string;
     text: string;
     notes?: (string | false)[];
+    // Said if the chat goes back further than what fits.
+    cut?: string;
     onAttachment?: () => void;
   },
 ): Promise<Message[]> {
@@ -144,7 +146,12 @@ export async function conversationFor(
     ...earlier.flatMap((x) => (x.id ? [x.id] : [])),
   ]);
   const of = (turn?: string) => files.filter((f) => f.turn === turn);
-  const { past, hasFiles } = pastWithFiles(earlier, of, sees, space.chat);
+  const { past, hasFiles, shortened } = pastWithFiles(
+    earlier,
+    of,
+    sees,
+    space.chat,
+  );
   if (of(now.id).length || hasFiles) now.onAttachment?.();
   // The newest pictures only. Older ones were already talked about.
   const shown = new Map<string, Picture>();
@@ -161,6 +168,7 @@ export async function conversationFor(
     const images = of(id).flatMap((f) => shown.get(f.id) ?? []);
     return { role: "user", content, ...(images.length && { images }) };
   };
+  const cut = shortened || before.length >= space.exchanges;
   const attached = of(now.id);
   const missing = attached.filter((f) => f.picture && sees && !shown.has(f.id));
   return [
@@ -171,7 +179,9 @@ export async function conversationFor(
     message(
       now.id,
       [
-        [...(now.notes ?? []), lead + now.text].filter(Boolean).join("\n"),
+        [cut && now.cut, ...(now.notes ?? []), lead + now.text]
+          .filter(Boolean)
+          .join("\n"),
         attached.length &&
           describe(
             attached.filter((f) => !missing.includes(f)),
@@ -206,6 +216,7 @@ export async function history(conversation: string, run: string, auth: string) {
   return (
     await pool.query(
       `SELECT r.id,r.created,r.status,EXISTS(SELECT FROM deliveries d WHERE d.run=r.id) AS scheduled,
+         EXISTS(SELECT FROM handoffs h WHERE h.result=r.id) AS returned,
          CASE WHEN r.returned THEN coalesce((SELECT value FROM events WHERE run=r.id AND kind='user' ORDER BY seq LIMIT 1),'') ELSE r.prompt END AS prompt,
          coalesce((SELECT string_agg(value,'' ORDER BY seq) FROM events WHERE run=r.id AND kind='text'),'') AS reply,
          ARRAY(SELECT value FROM events WHERE run=r.id AND kind='step' AND r.status<>'done' ORDER BY seq) AS steps,

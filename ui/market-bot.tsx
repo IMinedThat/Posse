@@ -8,6 +8,7 @@ import {
   safeTask,
 } from "../controller/procedure-check.ts";
 import { api, type Roster } from "./bots.tsx";
+import { troubled } from "./connected-apps.tsx";
 import { Mark } from "./connector-logos.tsx";
 import { useEscape } from "./escape.ts";
 import { readSkill } from "./procedure.ts";
@@ -157,8 +158,15 @@ export function BotShelf<P extends Plugin>({
                     <b>
                       {app.name} · {account.label}
                     </b>
-                    <small data-problem={!account.active || undefined}>
-                      {account.active ? levels[level] : "Needs a new sign-in"}
+                    <small
+                      data-problem={
+                        !account.active || !!troubled(account) || undefined
+                      }
+                    >
+                      {troubled(account) ||
+                        (account.active
+                          ? levels[level]
+                          : "Needs a new sign-in")}
                     </small>
                   </span>
                   <ChevronRight />

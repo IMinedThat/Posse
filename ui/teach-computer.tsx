@@ -8,6 +8,7 @@ import {
 } from "react";
 import { MessageSquarePlus, Monitor, X } from "lucide-react";
 import { api } from "./bots.tsx";
+import { useEscape } from "./escape.ts";
 import { safeTask } from "../controller/procedure-check.ts";
 import {
   describe,
@@ -17,6 +18,7 @@ import {
   nameless,
   remove,
   restore,
+  reword,
   unclear,
   type add,
   type Step,
@@ -39,11 +41,12 @@ export type Lesson = {
   discard: () => void;
   write: () => void;
 };
+const secret = "Leave passwords and keys out.";
 const held = {
   private:
     "Paused by itself. This screen may be private, or Posse couldn’t check it, so that step was left out. Resume when you’re past it, or add the step in your own words.",
   full: "Paused. This is as long as one task can be. Finish, or remove a step.",
-  away: "The computer is back. It had stopped answering, so this was paused. Your steps are still here.",
+  away: "The computer is back. It had stopped answering, so this was paused. Your steps are still here. If the last thing you did is missing, resume and do it again.",
   hidden: "Paused while this window was out of sight.",
 };
 export type Held = keyof typeof held;
@@ -78,6 +81,7 @@ function Row({
   number,
   noting,
   change,
+  reword,
   remove,
   note,
   done,
@@ -88,6 +92,8 @@ function Row({
   // The next explanation goes here.
   noting: boolean;
   change: (step: Step) => void;
+  // Says whether these words can stay.
+  reword: (words: string) => boolean;
   remove: () => void;
   note: () => void;
   done: () => void;
@@ -105,6 +111,20 @@ function Row({
     if (naming) box.current?.focus();
   }, [naming]);
   const text = line(step);
+  // Words of their own can be corrected where they stand. They only count once
+  // they are done with, so half a word is never a step.
+  const own = step.kind === "say" && !!step.own;
+  const [draft, type] = useState<string>();
+  const [refused, refuse] = useState(false);
+  // Leaving the box keeps the words, and Escape leaves it too.
+  const dropped = useRef(false);
+  function put(on: boolean) {
+    if (draft === undefined || dropped.current) return;
+    if (draft.trim() && !reword(draft)) return refuse(true);
+    type(undefined);
+    refuse(false);
+    if (on) done();
+  }
   const shown = unclear(text) ? (
     nameless(text)
   ) : number ? (
@@ -114,12 +134,52 @@ function Row({
   );
   return (
     <li
-      data-asks={(asks && !words.trim()) || undefined}
+      data-asks={(asks && !words.trim()) || draft !== undefined || undefined}
       data-note={!number || undefined}
       data-noting={noting || undefined}
     >
       <i aria-hidden="true">{number}</i>
-      {asks && words.trim() && !naming ? (
+      {draft !== undefined ? (
+        <input
+          autoFocus
+          aria-label={number ? "Words of step " + number : "Words of this note"}
+          aria-invalid={refused || undefined}
+          autoComplete="off"
+          maxLength={200}
+          value={draft}
+          onChange={(e) => {
+            type(e.target.value);
+            refuse(false);
+          }}
+          onBlur={() => put(false)}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Enter") {
+              e.preventDefault();
+              put(true);
+            } else if (e.key === "Escape") {
+              // Takes back the words, and leaves the lesson open.
+              e.preventDefault();
+              dropped.current = true;
+              type(undefined);
+              refuse(false);
+              done();
+            }
+          }}
+        />
+      ) : own ? (
+        <button
+          type="button"
+          className="teach-rename"
+          title="Change the words"
+          onClick={() => {
+            dropped.current = false;
+            type(number ? text : text.slice(6));
+          }}
+        >
+          {shown}
+        </button>
+      ) : asks && words.trim() && !naming ? (
         <button
           type="button"
           className="teach-rename"
@@ -174,6 +234,7 @@ function Row({
           }}
         />
       )}
+      {(refused || !safeTask(words)) && <small role="alert">{secret}</small>}
     </li>
   );
 }
@@ -244,6 +305,12 @@ export function Demonstration({
   useEffect(() => {
     if (recording) begin(true);
   }, [recording]);
+  // Answers the question that is open, and leaves the lesson as it is.
+  function stay() {
+    ask(false);
+    first.current?.focus();
+  }
+  useEscape(asking, stay);
   const slow = useSlow(!mode && !error && !retrying);
   const ready = !!mode && ["view", "paused", "manual"].includes(mode);
   const trouble = condition(mode, { error, retrying, slow });
@@ -279,7 +346,7 @@ export function Demonstration({
   function put(asNote: boolean) {
     if (!words.trim()) return;
     if (!safeTask(words)) {
-      fail("Leave passwords and keys out.");
+      fail(secret);
       return;
     }
     lesson.change(
@@ -332,7 +399,7 @@ export function Demonstration({
             >
               Throw away
             </button>
-            <button type="button" autoFocus onClick={() => ask(false)}>
+            <button type="button" autoFocus onClick={stay}>
               Keep going
             </button>
           </div>
@@ -341,6 +408,14 @@ export function Demonstration({
       {begun && !recording && why && !asking && !trouble && (
         <p className="teach-notice teach-aside" role="status">
           {held[why]}
+        </p>
+      )}
+      {!!steps.length && trouble && !asking && (
+        <p className="teach-notice teach-aside" role="status">
+          {steps.length === 1
+            ? "Your step is still here."
+            : "Your " + steps.length + " steps are still here."}{" "}
+          You can go on correcting, or finish without the computer.
         </p>
       )}
       <div className="teach-stage">
@@ -507,6 +582,14 @@ export function Demonstration({
                         now.map((s) => (s.id === next.id ? next : s)),
                       )
                     }
+                    reword={(words) => {
+                      const next = reword(steps, step.id, words);
+                      if (next)
+                        lesson.change(
+                          (now) => reword(now, step.id, words) ?? now,
+                        );
+                      return !!next;
+                    }}
                     remove={() => {
                       const taken = remove(steps, step.id);
                       lesson.change((now) => remove(now, step.id).steps);

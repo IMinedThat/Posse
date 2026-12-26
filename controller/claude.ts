@@ -132,6 +132,14 @@ export async function claudeSignin(another = false) {
   child.on("close", over);
   return 202;
 }
+// Ends the sign-in this window started. Claude Code stays as it was.
+export function claudeCancel() {
+  const child = login;
+  login = undefined;
+  failed = false;
+  child?.kill();
+  return 200;
+}
 
 type Started = {
   child: ReturnType<typeof launch>["child"];

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Review } from "./app-actions.ts";
+import type { Approvals } from "./composio-api.ts";
 import type { Going, Tool } from "./inference.ts";
 import { ConnectionError, NotApproved, NotSent } from "./native.ts";
 import type { PersonalVault } from "./personal-vault.ts";
@@ -58,6 +59,13 @@ export const unshared = (tool: Tool, turn: { shared?: boolean }): Tool => ({
     return tool.run(...use);
   },
 });
+// Closes every question about an entry that can't be used as it was asked for
+// anymore: the vault locked by itself, the entry changed, or access is gone. Its
+// card names whose entry it is, so it doesn't wait there for an answer.
+export function closeStale(approvals: Pick<Approvals, "pending">) {
+  for (const { review, finish } of [...approvals.pending.values()])
+    if (review.vaultRows && !review.vaultRows()) finish("over");
+}
 const oneLine = (x: unknown, max: number) =>
   typeof x === "string"
     ? x
@@ -82,6 +90,8 @@ export function vaultTools(bot: string, around: Around): Tool[] {
   const stands = (entry: (typeof named)[number]) =>
     epoch === vault.epoch(bot) && vault.stands(bot, entry.id, entry.revision);
   const gone = "This bot may not use this entry anymore.";
+  const closed =
+    "Not approved: the vault locked, or this entry or its access changed, before anyone answered. Nothing was used or shared. Do not retry it now. Say they can check the vault and ask again.";
   async function agreed(
     entry: (typeof named)[number],
     review: ReturnType<Tool["about"]>,
@@ -102,6 +112,9 @@ export function vaultTools(bot: string, around: Around): Tool[] {
       );
     } catch (e) {
       if (e instanceof NotApproved) await around.log?.(bot, e.how, title);
+      // The reply goes on, so the bot shouldn't hear that it ended.
+      if (e instanceof NotApproved && e.how === "over" && !signal.aborted)
+        throw new NotApproved("over", closed);
       throw e;
     } finally {
       around.over?.(id);

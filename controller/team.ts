@@ -92,10 +92,15 @@ async function advance(c: PoolClient, p: Plan, enqueue: Enqueue) {
         : { rows: [] };
       const inputs = s.after.map((j) => ({
         task: p.steps[j].text,
-        reply: bounded(
-          rows[j].reply ?? "",
-          Math.floor(room(reader.auth) / s.after.length),
-        ),
+        // An empty reply has to look like one, or the next bot fills it in.
+        ...(rows[j].reply?.trim()
+          ? {
+              reply: bounded(
+                rows[j].reply,
+                Math.floor(room(reader.auth) / s.after.length),
+              ),
+            }
+          : { ended: "finished without an answer, so there is none" }),
       }));
       const prompt = inputs.length
         ? s.text +

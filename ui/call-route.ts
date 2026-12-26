@@ -13,6 +13,11 @@ export type Part = {
   cost?: string;
 };
 const services: Record<string, string> = {
+  grok: "Grok API",
+  openrouter: "OpenRouter",
+  zen: "OpenCode Zen",
+  ollama: "Ollama",
+  compatible: "Compatible server",
   chatgpt: "ChatGPT",
   claude: "Claude",
   "api-key": "OpenAI",
@@ -70,7 +75,10 @@ export function parts(
       who: route.work,
       name: services[route.work] ?? "Your API key",
       gets: `Only gets work you ask for on the call, with ${bot}’s name and instructions. Not the rest of the call.`,
-      cost: "Billed to your API key for each request. Posse can’t tell you the price beforehand.",
+      cost:
+        route.work === "ollama" || route.work === "compatible"
+          ? "Check the server’s routing and any fees for this model."
+          : "Billed to your API key for each request. Posse can’t tell you the price beforehand.",
     });
   if (reader)
     found.push({

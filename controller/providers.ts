@@ -1,6 +1,43 @@
-export type Provider = "api-key" | "anthropic" | "gemini";
-export function keyAuth(value: unknown): value is Provider {
-  return value === "gemini" || value === "api-key" || value === "anthropic";
+export const keyProviders = [
+  "api-key",
+  "anthropic",
+  "gemini",
+  "grok",
+  "openrouter",
+  "zen",
+] as const;
+export type KeyProvider = (typeof keyProviders)[number];
+export function keyAuth(value: unknown): value is KeyProvider {
+  return keyProviders.some((p) => p === value);
+}
+// Only known destinations. Model IDs and user input never select a URL.
+export const chatEndpoints = {
+  grok: "https://api.x.ai/v1",
+  openrouter: "https://openrouter.ai/api/v1",
+  zen: "https://opencode.ai/zen/v1",
+  ollama: "http://127.0.0.1:11434/v1",
+  compatible: "http://127.0.0.1:1234/v1",
+};
+export function loopback(value: unknown): value is "ollama" | "compatible" {
+  return value === "ollama" || value === "compatible";
+}
+export type Provider = KeyProvider | "ollama" | "compatible";
+export function validModel(id: unknown, nested = false): id is string {
+  return (
+    typeof id === "string" &&
+    (nested
+      ? /^(?=.{1,100}$)[-a-zA-Z0-9_.:]+(?:\/[-a-zA-Z0-9_.:]+)*$/
+      : /^[-a-zA-Z0-9_.:]{1,100}$/
+    ).test(id)
+  );
+}
+export function fitsKey(p: KeyProvider, k: string) {
+  if (p === "gemini") return googleKey(k);
+  if (p === "grok") return /^xai-[\w-]{16,512}$/.test(k);
+  if (p === "openrouter") return /^sk-or-v1-[\w-]{16,512}$/.test(k);
+  if (p === "zen" && /^sk-(proj|svcacct|admin)-/.test(k)) return false;
+  if (p === "anthropic") return /^sk-ant-[\w-]{12,508}$/.test(k);
+  return /^sk-(?!ant-|or-)[\w-]{16,512}$/.test(k);
 }
 // A plan the person already pays for. Connecting it is the permission to use
 // it, so it can do whatever a bot on this Mac's own model can.
@@ -47,6 +84,15 @@ export function headers(
   provider: Provider,
   key: string,
 ): Record<string, string> {
+  if (loopback(provider)) {
+    if (key) throw Error("Unexpected credential");
+    return {};
+  }
+  if (provider === "grok" || provider === "openrouter" || provider === "zen") {
+    if (!fitsKey(provider, key)) throw Error("Wrong provider");
+    return { authorization: "Bearer " + key };
+  }
+  if (/^(xai-|sk-or-)/.test(key)) throw Error("Wrong provider");
   if (provider === "gemini") {
     if (!googleKey(key)) throw Error("Wrong provider");
     return { "x-goog-api-key": key };
@@ -92,6 +138,7 @@ const words = (value: unknown, most: number) =>
 
 // Cursors are opaque values. They never select a URL or supply request headers.
 export class Catalog {
+  constructor(private nested = false) {}
   private found = new Map<string, Model>();
   private cursors = new Set<string>();
 
@@ -106,7 +153,7 @@ export class Catalog {
       older?: unknown;
     } = {},
   ) {
-    if (typeof id !== "string" || !/^[-a-zA-Z0-9_.:]{1,100}$/.test(id)) return;
+    if (!validModel(id, this.nested)) return;
     if (this.found.has(id)) return;
     const called = words(name, 60),
       note = words(about, 140),
@@ -157,17 +204,20 @@ const silent =
   /embedding|tts|whisper|dall-e|image|audio|realtime|moderation|transcribe|sora|babbage|davinci|-instruct|computer-use/;
 
 export async function discover(provider: Provider, key: string) {
-  const endpoint = {
-    gemini: "https://generativelanguage.googleapis.com/v1beta/models",
-    anthropic: "https://api.anthropic.com/v1/models",
-    "api-key": "https://api.openai.com/v1/models",
-  }[provider];
+  const endpoint =
+    provider === "api-key" || provider === "gemini" || provider === "anthropic"
+      ? {
+          gemini: "https://generativelanguage.googleapis.com/v1beta/models",
+          anthropic: "https://api.anthropic.com/v1/models",
+          "api-key": "https://api.openai.com/v1/models",
+        }[provider]
+      : chatEndpoints[provider] + "/models";
   const options = {
     headers: headers(provider, key),
     redirect: "error",
     signal: AbortSignal.timeout(10000),
   } as const;
-  const catalog = new Catalog();
+  const catalog = new Catalog(provider === "openrouter" || loopback(provider));
   let cursor: string | undefined;
   do {
     const url = new URL(endpoint);
@@ -209,9 +259,20 @@ export async function discover(provider: Provider, key: string) {
       }
       cursor = catalog.next(body.nextPageToken);
     } else {
-      for (const row of body.data ?? [])
-        if (provider !== "api-key" || !silent.test(String(row?.id)))
-          catalog.add(row?.id, row?.display_name);
+      const skip =
+        provider === "api-key"
+          ? silent
+          : /embedding|audio|tts|image|video|moderation|rerank|transcribe/i;
+      for (const row of body.data ?? []) {
+        if (provider !== "anthropic" && skip.test(String(row?.id))) continue;
+        // Zen also lists families served through other protocols.
+        if (
+          provider === "zen" &&
+          /^(claude-|gemini-|gpt-|o[134](?:-|$))/.test(String(row?.id))
+        )
+          continue;
+        catalog.add(row?.id, row?.display_name);
+      }
       if (provider === "anthropic" && body.has_more && !body.last_id)
         throw new CatalogError("unavailable");
       cursor = catalog.next(

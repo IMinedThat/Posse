@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { relevant } from "../controller/relevance.ts";
+import { alike, relevant } from "../controller/relevance.ts";
 
 const facts = (...notes: string[]) =>
   notes.map((note, i) => ({ id: "f" + i, note }));
@@ -71,4 +71,38 @@ test("recent facts only fill what is left, and nothing goes over the limit", () 
   assert.equal(relevant("kites", many, 10).length, 10);
   assert.equal(relevant("nothing shared", many, 10).length, 4);
   assert.deepEqual(relevant("kites", [], 4), []);
+});
+
+test("a fact about the same subject comes along without a shared word", () => {
+  const list = facts(
+    "Has a red car",
+    "Works from home",
+    "Plays chess",
+    "Likes jazz",
+    "Is allergic to peanuts",
+    "Prefers an aisle seat",
+  );
+  assert.equal(chosen("What could I cook tonight?", list)[0], list[4].note);
+  assert.equal(chosen("Find a flight to Oslo", list)[0], list[5].note);
+  // The count is only of shared words, because a person can read it.
+  assert.equal(relevant("What could I cook?", list, 1)[0].matches, 0);
+  // A shared word still says more than the subject.
+  const food = facts("Eats lunch at noon", "The Fern menu has soup");
+  assert.equal(chosen("Dinner at Fern?", food, 1)[0], food[1].note);
+  assert.equal(
+    chosen("Cafe in Lisboa", facts("Other", "Loves the Café Nove"), 1)[0],
+    "Loves the Café Nove",
+  );
+});
+test("the same work in other words is noticed", () => {
+  const task = "Research the fastest ferry to Ibiza";
+  assert.ok(alike(task, "Find the fastest ferry to Ibiza for the person"));
+  for (const other of [
+    "Research the cheapest ferry to Palma",
+    "Research hotels in Ibiza",
+    "Write a poem",
+    "",
+  ])
+    assert.ok(!alike(task, other), other);
+  assert.ok(!alike("Dishwashers under 60 cm", "Dishwashers under 45 cm"));
 });

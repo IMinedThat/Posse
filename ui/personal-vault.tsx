@@ -10,6 +10,7 @@ import {
   FileUp,
 } from "lucide-react";
 import {
+  backupStarts,
   kinds,
   titleMax,
   type Kind,
@@ -35,7 +36,6 @@ type ResponseData = State & {
 const icons = { login: KeyRound, contact: Contact, env: Braces };
 const types = Object.keys(kinds) as Kind[];
 const locked = { locked: true, exists: true, available: true };
-const isBackup = (name: string) => name.endsWith(".posse-vault");
 export async function request(input: object) {
   const res = await fetch("/personal-vault", {
     method: "POST",
@@ -123,7 +123,11 @@ function VaultPanel({ bots }: { bots: Bot[] }) {
         warn(data.error || "Couldn’t open the vault. Try again.");
         return;
       }
-      if (op !== "reveal") {
+      if (op === "reveal")
+        // Without this the page would lock before the vault does, and lose
+        // what someone is typing.
+        set((old) => old && { ...old, left: data.left });
+      else {
         const {
           entries,
           exists,
@@ -327,7 +331,9 @@ function VaultPanel({ bots }: { bots: Bot[] }) {
             <small>
               Only this code opens the backup, on any Mac. Posse shows it once
               and doesn’t keep it. Keep it away from the file, such as on paper.
-              The backup doesn’t change when you change the vault.
+              The backup doesn’t change when you change the vault. The code
+              disappears when the vault locks. If you missed it, make another
+              backup.
             </small>
             <button
               className="pv-primary"
@@ -809,13 +815,14 @@ function VaultPanel({ bots }: { bots: Bot[] }) {
                     const file = e.target.files?.[0];
                     e.target.value = "";
                     if (!file) return;
-                    if (file.size > (isBackup(file.name) ? 2000000 : 1000000))
-                      return warn("Choose a file of up to 1 MB.");
+                    if (file.size > 2000000)
+                      return warn("This file is too large.");
                     const n = serial.current;
                     try {
                       const text = await file.text();
                       if (n !== serial.current) return;
-                      if (isBackup(file.name))
+                      // A copy of a backup can have any name.
+                      if (text.startsWith(backupStarts))
                         return choose({ name: file.name, text });
                       void run("preview", { name: file.name, text }, (d) =>
                         review(d.preview),

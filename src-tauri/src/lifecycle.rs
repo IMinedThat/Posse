@@ -87,8 +87,29 @@ mod mac {
             msg_send![&shared, notificationCenter]
         }
     }
-    pub(super) fn sleeping() -> &'static NSString {
-        unsafe { NSWorkspaceWillSleepNotification }
+    /// What this Mac says when it goes to sleep and when another user takes over.
+    pub(super) fn leaving() -> [&'static NSString; 2] {
+        unsafe {
+            [
+                NSWorkspaceWillSleepNotification,
+                NSWorkspaceSessionDidResignActiveNotification,
+            ]
+        }
+    }
+    /// A locked screen as the observer hears it. The real one goes to every
+    /// program on this Mac, so a check never posts it.
+    #[cfg(test)]
+    pub(super) fn screen_locked() {
+        let name = NSString::from_str("com.apple.screenIsLocked");
+        let observer = Observer::make();
+        unsafe {
+            let said: Retained<AnyObject> = msg_send![
+                class!(NSNotification),
+                notificationWithName: &*name,
+                object: std::ptr::null::<AnyObject>()
+            ];
+            let _: () = msg_send![&*observer, away: &*said];
+        }
     }
     pub fn watch(away: impl Fn() + Send + Sync + 'static) {
         if AWAY.set(Box::new(away)).is_err() {
@@ -98,7 +119,7 @@ mod mac {
         let none = std::ptr::null::<AnyObject>();
         unsafe {
             let center = workspace();
-            for name in [sleeping(), NSWorkspaceSessionDidResignActiveNotification] {
+            for name in leaving() {
                 let _: () = msg_send![&center, addObserver: &*observer, selector: sel!(away:), name: name, object: none];
             }
             // macOS has no public name for a locked screen. This one has been the
@@ -174,14 +195,24 @@ mod tests {
     }
     #[cfg(target_os = "macos")]
     #[test]
-    fn hears_that_the_mac_goes_to_sleep() {
+    fn locks_on_sleep_user_switch_and_a_locked_screen() {
         use objc2::{msg_send, runtime::AnyObject};
         let (port, hear) = answering("204 No Content");
         watch(move || assert!(lock(port, "synthetic")));
         // This center only reaches this process.
-        unsafe {
-            let _: () = msg_send![&mac::workspace(), postNotificationName: mac::sleeping(), object: std::ptr::null::<AnyObject>()];
+        let post = |name| unsafe {
+            let _: () = msg_send![&mac::workspace(), postNotificationName: name, object: std::ptr::null::<AnyObject>()];
+        };
+        // Each of them, and again the next time.
+        for _ in 0..2 {
+            for name in mac::leaving() {
+                post(name);
+                assert!(hear.recv_timeout(Duration::from_secs(2)).is_ok());
+            }
+            mac::screen_locked();
+            assert!(hear.recv_timeout(Duration::from_secs(2)).is_ok());
         }
-        assert!(hear.recv_timeout(Duration::from_secs(2)).is_ok());
+        // One request for each, and nothing else.
+        assert!(hear.try_recv().is_err());
     }
 }

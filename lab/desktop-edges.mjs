@@ -156,6 +156,12 @@ export async function edges({
     await inspect("Missing model");
     await shot("missing-model");
     await missing.click();
+    const setup = page.getByRole("region", { name: "Set up Posse" });
+    await setup.getByRole("heading", { name: "Choose your AI" }).waitFor();
+    await inspect("Setup");
+    await setup.getByRole("button", { name: "Set up later" }).click();
+    await setup.waitFor({ state: "detached" });
+    await page.locator(".model-chip").click();
     const menu = page.getByRole("dialog", { name: "Choose a model" });
     await menu.waitFor();
     await inspect("Model menu");
@@ -344,8 +350,11 @@ async function keyboard(page, click) {
   await page.keyboard.press("Shift+F10");
   const menu = page.locator(".bot-menu:popover-open");
   await menu.waitFor();
-  await page.keyboard.press("ArrowDown");
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.type("or");
+  assert.equal(
+    await page.evaluate(() => document.activeElement.textContent),
+    "Organize",
+  );
   await page.keyboard.press("ArrowRight");
   await page.getByRole("menuitem", { name: "Move up" }).waitFor();
   await page.keyboard.press("ArrowLeft");

@@ -32,6 +32,8 @@ export function PointedChip({
     <div className="point-chip">
       <details>
         <summary title={nameOf(what) + ". Show what goes along."}>
+          {/* The picture itself, so nobody has to open it to know it's right. */}
+          {look && <img className="point-look" src={look} alt="" />}
           {what.icon ? <img src={what.icon} alt="" /> : null}
           <b>{title}</b>
           {what.label && what.app && <small>{what.app}</small>}
@@ -48,7 +50,14 @@ export function PointedChip({
         type="button"
         aria-label={"Remove " + title}
         title="Remove"
-        onClick={remove}
+        onClick={(e) => {
+          // This button goes with it, and the keys belong to the message.
+          e.currentTarget
+            .closest(".composer")
+            ?.querySelector("textarea")
+            ?.focus({ preventScroll: true });
+          remove();
+        }}
       >
         <X />
       </button>

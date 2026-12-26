@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import ip from "ipaddr.js";
 import { ConnectionError, digest } from "./native.ts";
+import { trouble } from "./app-results.ts";
 
 export const changed =
   "This tool changed since you added it. Choose Update to use the new version.";
@@ -137,6 +138,19 @@ export function shape(schema: unknown): unknown {
 export const approved = (tool: RemoteTool, pin: string) =>
   pin === tool.fingerprint || pin === tool.former;
 
+// The first part of an answer that says no, only to tell the reasons apart.
+async function start(response: import("node:http").IncomingMessage) {
+  let text = "";
+  try {
+    response.setEncoding("utf8");
+    for await (const part of response) {
+      text += part;
+      if (text.length > 20000) break;
+    }
+  } catch {}
+  response.destroy();
+  return text.slice(0, 20000);
+}
 export async function inspect(
   raw: string,
   signal: AbortSignal,
@@ -160,13 +174,24 @@ export async function inspect(
       );
       const status = response.statusCode;
       if (status !== 200) {
-        response.destroy();
+        const said = await start(response);
         if (status === 401) throw new AccessError("Reconnect Google.");
+        const why = trouble(said, status);
+        if (why === "limit") throw refusal("quota");
         if (status === 403)
+          throw /SERVICE_DISABLED|accessNotConfigured/.test(said)
+            ? new ConnectionError(
+                `Turn on the ${entry.name} API in your Google Cloud project, then try again.`,
+              )
+            : new ConnectionError(
+                why === "scope"
+                  ? "Google didn’t allow this, because the sign-in is missing a permission. Sign out and in again, and allow everything Google asks for."
+                  : "Google didn’t allow this. Check that this account can open it, and whether an administrator blocks it.",
+              );
+        if (status! >= 500)
           throw new ConnectionError(
-            "Check Google API enablement, account permissions and administrator restrictions.",
+            "Google has a problem on its side. Try again later.",
           );
-        if (status === 429) throw refusal("quota");
         throw new ConnectionError(
           "Google could not read this. Check the ID, access and inputs, then retry.",
         );
@@ -217,9 +242,15 @@ export async function inspect(
     const status = response.statusCode!;
     if (status < 200 || status >= 300) {
       response.destroy();
-      if (status === 401 || status === 403)
+      if (status === 401)
         throw new AccessError(
           "Check the credential and read permissions for this server.",
+        );
+      // It took the credential and still said no. Throwing the sign-in away
+      // wouldn't help, so it is kept, and other actions go on working.
+      if (status === 403)
+        throw new ConnectionError(
+          "This service didn’t allow this. Check what the sign-in or token may read there, and whether an administrator blocks it. To change that, sign out and in again.",
         );
       throw new ConnectionError(
         status >= 300 && status < 400

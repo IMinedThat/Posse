@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { ConnectionError, NotApproved, Unreachable } from "./native.ts";
+import {
+  Refusal,
+  readable,
+  turnedDown,
+  Unsure,
+  verdict,
+} from "./app-results.ts";
 import { pinned } from "./remote.ts";
 import {
   field,
@@ -52,6 +59,31 @@ export async function transport(
     );
   }
 }
+const wait = (seconds: number) => {
+  const minutes = Math.ceil(seconds / 60);
+  const [n, unit] =
+    minutes < 60 ? [minutes, "minute"] : [Math.ceil(minutes / 60), "hour"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+};
+// Why Composio said no, in its own words. They never leave app-results.ts.
+async function reason(response: import("node:http").IncomingMessage) {
+  let raw = "";
+  try {
+    response.setEncoding("utf8");
+    for await (const part of response) {
+      raw += part;
+      if (raw.length > 20000) break;
+    }
+    const { error } = JSON.parse(raw);
+    return typeof error === "string"
+      ? error
+      : [error?.slug, error?.message].filter(Boolean).join(" ").slice(0, 2000);
+  } catch {
+    return "";
+  } finally {
+    response.destroy();
+  }
+}
 async function exchange(
   headers: Record<string, string>,
   path: string,
@@ -75,14 +107,17 @@ async function exchange(
     throw new Unreachable("Composio is having trouble. Try again in a moment.");
   }
   if (status < 200 || status >= 300) {
-    response.destroy();
-    throw new ConnectionError(
+    const said = await reason(response);
+    const pause = Number(response.headers["retry-after"]);
+    throw new Refusal(
+      status,
+      said,
       status === 401
-        ? "Composio no longer accepts this sign-in. Disconnect Composio in Marketplace, then sign in again."
+        ? "Composio no longer accepts this sign-in. Open Marketplace and sign in to Composio again. Your accounts stay."
         : status === 403
           ? "Check project permissions and the connected app’s access."
           : status === 429
-            ? "Composio reached a limit. Try later."
+            ? `Composio reached a limit. Try again ${pause > 0 && pause <= 86400 ? "in about " + wait(pause) : "later"}.`
             : status === 402
               ? "Composio needs a different plan. No upgrade was requested."
               : "Composio refused this request. Check the connection and app permissions.",
@@ -112,13 +147,24 @@ export function authHeaders(key: Credential): Record<string, string> {
         "x-project-id": key.project,
       };
 }
+// Keys and sign-ins that Composio turned away, until one works again.
+const rejected = new Set<string>();
+const secret = (key: Credential) => (typeof key === "string" ? key : key.token);
+export const turnedAway = (key: Credential) => rejected.has(secret(key));
 export async function request(
   key: Credential,
   path: string,
   body?: object,
   signal?: AbortSignal,
 ) {
-  const data = await transport(authHeaders(key), path, body, signal);
+  const data = await transport(authHeaders(key), path, body, signal).catch(
+    (error) => {
+      if (error instanceof Refusal && error.status === 401)
+        rejected.add(secret(key));
+      throw error;
+    },
+  );
+  rejected.delete(secret(key));
   // Session MCP configurations can contain the user's key. Never forward them.
   if (path === session) {
     if (typeof key !== "string" && data.config?.user_id !== key.user)
@@ -244,24 +290,39 @@ export function ownAddress(answer: string) {
     return undefined;
   }
 }
-export async function active(key: Credential, a: Linked) {
-  if (typeof key !== "string")
-    return (
-      a.user === key.user &&
-      (await personalAccounts(key, a.app)).some(
-        (item) => item.remote === a.remote,
-      )
-    );
-  const data = await request(key, "/connected_accounts/" + checkId(a.remote));
-  return (
-    data.id === a.remote &&
+// Where a sign-in stands: it can be used, nobody finished it yet, or it is over.
+export type Standing = "active" | "waiting" | "ended";
+export async function standing(
+  key: Credential,
+  a: Linked,
+  call = request,
+): Promise<Standing> {
+  if (typeof key !== "string") {
+    if (a.user !== key.user) return "ended";
+    const mine = await personalAccounts(key, a.app, call);
+    if (mine.some((item) => item.remote === a.remote)) return "active";
+  }
+  let data;
+  try {
+    data = await call(key, "/connected_accounts/" + checkId(a.remote));
+  } catch (error) {
+    // Someone removed it in Composio.
+    if (error instanceof Refusal && [404, 410].includes(error.status))
+      return "ended";
+    throw error;
+  }
+  if (["FAILED", "EXPIRED", "INACTIVE", "REVOKED"].includes(data?.status))
+    return "ended";
+  return typeof key === "string" &&
+    data?.id === a.remote &&
     data.toolkit?.slug === a.app &&
     (!data.user_id || data.user_id === a.user) &&
     data.status === "ACTIVE" &&
     !data.auth_config?.is_disabled &&
     data.experimental?.account_type !== "SHARED" &&
     !data.is_disabled
-  );
+    ? "active"
+    : "waiting";
 }
 const badText =
   /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u202a-\u202e\u2066-\u2069]/;
@@ -649,19 +710,11 @@ export async function execute(
       action.write ? undefined : signal,
     );
   } catch (error) {
-    if (action.write)
-      throw new ConnectionError(
-        "Could not confirm the change. Check the app first. Do not repeat it automatically.",
-      );
+    if (error instanceof Refusal) throw turnedDown(action, error);
+    if (action.write) throw new Unsure();
     throw error;
   }
-  if (
-    result.result_type !== "completed" ||
-    result.error ||
-    result.data?.successful === false
-  )
-    throw new ConnectionError(
-      "Action not confirmed. Check the app and connected account permissions. Do not retry automatically.",
-    );
-  return JSON.stringify(result.data ?? { completed: true }).slice(0, 16000);
+  const problem = verdict(action, result);
+  if (problem) throw problem;
+  return readable(result.data);
 }

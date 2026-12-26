@@ -39,6 +39,8 @@ export type Word =
   | { kind: "edges"; edges: Edges }
   | { kind: "add"; picture: string; text: string; what?: Pointed }
   | { kind: "other" }
+  // macOS let nobody take the picture. Posse's own window can help with that.
+  | { kind: "refused" }
   | { kind: "closed" };
 export type Room = "screen" | "bar" | "still";
 export type Access = "on" | "off" | "unavailable";
@@ -53,6 +55,10 @@ export type Under = {
   exact: boolean;
   area: Area;
 };
+
+// What src-tauri/src/point.rs says when macOS gives no picture.
+export const refusal = (words: string) =>
+  words.startsWith("macOS didn’t let Posse see the screen");
 
 const call = <T>(command: string, args?: Record<string, unknown>) => {
   const mac = native();

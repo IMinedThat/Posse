@@ -1,7 +1,8 @@
 import { useMemo, type ReactNode } from "react";
 import { Plot } from "./plot.tsx";
-import Markdown from "react-markdown";
+import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { growing } from "./growing.ts";
 import { visit } from "./visit.ts";
 import { inTree } from "./names.ts";
 import { Mention, useFinder } from "./mentions.tsx";
@@ -14,63 +15,57 @@ function misleading(words: ReactNode, href: string) {
   const plain = (host: string) => host.toLowerCase().replace(/^www\./, "");
   return !!site && plain(site) !== plain(new URL(href).hostname);
 }
-export default function Formatted({ text }: { text: string }) {
-  const find = useFinder(text);
-  const plugins = useMemo(
-    () => [
-      remarkGfm,
-      () => (tree: Parameters<typeof inTree>[0]) => inTree(tree, find),
-    ],
-    [find],
-  );
-  return (
-    <div className="reply rich-text">
-      <Markdown
-        remarkPlugins={plugins}
-        components={{
-          // Only names of bots become one of these. See names.ts.
-          ...{
-            "bot-name": ({
-              bot,
-              children,
-            }: {
-              bot: string;
-              children: ReactNode;
-            }) => <Mention bot={bot}>{children}</Mention>,
-          },
-          img: ({ alt }) => <span>{alt}</span>,
-          a: ({ href, children }) =>
-            href && opens(href) ? (
-              <a
-                className="url"
-                href={href}
-                title={href}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => {
-                  // Posse's own window can't show other sites.
-                  if (location.hostname !== "127.0.0.1") return;
-                  e.preventDefault();
-                  void visit(href);
-                }}
-              >
-                {children}
-                {misleading(children, href) &&
-                  " (" + new URL(href).hostname + ")"}
-              </a>
-            ) : (
-              <span className="url">{children}</span>
-            ),
-          code: ({ children, className }) =>
-            className === "language-chart" && typeof children === "string" ? (
-              <Plot source={children} />
-            ) : (
-              <code>{children}</code>
-            ),
+// Made once. A new one for each piece of a reply would replace every link and
+// chart on the page, along with what someone selected or opened in them.
+const components: Components = {
+  // Only names of bots become one of these. See names.ts.
+  ...{
+    "bot-name": ({ bot, children }: { bot: string; children: ReactNode }) => (
+      <Mention bot={bot}>{children}</Mention>
+    ),
+  },
+  img: ({ alt }) => <span>{alt}</span>,
+  a: ({ href, children }) =>
+    href && opens(href) ? (
+      <a
+        className="url"
+        href={href}
+        title={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => {
+          // Posse's own window can't show other sites.
+          if (location.hostname !== "127.0.0.1") return;
+          e.preventDefault();
+          void visit(href);
         }}
       >
-        {text}
-      </Markdown>
-    </div>
+        {children}
+        {misleading(children, href) && " (" + new URL(href).hostname + ")"}
+      </a>
+    ) : (
+      <span className="url">{children}</span>
+    ),
+  code: ({ children, className }) =>
+    className === "language-chart" && typeof children === "string" ? (
+      <Plot source={children} />
+    ) : (
+      <code>{children}</code>
+    ),
+};
+export default function Formatted({ text }: { text: string }) {
+  const find = useFinder(text);
+  const read = useMemo(
+    () =>
+      growing({
+        remarkPlugins: [
+          remarkGfm,
+          () => (tree: Parameters<typeof inTree>[0]) => inTree(tree, find),
+        ],
+        components,
+      }),
+    [find],
   );
+  const words = useMemo(() => read(text), [read, text]);
+  return <div className="reply rich-text">{words}</div>;
 }

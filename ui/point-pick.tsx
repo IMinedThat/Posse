@@ -11,6 +11,7 @@ import { fileName, type Pointed } from "./point-context.tsx";
 import {
   exact,
   icon,
+  refusal,
   room,
   secrets,
   still,
@@ -55,6 +56,7 @@ export function PointPick({
   add,
   ask,
   other,
+  refused,
   close,
 }: {
   // The message has no room for another picture.
@@ -64,6 +66,8 @@ export function PointPick({
   // Asks right here instead.
   ask: () => void;
   other: () => void;
+  // Posse's own window shows what to do when macOS gives no picture.
+  refused: () => void;
   close: () => void;
 }) {
   const view = useRef<HTMLDivElement>(null),
@@ -78,6 +82,9 @@ export function PointPick({
   const [resting, rest] = useState<"" | "mac" | "allow">("");
   const [offer, explain] = useState(false);
   const [note, say] = useState("");
+  const [denied, deny] = useState(false);
+  // Outlining single things was allowed while someone was away for it.
+  const [granted, grant] = useState(false);
   const aim = useRef<Spot>(undefined),
     start = useRef<{ at: Spot; moved: boolean }>(undefined),
     looking = useRef(false),
@@ -101,6 +108,52 @@ export function PointPick({
       turn.current++;
     };
   }, []);
+  // What was outlined and pressed belongs to the screen it was on. On another
+  // one, or on this one at another size, it would mark a different thing.
+  const forget = useRef(() => {});
+  forget.current = () => {
+    const interrupted = taking || !!start.current?.moved;
+    turn.current++;
+    aim.current = start.current = undefined;
+    show(undefined);
+    step(undefined);
+    pull(undefined);
+    take(false);
+    if (!interrupted) return;
+    say("The screen changed. Point again.");
+    void room("screen").catch(() => {});
+  };
+  useEffect(() => {
+    if (resting) return;
+    let before = innerWidth + "x" + innerHeight;
+    const changed = () => {
+      const now = innerWidth + "x" + innerHeight;
+      if (now === before) return;
+      before = now;
+      // Coming up from the small bar is no other screen.
+      if (up) forget.current();
+    };
+    window.addEventListener("resize", changed);
+    return () => window.removeEventListener("resize", changed);
+  }, [up, resting]);
+  // Two screens can be the same size. Then only their edges say it moved.
+  const known = useRef(edges);
+  useEffect(() => {
+    if (known.current && known.current !== edges) forget.current();
+    known.current = edges;
+  }, [edges]);
+  useEffect(() => {
+    if (resting !== "allow") return;
+    let here = true;
+    const timer = setInterval(
+      () => void exact().then((on) => here && grant(on)),
+      1000,
+    );
+    return () => {
+      here = false;
+      clearInterval(timer);
+    };
+  }, [resting]);
   // One question at a time, and always about where the pointer is by now.
   async function search() {
     if (looking.current) return;
@@ -109,7 +162,10 @@ export function PointPick({
       let asked: Spot | undefined;
       while (alive.current && aim.current && asked !== aim.current) {
         asked = aim.current;
+        const mine = turn.current;
         const found = await under(asked).catch(() => null);
+        // The answer is about a screen that is no longer here.
+        if (turn.current !== mine) continue;
         if (!aim.current || start.current?.moved) break;
         // The pointer is already elsewhere, so this would outline the past.
         if (asked !== aim.current && found && !inside(aim.current, found.area))
@@ -162,6 +218,7 @@ export function PointPick({
     const mine = ++turn.current;
     const current = () => alive.current && turn.current === mine;
     say("");
+    deny(false);
     take(true);
     try {
       // Asked again for this very place: the outline can be a moment old.
@@ -212,6 +269,7 @@ export function PointPick({
           ? e
           : "Couldn’t take a picture of this. Try again.",
       );
+      deny(typeof e === "string" && refusal(e));
       take(false);
       pull(undefined);
       void room("screen").catch(() => {});
@@ -244,6 +302,7 @@ export function PointPick({
     show(undefined);
     step(undefined);
     explain(false);
+    grant(false);
     rest(why);
     void room("bar").catch(() => {});
   }
@@ -256,10 +315,20 @@ export function PointPick({
           rise(false);
           say("");
           come();
+          if (resting === "allow")
+            void exact().then(
+              (on) =>
+                on ||
+                say(
+                  "macOS hasn’t turned it on, so Posse outlines whole windows. Drag around anything smaller.",
+                ),
+            );
         }}
       >
         {resting === "allow"
-          ? "Turn on Posse under Accessibility first."
+          ? granted
+            ? "That’s on. Point at something."
+            : "Turn on Posse under Accessibility first."
           : "Get your screen ready first."}
       </PointRest>
     );
@@ -345,8 +414,18 @@ export function PointPick({
           <i
             className="point-hit"
             data-taken={taking || undefined}
+            // Says it inside where there is no room above.
+            data-low={
+              drag.y * (view.current?.clientHeight ?? 0) < 60 || undefined
+            }
+            data-end={
+              drag.x * (view.current?.clientWidth ?? 0) >
+                (view.current?.clientWidth ?? 0) - 260 || undefined
+            }
             style={place(drag)}
-          />
+          >
+            <b>{taking ? "Adding…" : "Only this part · Let go to add"}</b>
+          </i>
         )}
         {keys && (
           <i
@@ -419,6 +498,11 @@ export function PointPick({
                 "Click anything to add it to your message, or drag around it."}
             </p>
             <div className="point-more">
+              {denied && (
+                <button type="button" className="white" onClick={refused}>
+                  See what to do
+                </button>
+              )}
               <button type="button" onClick={ask}>
                 Ask here
               </button>

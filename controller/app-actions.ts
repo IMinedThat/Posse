@@ -53,6 +53,9 @@ export type App = {
   words?: string;
   // What to know before signing in.
   note?: string;
+  // What people ask for and Posse doesn't offer here, after “can’t”. A bot is
+  // told too, so it doesn't claim to have done it.
+  cannot?: string;
   actions: AppAction[];
   // Says whose mailbox it is. Only Posse asks, for the card of an email.
   owner?: AppAction;
@@ -102,6 +105,11 @@ export type AppAccount = {
   // It worked before and the service now wants a new sign-in. Bots keep the
   // access they were given, but can't use it until then.
   lapsed?: true;
+  // The sign-in works, and the app still said no to these actions because it is
+  // missing a permission. Their slugs, until there is a new sign-in.
+  denied?: string[];
+  // The last sign-in in the browser was cancelled, refused or ran out of time.
+  stopped?: boolean;
   // Posse is waiting for the person to finish in the browser.
   signing?: boolean;
   // Whose mailbox it is, in the service's own words. Missing until the service
@@ -116,6 +124,8 @@ export type Grant = {
 };
 export type AppState = {
   configured: boolean;
+  // Composio itself no longer accepts the sign-in or key. The accounts stay.
+  expired?: boolean;
   personal?: string;
   login?: {
     attempt: string;

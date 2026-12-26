@@ -1,15 +1,22 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { AudioLines, Laptop } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AudioLines, Laptop, Terminal, Network, Server } from "lucide-react";
 import { hasMark, Mark } from "./brand-marks.tsx";
-import { googleKey } from "../controller/providers.ts";
+import {
+  googleKey,
+  fitsKey,
+  loopback,
+  keyProviders,
+  type KeyProvider,
+} from "../controller/providers.ts";
 import { api, CatalogFailure } from "./bots.tsx";
+import { repeat } from "./repeat.ts";
 import { type Sources, sources, speech } from "./speech.ts";
 import { visit } from "./visit.ts";
 
 // Sign-ins and keys belong to the person, not to one bot, so they live in one
 // place and every bot can use them.
 export type Plan = "chatgpt" | "claude";
-export type Keyed = "api-key" | "anthropic" | "gemini";
+export type Keyed = KeyProvider;
 export type Accounts = {
   canLogin: boolean;
   // This computer keeps keys by itself, without a passphrase.
@@ -28,6 +35,19 @@ export type Accounts = {
 };
 const marked = (of: string) => () => <Mark of={of} />;
 export const brands = {
+  grok: { name: "Grok API", company: "xAI", icon: marked("grok") },
+  openrouter: {
+    name: "OpenRouter",
+    company: "OpenRouter",
+    icon: () => <Network />,
+  },
+  zen: { name: "OpenCode Zen", company: "OpenCode", icon: () => <Terminal /> },
+  ollama: { name: "Ollama", company: "Ollama", icon: () => <Laptop /> },
+  compatible: {
+    name: "OpenAI compatible",
+    company: "Local server",
+    icon: () => <Server />,
+  },
   none: { name: "Local AI", company: "", icon: () => <Laptop /> },
   chatgpt: { name: "ChatGPT", company: "OpenAI", icon: marked("openai") },
   claude: { name: "Claude", company: "Anthropic", icon: marked("claude") },
@@ -44,20 +64,38 @@ export const brands = {
   },
 };
 export type Brand = keyof typeof brands;
-const keyed: Record<
+export const keyed: Record<
   Keyed,
   { url: string; where: string; looks: (key: string) => boolean; hint: string }
 > = {
+  grok: {
+    url: "https://console.x.ai",
+    where: "xAI’s website",
+    looks: (k) => fitsKey("grok", k),
+    hint: "xAI keys start with “xai-”.",
+  },
+  openrouter: {
+    url: "https://openrouter.ai/keys",
+    where: "OpenRouter",
+    looks: (k) => fitsKey("openrouter", k),
+    hint: "OpenRouter keys start with “sk-or-v1-”.",
+  },
+  zen: {
+    url: "https://opencode.ai/zen",
+    where: "OpenCode Zen",
+    looks: (k) => fitsKey("zen", k),
+    hint: "Use the API key from Zen.",
+  },
   "api-key": {
     url: "https://platform.openai.com/api-keys",
     where: "OpenAI’s website",
-    looks: (k) => /^sk-(?!ant-)[\w-]{16,512}$/.test(k),
+    looks: (k) => fitsKey("api-key", k),
     hint: "OpenAI keys start with “sk-”.",
   },
   anthropic: {
     url: "https://platform.claude.com/settings/keys",
     where: "Anthropic’s website",
-    looks: (k) => /^sk-ant-[\w-]{10,512}$/.test(k),
+    looks: (k) => fitsKey("anthropic", k),
     hint: "Anthropic keys start with “sk-ant-”.",
   },
   gemini: {
@@ -82,43 +120,98 @@ export const voiceKeys: Record<string, { url: string; where: string }> = {
 };
 export const connected = (state: Accounts | undefined, brand: Brand) =>
   brand === "none" ||
+  loopback(brand) ||
   (!!state &&
     (brand === "chatgpt"
       ? state.subscription
       : brand === "claude"
         ? state.claude
-        : state.keys[brand].unlocked));
+        : !!state.keys[brand]?.unlocked));
 
-export function useAccounts(bot: string) {
+// Someone can close the page they started a sign-in from while they finish it in
+// the browser. Bots only take over the plan once Posse is asked about it, so
+// this goes on asking until that is over.
+let following: (() => void) | undefined;
+function follow(bot: string) {
+  following?.();
+  // A plan can need a moment before it lists its models.
+  let left = 5;
+  const latest = Date.now() + 16 * 60_000;
+  const stop = repeat(async () => {
+    const now: Accounts | undefined = await api("preferences", bot, {
+      op: "accounts",
+    }).catch(() => undefined);
+    if (now && !now.signing && !now.claudeSigning) left--;
+    if (left <= 0 || Date.now() > latest) stop();
+  }, 3000);
+  following = stop;
+}
+
+// `eager` keeps looking, for something that changes outside this window.
+export function useAccounts(bot: string, eager = false, enabled = true) {
   const [state, set] = useState<Accounts>(),
     [busy, lock] = useState(false),
+    // The last question went unanswered.
+    [lost, lose] = useState(false),
     [problem, fail] = useState<{ brand: Brand; text: string }>();
-  const refresh = async () =>
-    set(await api("preferences", bot, { op: "accounts" }));
+  const asked = useRef(0),
+    signing = useRef(false);
+  const refresh = async () => {
+    const turn = ++asked.current;
+    try {
+      const next: Accounts = await api("preferences", bot, { op: "accounts" });
+      if (turn !== asked.current) return;
+      signing.current = next.signing || next.claudeSigning;
+      set(next);
+      lose(false);
+      fail((old) => (old?.brand === "none" ? undefined : old));
+    } catch (e) {
+      if (turn === asked.current) lose(true);
+      throw e;
+    }
+  };
   useEffect(() => {
+    if (!enabled) return;
+    following?.();
     void refresh().catch(() =>
       fail({
         brand: "none",
-        text: "Couldn’t check your accounts. Reopen this.",
+        text: "Couldn’t check your accounts. Trying again…",
       }),
     );
-  }, [bot]);
+    // Something may have been installed or signed in to elsewhere.
+    const back = () => void refresh().catch(() => {});
+    window.addEventListener("focus", back);
+    return () => {
+      asked.current++;
+      window.removeEventListener("focus", back);
+      if (signing.current) follow(bot);
+    };
+  }, [bot, enabled]);
   // A sign-in finishes in the browser, so look until it does.
-  const waiting = !!(state?.signing || state?.claudeSigning);
+  const looking =
+    enabled && (eager || lost || !!(state?.signing || state?.claudeSigning));
   useEffect(() => {
-    if (!waiting) return;
-    const timer = setInterval(() => void refresh().catch(() => {}), 2000);
-    return () => clearInterval(timer);
-  }, [waiting, bot]);
+    if (looking) return repeat(() => refresh().catch(() => {}), 2000);
+  }, [looking, bot]);
   async function act(brand: Brand, op: string, more: object = {}) {
     lock(true);
     fail(undefined);
     try {
       await api("preferences", bot, { op, provider: brand, ...more });
+      if (op === "signin") signing.current = true;
       await refresh();
       return true;
     } catch (e) {
-      fail({ brand, text: (e as Error).message });
+      fail({
+        brand,
+        text:
+          e instanceof TypeError
+            ? "Posse didn’t answer. Try again in a moment."
+            : op === "signin"
+              ? "The sign-in page didn’t open. Try again."
+              : (e as Error).message,
+      });
       void refresh().catch(() => {});
       return false;
     } finally {
@@ -154,13 +247,14 @@ export function useAccounts(bot: string) {
       await refresh();
       return true;
     } catch (e) {
+      void refresh().catch(() => {});
       fail({ brand, text: (e as Error).message });
       return false;
     } finally {
       lock(false);
     }
   }
-  return { state, busy, problem, act, connect };
+  return { state, busy, lost, problem, act, connect, refresh };
 }
 type Hook = ReturnType<typeof useAccounts>;
 
@@ -357,6 +451,14 @@ export function PlanAccount({ brand, hook }: { brand: Plan; hook: Hook }) {
                   : "Continue with ChatGPT"}
               </button>
             )}
+            {state.signing && (
+              <button
+                disabled={busy}
+                onClick={() => void act(brand, "cancelSignin")}
+              >
+                Cancel
+              </button>
+            )}
             {state.subscription &&
               !state.signing &&
               state.canLogin &&
@@ -429,6 +531,14 @@ export function PlanAccount({ brand, hook }: { brand: Plan; hook: Hook }) {
               Sign in with Claude
             </button>
           )}
+          {state.claudeSigning && (
+            <button
+              disabled={busy}
+              onClick={() => void act(brand, "cancelSignin")}
+            >
+              Cancel
+            </button>
+          )}
           {state.claudeFound &&
             !state.claudeSigning &&
             (state.claude ? (
@@ -460,7 +570,7 @@ export function KeyAccount({
 }) {
   const [open, expand] = useState(start);
   const { state, busy, problem, act, connect } = hook;
-  if (!state) return null;
+  if (!state?.keys[brand]) return null;
   const { name, icon: Icon } = brands[brand],
     { stored, unlocked, own } = state.keys[brand],
     locked = stored && !unlocked;
@@ -640,9 +750,13 @@ export function AccountsPage({ bot }: { bot: string }) {
       <h4>Voices</h4>
       <VoiceAccounts />
       <h4>API keys for models</h4>
-      <KeyAccount brand="api-key" hook={hook} />
-      <KeyAccount brand="anthropic" hook={hook} />
-      <KeyAccount brand="gemini" hook={hook} />
+      {keyProviders.map((brand) => (
+        <KeyAccount key={brand} brand={brand} hook={hook} />
+      ))}
+      <small>
+        For Ollama or a compatible local server, choose its tab in the model
+        menu. No key is sent.
+      </small>
     </div>
   );
 }

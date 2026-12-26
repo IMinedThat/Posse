@@ -204,6 +204,11 @@ export function PointStage({
           data-inside={
             bright.y * (whole.current?.offsetHeight ?? 0) < 60 || undefined
           }
+          // Reads towards the middle where the edge of the screen is close.
+          data-end={
+            bright.x * (whole.current?.offsetWidth ?? 0) >
+              (whole.current?.offsetWidth ?? 0) - 260 || undefined
+          }
           style={share(bright)}
         >
           {scope && <b>{scope}</b>}

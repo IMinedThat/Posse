@@ -44,6 +44,7 @@ import {
   useEffect,
   useImperativeHandle,
   useState,
+  useMemo,
   useRef,
   type ReactElement,
   type ReactNode,
@@ -182,7 +183,15 @@ export function useChat(
     // What came before now arrives in parts, and a part can end in the middle
     // of a reply. It is shown once all of it is here, never as work going on.
     let waiting: Row[] = [];
-    function arrived() {
+    // Nobody sees the chat while the window is hidden, but point and chat goes
+    // on showing its replies. More words get there a few times a second.
+    // Anything else, such as the end or a question, still comes at once.
+    let later: number | undefined,
+      shown = 0;
+    function show() {
+      clearTimeout(later);
+      later = undefined;
+      shown = performance.now();
       const rows = waiting;
       waiting = [];
       if (rows.length) {
@@ -192,11 +201,32 @@ export function useChat(
           return pending ? hideVaultRows(next) : next;
         });
       }
+    }
+    const overdue = () => {
+      if (later !== undefined) show();
+    };
+    let connected = false;
+    function arrived() {
+      if (
+        connected &&
+        document.hidden &&
+        waiting.length &&
+        waiting.every((row) => row.kind === "text") &&
+        performance.now() - shown < 200
+      ) {
+        later ??= window.setTimeout(show, 200);
+        return;
+      }
+      show();
+      connected = true;
       connect(true);
       hear(true);
       lose(false);
     }
+    document.addEventListener("visibilitychange", overdue);
     function drop() {
+      overdue();
+      connected = false;
       connect(false);
       lose(true);
     }
@@ -337,6 +367,9 @@ export function useChat(
     void stream();
     return () => {
       clearTimeout(dip);
+      // The chat is asked for these again from the last event it showed.
+      clearTimeout(later);
+      document.removeEventListener("visibilitychange", overdue);
       abort.abort();
     };
   }, [conversation]);
@@ -588,12 +621,15 @@ export function ChatTime({
   // Just the clock, where the day is obvious.
   brief?: boolean;
 }) {
-  if (!stamp) return null;
-  const date = new Date(stamp);
-  const today = date.toDateString() === new Date().toDateString();
-  return (
-    <time dateTime={stamp} title={date.toLocaleString()}>
-      {today
+  const date = new Date(stamp ?? 0);
+  const now = new Date();
+  // Writing a date out is slow, and the list does it for every bot each time
+  // the window is drawn. It only changes at midnight and in another time zone.
+  const [full, short] = useMemo(() => {
+    const today = date.toDateString() === now.toDateString();
+    return [
+      date.toLocaleString(),
+      today
         ? (brief ? "" : "Today ") +
           date.toLocaleTimeString(undefined, {
             hour: "numeric",
@@ -602,7 +638,13 @@ export function ChatTime({
         : date.toLocaleDateString(undefined, {
             month: "short",
             day: "numeric",
-          })}
+          }),
+    ];
+  }, [stamp, brief, now.toDateString(), date.getTimezoneOffset()]);
+  if (!stamp) return null;
+  return (
+    <time dateTime={stamp} title={full}>
+      {short}
     </time>
   );
 }
@@ -1011,7 +1053,8 @@ const Turn = memo(function Turn({
           // The note can arrive before the answer that allows Undo.
           key={String(!!receipt)}
           text={outcome(m.detail)}
-          detail={m.detail} conversation={bot}
+          detail={m.detail}
+          conversation={bot}
           receipt={receipt}
           view={() => act.current.schedule.view()}
           undone={() => act.current.schedule.undone()}
@@ -1089,7 +1132,6 @@ const Turn = memo(function Turn({
   return <Written.Provider value={m.created}>{turn}</Written.Provider>;
 });
 export function Conversation({
-  welcome,
   fresh,
   reuse,
   branch,
@@ -1110,7 +1152,6 @@ export function Conversation({
   wanted,
   ref,
 }: {
-  welcome?: React.ReactNode;
   fresh?: Fresh;
   reuse?: (prompt: string) => void;
   branch?: (id: string, text: string) => void;
@@ -1245,8 +1286,6 @@ export function Conversation({
                 <small>Answers come from {modelName(chat.remote)}.</small>
               )
             ))}
-          {/* First something that can answer, then its name. */}
-          {chat.online && (chat.local || !chat.unavailable) && welcome}
         </div>
       )}
       {start > 0 && (

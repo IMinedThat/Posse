@@ -2262,6 +2262,29 @@ main[data-live] {
     animation: pop 0.32s cubic-bezier(0.3, 1.5, 0.5, 1);
   }
 }
+/* What was pointed at and each new step arrive where they belong, and one page
+   of a lesson gives way to the next. Short, and only opacity and transform, so
+   a click never waits for it. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-live] .composer .point-chip,
+  [data-live] .teach-steps li {
+    animation: land 0.18s ease-out;
+  }
+  [data-live] :is(.computer.teach, .teach-setup, .teach-review, .teach-try) {
+    animation: turn-page 0.14s ease-out;
+  }
+}
+@keyframes land {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes turn-page {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes open {
   from {
     opacity: 0;
