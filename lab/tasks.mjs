@@ -240,6 +240,35 @@ export async function testTasks({
     console.log(
       "Group reply search, exact links, scoped clearing, issue pagination and mobile checks passed",
     );
+    // Tie every timestamp so the page boundary also depends on the run ID.
+    await db.query(`
+      INSERT INTO runs(id,conversation,prompt,status,pinned,changed,model)
+      SELECT gen_random_uuid(),CASE WHEN i=0 THEN 'scout' ELSE 'main' END,
+        'Bookmark '||i,'done',true,now(),'demo' FROM generate_series(0,201) i`);
+    const pins = { bot: "main", filter: "Pinned" };
+    const batch = { ...pins, pinBatch: true };
+    const pinPage = await call("list", batch);
+    assert.equal(pinPage.items.length, 200);
+    assert.equal(pinPage.more, true);
+    const last = pinPage.items.at(-1);
+    const tail = await call("list", {
+      ...batch,
+      before: { id: last.id, stamp: last.stamp },
+    });
+    assert.equal(tail.more, false);
+    assert.equal(tail.items.length, 1);
+    const items = [...pinPage.items, ...tail.items];
+    assert.ok(items.every((t) => t.pinned && t.conversation === "main"));
+    const ids = items.map((t) => t.id);
+    assert.deepEqual(ids, [...new Set(ids)].sort().reverse());
+    assert.deepEqual(await list(pins), items.slice(0, 30));
+    for (const extra of [
+      { bot: "" },
+      { filter: "All" },
+      { source: "Chat" },
+      { query: "Bookmark" },
+    ])
+      assert.equal((await list({ ...batch, ...extra })).length, 30);
   } finally {
     await db.end();
   }

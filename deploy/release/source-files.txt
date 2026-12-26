@@ -563,6 +563,7 @@ lab/steps.test.ts
 lab/stream-recovery.mjs
 lab/switching.mjs
 lab/task-counts.mjs
+lab/task-list.mjs
 lab/tasks.mjs
 lab/teach.mjs
 lab/team-chat.mjs

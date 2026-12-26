@@ -7,6 +7,7 @@ import {
   sign,
   type KeyObject,
 } from "node:crypto";
+import { getEventListeners } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { Extras } from "../controller/inference.ts";
@@ -227,6 +228,7 @@ const delta = (id: string, text: string) => ({
   item_id: id,
   delta: text,
 });
+const frame = (event: object) => "data: " + JSON.stringify(event) + "\n\n";
 const done = {
   type: "response.completed",
   response: {
@@ -303,7 +305,6 @@ test("a burst stays bounded and malformed data never joins its neighbors", async
     "\ud800",
     "\udc00",
   ]);
-  const frame = (event: object) => "data: " + JSON.stringify(event) + "\n\n";
   answer = () =>
     new Response(
       frame(delta("a", "yes")) +
@@ -317,7 +318,7 @@ test("a burst stays bounded and malformed data never joins its neighbors", async
 test("complete lines arrive before another read, even across a split UTF-8 character", async () => {
   const bytes = Buffer.from(
     [delta("a", "A"), delta("a", " "), delta("a", "🌿"), delta("a", "B"), done]
-      .map((event) => "data: " + JSON.stringify(event) + "\n\n")
+      .map(frame)
       .join(""),
   );
   const cut = bytes.indexOf("🌿") + 2;
@@ -436,6 +437,75 @@ test("stopping before or at the first write discards the rest of the same read",
     assert.deepEqual(writes, before ? [] : ["Start."]);
   }
 });
+
+test(
+  "stop and timeout interrupt idle reads even if the plan never answers",
+  { timeout: 2000 },
+  async (t) => {
+    const timeout = new AbortController();
+    t.mock.method(AbortSignal, "timeout", () => timeout.signal);
+    const cancel = t.mock.method(
+      ReadableStreamDefaultReader.prototype,
+      "cancel",
+    );
+    for (const partial of [false, true]) {
+      const stop = new AbortController();
+      const writes: string[] = [];
+      // With no read-ahead, pull runs only once a read is pending.
+      const body = new ReadableStream<Uint8Array>(
+        {
+          start(c) {
+            if (partial) c.enqueue(Buffer.from(frame(delta("a", "Hi"))));
+          },
+          pull() {
+            if (partial)
+              timeout.abort(new DOMException("Late", "TimeoutError"));
+            else stop.abort();
+          },
+          cancel() {
+            if (partial) return Promise.reject(Error("Already gone"));
+            return new Promise<void>(() => {});
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      answer = () => new Response(body);
+      await assert.rejects(
+        chatgptTurn("gpt-6.2-sol", [], stop.signal, (part) =>
+          writes.push(part),
+        ),
+        (error) => error === (partial ? timeout : stop).signal.reason,
+      );
+      assert.deepEqual(writes, partial ? ["Hi"] : []);
+      assert.equal(cancel.mock.callCount(), 1);
+      cancel.mock.resetCalls();
+      assert.equal(body.locked, false);
+      assert.equal(getEventListeners(line!, "abort").length, 0);
+    }
+  },
+);
+
+test(
+  "a completed reply releases the stream without waiting for the plan to close",
+  { timeout: 2000 },
+  async () => {
+    let cancelled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(Buffer.from(frame(delta("a", "Hi")) + frame(done)));
+      },
+      cancel() {
+        cancelled++;
+        return new Promise<void>(() => {});
+      },
+    });
+    answer = () => new Response(body);
+    assert.deepEqual((await turn()).parts, ["Hi"]);
+    assert.equal(cancelled, 1);
+    assert.equal(body.locked, false);
+    assert.equal(getEventListeners(line!, "abort").length, 0);
+  },
+);
 
 test("replies stream from the plan, and its limits are explained", async () => {
   assert.deepEqual(await chatgptModels(), [
@@ -561,11 +631,7 @@ test("a reply that takes too long says so, also while it uses a tool", async (t)
     return new Response(
       new ReadableStream({
         start(c) {
-          c.enqueue(
-            new TextEncoder().encode(
-              "data: " + JSON.stringify(delta("b", "Hel")) + "\n\n",
-            ),
-          );
+          c.enqueue(new TextEncoder().encode(frame(delta("b", "Hel"))));
           over(signal).catch((e) => c.error(e));
         },
       }),
