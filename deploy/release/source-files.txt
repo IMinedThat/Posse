@@ -500,6 +500,7 @@ lab/remote-setup.mjs
 lab/remote.test.ts
 lab/reopen.test.ts
 lab/repeat.test.ts
+lab/replay-cost.mjs
 lab/retention.mjs
 lab/rollback.sh
 lab/rooms.mjs
