@@ -104,7 +104,8 @@ const progress = new Set([
 // object, so the window doesn't draw the whole history again for one word.
 export function absorb(old: Thread, rows: Row[]): Thread {
   const next = { ...old };
-  let turns = new Map(old.messages.map((m) => [m.id, m]));
+  let latest = old.messages.at(-1);
+  let turns: Map<string, Message> | undefined;
   let own = new Set<string>();
   for (const e of rows) {
     next.cursor = Math.max(next.cursor, e.seq);
@@ -140,7 +141,13 @@ export function absorb(old: Thread, rows: Row[]): Thread {
       continue;
     }
     if (!progress.has(e.kind)) next.settled = Number(e.seq);
-    if (e.kind === "user") {
+    // Streaming usually touches only the last turn. Index the current list
+    // only when we need to insert a turn or look up an earlier one.
+    if (!turns && (e.kind === "user" || e.run !== latest?.id)) {
+      turns = new Map(old.messages.map((m) => [m.id, m]));
+      if (latest) turns.set(latest.id, latest);
+    }
+    if (e.kind === "user" && turns) {
       own.add(e.run);
       turns.set(e.run, {
         id: e.run,
@@ -153,11 +160,13 @@ export function absorb(old: Thread, rows: Row[]): Thread {
         detail: "",
       });
     }
-    let m = turns.get(e.run);
+    let m = turns ? turns.get(e.run) : latest;
     if (!m) continue;
     if (!own.has(e.run)) {
       own.add(e.run);
-      turns.set(e.run, (m = { ...m }));
+      m = { ...m };
+      if (turns) turns.set(e.run, m);
+      else latest = m;
     }
     if (!progress.has(e.kind)) m.ended = e.seq;
     // What was done can arrive after its reply ended. It is read with the rest.
@@ -196,8 +205,13 @@ export function absorb(old: Thread, rows: Row[]): Thread {
       m.detail = e.value;
     }
   }
-  if (own.size || turns.size !== old.messages.length)
-    next.messages = [...turns.values()];
+  if (turns) {
+    if (own.size || turns.size !== old.messages.length)
+      next.messages = [...turns.values()];
+  } else if (latest && own.size) {
+    next.messages = old.messages.slice();
+    next.messages[next.messages.length - 1] = latest;
+  }
   return next;
 }
 

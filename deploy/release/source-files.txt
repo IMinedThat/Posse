@@ -525,6 +525,7 @@ lab/teach.mjs
 lab/team-chat.mjs
 lab/team.mjs
 lab/teamwork.test.ts
+lab/thread-cost.mjs
 lab/thread.test.ts
 lab/tools.mjs
 lab/transcript.test.ts

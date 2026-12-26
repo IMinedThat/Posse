@@ -53,6 +53,41 @@ test("reading a chat in one go or in parts gives the same result", () => {
   assert.equal(parts.identity?.revision, rows[3].seq);
 });
 
+test("mixed batches match full replay at every pair of boundaries", () => {
+  const rows = [
+    row("a", "user", "First"),
+    row("a", "done"),
+    row("b", "user", "Second"),
+    row("b", "text", "One"),
+    row("", "permission", "true"),
+    row("b", "text", " two"),
+    row("a", "noted", "Late note"),
+    row("b", "done"),
+    row("c", "user", "Third"),
+    row("c", "text", "Discard me"),
+    row("", "reset"),
+    row("c", "text", "Stale"),
+    row("b", "user", "New"),
+    row("b", "text", "Fresh"),
+    row("b", "done"),
+  ];
+  const replay = rows.map((_, i) => absorb(blank, rows.slice(0, i + 1)));
+  for (let i = 0; i < rows.length; i++) {
+    const before = absorb(blank, rows.slice(0, i + 1));
+    for (let j = i + 1; j < rows.length; j++) {
+      const batch = rows.slice(i + 1, j + 1);
+      const after = absorb(before, batch);
+      assert.deepEqual(after, replay[j]);
+      assert.deepEqual(before, replay[i]);
+      for (const message of before.messages) {
+        const current = after.messages.find((m) => m.id === message.id);
+        if (current && !batch.some((r) => r.run === message.id))
+          assert.equal(current, message);
+      }
+    }
+  }
+});
+
 test("a cleared chat keeps who the bot is but none of its messages", () => {
   const chat = absorb(blank, [
     row("", "identity", JSON.stringify({ name: "Ada", avatar: 1 })),
