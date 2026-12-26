@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { holds, onward, spots } from "../ui/find.ts";
+import {
+  holds,
+  needle,
+  onward,
+  spots,
+  type Piece,
+  type Spot,
+} from "../ui/find.ts";
 
 const at = (texts: [string, unknown?][], query: string) => {
   const pieces = texts.map(([text, block = 1]) => ({ text, block }));
@@ -72,4 +79,86 @@ test("next and previous go through every message and around", () => {
     run: "x",
     at: 0,
   });
+});
+
+// A deliberately simple reference, tracking each normalized UTF-16 unit.
+function reference(pieces: Piece[], query: string) {
+  const words = needle(query);
+  if (!words) return [];
+  let text = "";
+  const offsets: Spot[] = [];
+  for (const [p, piece] of pieces.entries()) {
+    if (p && piece.block !== pieces[p - 1].block) {
+      text += "\0";
+      offsets.push({ from: [p, 0], to: [p, 0] });
+    }
+    let i = 0;
+    for (const sign of piece.text) {
+      const end = i + sign.length;
+      const plain = /\s/.test(sign)
+        ? " "
+        : sign.toLowerCase().replaceAll("ς", "σ");
+      if (plain !== " " || !text.endsWith(" ")) {
+        text += plain;
+        for (let j = 0; j < plain.length; j++)
+          offsets.push({ from: [p, i], to: [p, end] });
+      }
+      i = end;
+    }
+  }
+  const matches: Spot[] = [];
+  for (
+    let i = text.indexOf(words);
+    i >= 0;
+    i = text.indexOf(words, i + words.length)
+  )
+    matches.push({
+      from: offsets[i].from,
+      to: offsets[i + words.length - 1].to,
+    });
+  return matches;
+}
+
+test("span offsets agree with individual characters across splits and blocks", () => {
+  const other = {};
+  for (const text of [
+    "  A\n\t  B  a\u00a0b A  B ",
+    "a İİ\u0307 Σς ΟΣ İ  X",
+    "a 👩‍🚀  𐐀 Ａ \ud800a\udc00",
+    "aaa\0A   a\ufeffa\r\na",
+  ]) {
+    for (let i = 0; i <= text.length; i++) {
+      for (const block of [1, other]) {
+        const pieces = [
+          { text: text.slice(0, i), block: 1 },
+          { text: "", block },
+          { text: text.slice(i), block },
+        ];
+        for (const query of [
+          "a",
+          "aa",
+          "a b",
+          "a a",
+          "i",
+          "\u0307",
+          "i\u0307",
+          "σ",
+          "ΟΣ",
+          "x",
+          "👩‍🚀",
+          "\ud83d",
+          "\udc69",
+          "𐐨",
+          "\0",
+          " ",
+          text,
+        ])
+          assert.deepEqual(
+            spots(pieces, query),
+            reference(pieces, query),
+            JSON.stringify({ pieces, query }),
+          );
+      }
+    }
+  }
 });
