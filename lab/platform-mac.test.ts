@@ -117,10 +117,10 @@ test("Mac installer checks the current bundle and rejects incomplete legacy runt
     *) echo "$2";;
   esac`,
   );
-  const script = readFileSync("deploy/release/installer.sh", "utf8").replace(
-    "/usr/libexec/PlistBuddy",
-    "PlistBuddy",
-  );
+  // Keep the mock ahead of runner-provided Python shell functions and shims.
+  const script = readFileSync("deploy/release/installer.sh", "utf8")
+    .replace("/usr/libexec/PlistBuddy", "PlistBuddy")
+    .replaceAll("python3 -I ", '"$TMPDIR/bin/python3" -I ');
   const app = join(root, "Posse.app");
   const res = join(app, "Contents/Resources");
   mkdirSync(res, { recursive: true });
