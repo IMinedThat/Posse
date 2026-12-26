@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { personalVault } from "../controller/personal-vault.ts";
@@ -73,5 +74,26 @@ export function fixture() {
         else process.env[key] = old[i];
       });
     },
+  };
+}
+
+export function requests(f) {
+  return async (op, more = {}, status = 200) => {
+    const r = await f.call({ op, ...more });
+    assert.equal(r.status, status, op + ": " + JSON.stringify(r.body));
+    return r.body;
+  };
+}
+
+// Wait for the requested number of open questions, then read the first.
+export function questions(approvals) {
+  return async (count = 1) => {
+    for (let i = 0; i < 200; i++) {
+      const [open] = approvals.pending;
+      if (open && approvals.pending.size >= count)
+        return { id: open[0], ...open[1] };
+      await new Promise((ok) => setTimeout(ok, 5));
+    }
+    assert.fail("Expected " + count + " questions, got " + approvals.pending.size);
   };
 }

@@ -306,12 +306,12 @@ test("the Mac window asks for the microphone however it is opened", () => {
   for (const app of apps) assert.equal(app, window);
 });
 
+const person = (value: string, handled = true) => ({
+  speaker: "person",
+  value,
+  handled,
+});
 test("a review separates unanswered speech, missed requests and existing jobs", () => {
-  const person = (value: string, handled = true) => ({
-    speaker: "person",
-    value,
-    handled,
-  });
   const bot = { speaker: "bot", value: "Okay.", handled: true };
   const quiet = { tasks: [], missed: [] };
   assert.deepEqual(rules.followUps([], []), quiet);
@@ -384,25 +384,23 @@ test("checking the line is never owed, and an unanswered last question is", () =
     "Hello? Write a packing list.",
   ])
     assert.equal(rules.checksLine(value), false, value);
-  const person = (value: string, handled = false) => ({
-    speaker: "person",
-    value,
-    handled,
-  });
   const bot = { speaker: "bot", value: "I lost my train.", handled: true };
-  assert.deepEqual(rules.followUps([person("Hello? Are you there?")], []), {
-    tasks: [],
-    missed: [],
-  });
+  assert.deepEqual(
+    rules.followUps([person("Hello? Are you there?", false)], []),
+    {
+      tasks: [],
+      missed: [],
+    },
+  );
   const question = "Where is Madrid?";
-  assert.deepEqual(rules.followUps([person(question), bot], []), {
+  assert.deepEqual(rules.followUps([person(question, false), bot], []), {
     tasks: [],
     missed: [question],
   });
   // Answered after all, or left behind for other things to talk about.
   for (const lines of [
     [person(question, true), bot],
-    [person(question), bot, person("Never mind, thanks.", true), bot],
+    [person(question, false), bot, person("Never mind, thanks.", true), bot],
   ])
     assert.deepEqual(rules.followUps(lines, []), { tasks: [], missed: [] });
 });

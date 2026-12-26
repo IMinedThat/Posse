@@ -93,7 +93,6 @@ test-results/
 # Local build inventories, authentication state and test runners
 *.xcarchive/
 DerivedData/
-*.dylib.dSYM/
 *.app.tar.*
 *.msix
 *.vbox
@@ -103,7 +102,6 @@ DerivedData/
 *.sparsebundle/
 *.safetensors
 *.gguf
-playwright/.cache/
 .auth/
 *.secret
 *.secrets

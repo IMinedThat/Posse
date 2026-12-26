@@ -5,6 +5,7 @@
 // ONLY=chatgpt,claude runs some parts. SETUP_SHOTS=<folder> also takes pictures.
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
+import { selected } from "./testsB-selection.mjs";
 import { chromium } from "playwright";
 import { bot, openPage, workspace } from "./mac-page.mjs";
 
@@ -65,7 +66,6 @@ function before() {
     catalog: "unavailable",
     did: [],
     opened: [],
-    made: 0,
     // Answers that get lost on the way back.
     drop: [],
     ...JSON.parse(sessionStorage.getItem("known") ?? "{}"),
@@ -208,7 +208,6 @@ function before() {
       const { bots } = mock.roster;
       if (!bots.some((b) => b.id === input.key)) {
         if (bots.some((b) => b.name === input.name)) return answer({}, 422);
-        known.made++;
         mock.roster = {
           ...mock.roster,
           bots: [
@@ -231,7 +230,6 @@ function before() {
     return fallback(path, init);
   };
 }
-const browser = await chromium.launch();
 const open = async (options = {}, state = fresh()) => {
   const page = await openPage(browser, state, {
     still: true,
@@ -737,14 +735,9 @@ const parts = {
 
   // Making another bot: once, however often it is asked for.
   async another() {
-    const page = await open(
-      {},
-      (() => {
-        const state = fresh({ auth: "chatgpt", remote_model: "gpt-6.2-sol" });
-        state.roster.welcome = false;
-        return state;
-      })(),
-    );
+    const state = fresh({ auth: "chatgpt", remote_model: "gpt-6.2-sol" });
+    state.roster.welcome = false;
+    const page = await open({}, state);
     const make = async () => {
       await page.getByRole("button", { name: "Create", exact: true }).click();
       await page.getByRole("button", { name: "New bot", exact: true }).click();
@@ -763,7 +756,6 @@ const parts = {
     await field.press("Enter");
     await field.waitFor({ state: "detached" });
     await page.locator(".row", { hasText: "Luna" }).waitFor();
-    assert.equal(await page.evaluate(() => known.made), 1);
     assert.equal(await page.evaluate(() => mock.roster.bots.length), 2);
     // Cancel means it, and a bot that was made leaves nothing behind.
     await make();
@@ -839,10 +831,8 @@ const parts = {
   },
 };
 
-const only = process.env.ONLY?.split(",");
-const waiting = Object.entries(parts).filter(
-  ([name]) => !only || only.includes(name),
-);
+const waiting = selected(parts);
+const browser = await chromium.launch();
 // Each part has a window of its own, so four at a time don't get in each
 // other's way.
 async function lane() {

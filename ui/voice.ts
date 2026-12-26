@@ -101,14 +101,15 @@ const number =
   /^(?:\d.*|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|million|oclock)$/;
 // Numbers all count as the same word, since "nine thirty" may come back as 9:30.
 function words(text: string) {
-  const found: { raw: string; word: string }[] = [];
-  for (const raw of text
-    .normalize("NFKC")
-    .match(/\d+(?:[:.,]\d+)*|[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu) ?? []) {
-    const plain = raw.toLowerCase().replace(/[’']/g, "");
+  const found: { end: number; word: string }[] = [];
+  for (const match of text.matchAll(
+    /\d+(?:[:.,]\d+)*|[\p{L}\p{N}]+(?:['’][\p{L}]+)*/gu,
+  )) {
+    const end = match.index + match[0].length;
+    const plain = match[0].toLowerCase().replace(/[’']/g, "");
     const word = number.test(plain) ? "#" : plain;
-    if (word === "#" && found.at(-1)?.word === "#") found.at(-1)!.raw = raw;
-    else found.push({ raw, word });
+    if (word === "#" && found.at(-1)?.word === "#") found.at(-1)!.end = end;
+    else found.push({ end, word });
   }
   return found;
 }
@@ -135,8 +136,9 @@ const halt = /^(?:stop|wait|pause|quiet|enough|cancel)$/;
 // person said, or nothing when it was only Posse. A finished sentence may be
 // a single word, such as "Why?".
 export function saidOver(heard: string, spoken: string, finished: boolean) {
-  const mine = words(heard),
-    theirs = words(spoken).map((x) => x.word);
+  const normalized = heard.normalize("NFKC"),
+    mine = words(normalized),
+    theirs = words(spoken.normalize("NFKC")).map((x) => x.word);
   // Cut a run of Posse's own words off the front. Fewer than three may be
   // the start of a question. The very first word is often clipped.
   let cut = 0;
@@ -172,11 +174,8 @@ export function saidOver(heard: string, spoken: string, finished: boolean) {
   )
     return "";
   if (!cut) return heard.trim();
-  let at = 0;
-  for (const { raw } of mine.slice(0, cut))
-    at = heard.indexOf(raw, at) + raw.length;
-  return heard
-    .slice(at)
+  return normalized
+    .slice(mine[cut - 1].end)
     .replace(/^[^\p{L}\p{N}]+/u, "")
     .trim();
 }
@@ -257,8 +256,23 @@ export async function listen(
         : "Posse can’t use the microphone. Allow it in System Settings, under Privacy & Security.",
     );
   }
-  const context = new AudioContext({ sampleRate: 16000 });
-  void context.resume();
+  let context: AudioContext | undefined;
+  try {
+    context = new AudioContext({ sampleRate: 16000 });
+    return connect(bot, on, stream, context);
+  } catch (error) {
+    for (const track of stream.getTracks()) track.stop();
+    void context?.close().catch(() => {});
+    throw error;
+  }
+}
+
+function connect(
+  bot: string,
+  on: Parameters<typeof listen>[1],
+  stream: MediaStream,
+  context: AudioContext,
+): Ear {
   const source = context.createMediaStreamSource(stream);
   const tap = context.createScriptProcessor(1024, 1, 1);
   const sentences = new Sentences(context.sampleRate);
@@ -331,6 +345,24 @@ export async function listen(
   stream.getAudioTracks()[0].onended = () => {
     if (!closed) on.lost();
   };
+  // Resume can wait for interaction. Keep close available in the meantime.
+  void context.resume().catch(() => {
+    // Even an immediate rejection must arrive after the caller has the ear.
+    queueMicrotask(() => {
+      if (closed) return;
+      close();
+      on.lost();
+    });
+  });
+  function close() {
+    if (closed) return;
+    closed = true;
+    tap.onaudioprocess = null;
+    source.disconnect();
+    tap.disconnect();
+    for (const track of stream.getTracks()) track.stop();
+    void context.close().catch(() => {});
+  }
   return {
     mode(value) {
       if (mode === value) return;
@@ -345,14 +377,7 @@ export async function listen(
       on.level(0);
     },
     finish: () => void done(sentences.finish()),
-    close() {
-      closed = true;
-      tap.onaudioprocess = null;
-      source.disconnect();
-      tap.disconnect();
-      for (const track of stream.getTracks()) track.stop();
-      void context.close();
-    },
+    close,
   };
 }
 

@@ -25,6 +25,7 @@ async function start() {
     {
       env: {
         ...process.env,
+        PERSONAL_AI_DATA: ".lab",
         TEST_WORKSPACE: "1",
         COMPOSE_TRIAL: "1",
         TEST_RUN: run,

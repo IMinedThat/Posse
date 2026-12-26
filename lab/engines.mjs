@@ -1,23 +1,12 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { Client } from "pg";
-import { readFileSync } from "node:fs";
+import { database } from "./design-fixture.mjs";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { setEngine } from "./engine.mjs";
 export async function testEngines({ page, click, request, path, start, stop }) {
-  const connect = async () => {
-    const client = new Client({
-      host: "127.0.0.1",
-      port: process.env.NATIVE_SMOKE === "1" ? 55448 : 55443,
-      user: "postgres",
-      database: "postgres",
-      password: readFileSync(path + "password", "utf8"),
-    });
-    await client.connect();
-    return client;
-  };
+  const connect = () => database(path);
   let db = await connect();
   const post = async (route, body, status = 200) => {
     const response = await request(route, body);
@@ -446,6 +435,7 @@ export async function testEngines({ page, click, request, path, start, stop }) {
       ["anthropic", "test-model"],
     );
     assert.match((await result(local.id, waiting)).reply, /Tokyo/i);
+    const deadline = Date.now() + 90_000;
     while (
       !(await db.query("SELECT FROM runs WHERE id=$1", [follow])).rowCount
     ) {
@@ -453,6 +443,7 @@ export async function testEngines({ page, click, request, path, start, stop }) {
         "SELECT blocked FROM followups WHERE id=$1",
         [follow],
       );
+      assert(Date.now() < deadline, "Follow-up never promoted: " + follow);
       assert.ok(!rows[0]?.blocked);
       await delay(100);
     }

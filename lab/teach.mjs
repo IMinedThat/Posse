@@ -5,17 +5,16 @@
 // ONLY=show,setup runs some parts. TEACH_SHOTS=<folder> also takes pictures.
 // On a Mac the webview of the app tries it as well, never on screen.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { openWebView, commands } from "./testsB-webview.mjs";
 import {
   cpSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { createInterface } from "node:readline";
+import { selected } from "./testsB-selection.mjs";
 import { chromium } from "playwright";
 import { bot, controllerSource, openPage, workspace } from "./mac-page.mjs";
 
@@ -117,7 +116,6 @@ function before() {
     return json({ mode: pc.mode, generation: String(pc.generation), value });
   };
 }
-const browser = await chromium.launch();
 const open = async (options = {}) => {
   const page = await openPage(
     browser,
@@ -919,13 +917,7 @@ const parts = {
     await over();
     // An older task keeps its history, and no lesson starts by itself.
     const edit = async () => {
-      if (
-        !(await page
-          .locator(".skill")
-          .getAttribute("open")
-          .catch(() => null)) &&
-        !(await page.locator(".skill").evaluate((d) => d.open))
-      )
+      if (!(await page.locator(".skill").evaluate((d) => d.open)))
         await page.locator(".skill > summary").click();
       await page
         .locator(".skill")
@@ -1031,9 +1023,6 @@ async function webview() {
   let child;
   try {
     cpSync("dist", dir, { recursive: true });
-    const html = readFileSync(dir + "/index.html", "utf8");
-    const script = html.match(/<script[^>]+src="([^"]+)"[^>]*><\/script>/);
-    const code = readFileSync(dir + script[1], "utf8");
     writeFileSync(
       dir + "/setup.js",
       `(${controllerSource})(${JSON.stringify({
@@ -1047,40 +1036,8 @@ async function webview() {
       window.$ = (s) => document.querySelector(s);
       window.named = (name) => [...document.querySelectorAll("button, [role=button]")].find((b) => (b.ariaLabel || b.textContent.trim()) === name && b.offsetParent);`,
     );
-    writeFileSync(
-      dir + "/index.html",
-      html
-        .replace(
-          "<head>",
-          () =>
-            '<head><meta name="local-controller" content="3"><script src="setup.js"></script>',
-        )
-        .replace(script[0], "")
-        .replace(/(href|src)="\//g, '$1="./')
-        .replaceAll(" crossorigin", "")
-        .replace(
-          "</body>",
-          () =>
-            '<script type="module">' +
-            code.replaceAll("</script", "<\\/script") +
-            "</script></body>",
-        ),
-    );
-    execFileSync("swiftc", ["lab/mail-editor.swift", "-o", dir + "/webview"], {
-      stdio: ["ignore", "ignore", "inherit"],
-    });
-    child = spawn(dir + "/webview", [dir + "/index.html"], {
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    const lines = createInterface({ input: child.stdout })[
-      Symbol.asyncIterator
-    ]();
-    const ask = async (command) => {
-      child.stdin.write(JSON.stringify(command) + "\n");
-      const { value, error } = JSON.parse((await lines.next()).value);
-      if (error) throw Error(error);
-      return value;
-    };
+    child = openWebView(dir);
+    const ask = commands(child);
     const js = (code) => ask({ js: code });
     const is = async (code, message) => {
       for (let i = 0; i < 160; i++) {
@@ -1164,7 +1121,7 @@ async function webview() {
     await press("Save task");
     await is("pc.skills.length === 1", "not saved");
     const saved = await js("return pc.skills[0]");
-    assert.equal(saved.title ?? saved.name, "Weekly report");
+    assert.equal(saved.name, "Weekly report");
     const all = JSON.stringify(saved);
     assert.ok(!all.includes("hunter2"));
     assert.match(all, /Click Export\\nWait for the list\\nClick the date box/);
@@ -1190,21 +1147,20 @@ async function webview() {
   }
 }
 if (process.platform === "darwin") parts.webview = webview;
-const only = process.env.ONLY?.split(",");
+const wanted = selected(parts);
+const browser = await chromium.launch();
 try {
   // Each has pages of its own, so they can run side by side.
   const results = await Promise.allSettled(
-    Object.entries(parts)
-      .filter(([name]) => !only || only.includes(name))
-      .map(async ([name, run]) => {
-        try {
-          await run();
-          console.log(name, "passed");
-        } catch (e) {
-          console.error(name, "failed\n", e);
-          throw e;
-        }
-      }),
+    wanted.map(async ([name, run]) => {
+      try {
+        await run();
+        console.log(name, "passed");
+      } catch (e) {
+        console.error(name, "failed\n", e);
+        throw e;
+      }
+    }),
   );
   if (results.some((r) => r.status === "rejected")) process.exitCode = 1;
 } finally {

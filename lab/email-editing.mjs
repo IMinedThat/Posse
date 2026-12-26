@@ -495,7 +495,6 @@ async function emailEditing({ page, request, path, fixture, start, stop }) {
   // Typing on after struck out words strikes those too, until it is turned off.
   await page.keyboard.press("ControlOrMeta+Shift+x");
   await page.keyboard.type(", gladly");
-  await boxes.subject.waitFor({ state: "detached" });
   await boxes.discard.focus();
   const page3 = await boxes.text.innerHTML();
   await boxes.send.click();

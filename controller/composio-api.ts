@@ -185,27 +185,19 @@ const limited = {
 export async function validateKey(key: string) {
   if (typeof key !== "string" || !/^ak_[\w.-]{10,500}$/.test(key))
     throw new ConnectionError("Use a Platform project key starting with ak_.");
-  checkId(
-    (
-      await request(key, session, {
-        ...limited,
-        user_id: randomUUID(),
-        toolkits: { enable: [] },
-      })
-    ).session_id,
-  );
+  await request(key, session, {
+    ...limited,
+    user_id: randomUUID(),
+    toolkits: { enable: [] },
+  });
 }
 export async function link(key: Credential, app: string, label: string) {
   const user = typeof key === "string" ? randomUUID() : key.user;
-  const id = checkId(
-    (
-      await request(key, session, {
-        ...limited,
-        user_id: user,
-        toolkits: { enable: [app] },
-      })
-    ).session_id,
-  );
+  const { session_id: id } = await request(key, session, {
+    ...limited,
+    user_id: user,
+    toolkits: { enable: [app] },
+  });
   const result = await request(key, session + "/" + id + "/link", {
     toolkit: app,
   });
@@ -372,12 +364,7 @@ const convert: Record<
     return new Date(text).toISOString().slice(0, 19) + "Z";
   },
   html: markup,
-  rows(text) {
-    const rows = text.split(/\r?\n/).map((r) => r.split("\t"));
-    if (rows.some((r) => r.length !== rows[0].length))
-      throw new ConnectionError("Use equally sized rows.");
-    return rows;
-  },
+  rows: table,
   page(text) {
     const [title, ...rest] = text.trim().split(/\r?\n/);
     return `<!DOCTYPE html><html><head>${markup(title).replace("<p>", "<title>").replace("</p>", "</title>")}</head><body>${markup(rest.join("\n") || title)}</body></html>`;
@@ -400,10 +387,14 @@ function place(target: any, path: string, value: unknown) {
     target = target[step] ??= /^\d+$/.test(steps[i + 1] ?? last) ? [] : {};
   target[last] = value;
 }
-function cells(text: string, range: string, formulas: boolean) {
+function table(text: string) {
   const rows = text.split(/\r?\n/).map((r) => r.split("\t"));
   if (rows.some((r) => r.length !== rows[0].length))
     throw new ConnectionError("Use equally sized rows.");
+  return rows;
+}
+function cells(text: string, range: string, formulas: boolean) {
+  const rows = table(text);
   // Excel has no literal mode, so it would run these.
   if (!formulas && rows.flat().some((v) => /^[=+-]/.test(v) && isNaN(+v)))
     throw new ConnectionError("Formulas can’t be written to Excel here.");

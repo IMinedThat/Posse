@@ -24,7 +24,8 @@ export function readOpen(value?: string | null): Open | undefined {
 }
 export function readPlace(value?: string | null): Place | undefined {
   const kept = quietly(() => JSON.parse(value ?? ""));
-  return /^turn-[\w-]{1,64}$/.test(kept?.turn) &&
+  return typeof kept?.turn === "string" &&
+    /^turn-[\w-]{1,64}$/.test(kept.turn) &&
     Number.isInteger(kept.offset) &&
     Number.isFinite(kept.top)
     ? { turn: kept.turn, offset: kept.offset, top: kept.top }
@@ -42,20 +43,20 @@ export function keepOpen(open: Open) {
   quietly(() => localStorage.setItem(chat, value));
 }
 
-export const lastPlace = (key: string, store: Store = localStorage) =>
-  readPlace(quietly(() => store.getItem(line + key)));
+export const lastPlace = (key: string, store?: Store) =>
+  readPlace(quietly(() => (store ?? localStorage).getItem(line + key)));
 // Scrolling reports many times a second. The last line is written once it
 // rests, and at once when the window goes away.
 const waiting = new Map<string, Place | undefined>();
 let timer: ReturnType<typeof setTimeout> | undefined;
-export function flushPlaces(store: Store = localStorage) {
+export function flushPlaces(store?: Store) {
   clearTimeout(timer);
   timer = undefined;
   for (const [key, place] of waiting)
     quietly(() =>
       place
-        ? store.setItem(line + key, JSON.stringify(place))
-        : store.removeItem(line + key),
+        ? (store ?? localStorage).setItem(line + key, JSON.stringify(place))
+        : (store ?? localStorage).removeItem(line + key),
     );
   waiting.clear();
 }

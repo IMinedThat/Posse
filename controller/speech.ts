@@ -224,10 +224,7 @@ const drawer = "Posse voice";
 const keys = new Map<string, string | null>();
 async function keyFor(source: string) {
   if (!keys.has(source))
-    keys.set(
-      source,
-      usable() ? await look(drawer, source).catch(() => null) : null,
-    );
+    keys.set(source, usable() ? await look(drawer, source) : null);
   return keys.get(source) ?? undefined;
 }
 async function keep(source: string, key: string) {
@@ -288,7 +285,7 @@ export async function speech(input: Record<string, unknown>): Promise<Result> {
     if (op === "list") {
       const [own, ...ready] = await Promise.all([
         macVoices(language).catch(() => []),
-        ...Object.keys(services).map(keyFor),
+        ...Object.keys(services).map((id) => keyFor(id).catch(() => undefined)),
       ]);
       return {
         status: 200,

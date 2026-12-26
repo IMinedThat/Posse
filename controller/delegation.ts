@@ -37,11 +37,12 @@ export function delegation(
     if (!name) continue;
     aliases.set(name, [...(aliases.get(name) ?? []), b]);
   }
-  for (const b of bots) {
-    const name = clean(b.name);
-    if (name === "ai scout" && !aliases.has("scout")) aliases.set("scout", [b]);
-    if (name === "chief of staff" && !aliases.has("chief"))
-      aliases.set("chief", [b]);
+  for (const [full, short] of [
+    ["ai scout", "scout"],
+    ["chief of staff", "chief"],
+  ]) {
+    const matches = aliases.get(full);
+    if (matches && !aliases.has(short)) aliases.set(short, matches);
   }
   const names = [...aliases.keys()].sort((a, b) => b.length - a.length);
   function recipient(raw: string) {

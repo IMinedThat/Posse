@@ -42,7 +42,7 @@ export function Plot({ source }: { source: string }) {
               />
             </span>
           ))}
-      <button onClick={() => show(!raw)}>
+      <button type="button" onClick={() => show(!raw)}>
         {raw ? "Show chart" : "Show values"}
       </button>
     </span>

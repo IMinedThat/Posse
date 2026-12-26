@@ -67,7 +67,8 @@ export function proposed(
   } catch {
     say("Use a time zone like Europe/Madrid.");
   }
-  const at = /^(\d{1,2}):(\d\d)/.exec(string("time"));
+  const time = string("time");
+  const at = /^(\d{1,2}):(\d\d)$/.exec(time);
   const every =
     args.every_minutes == null || args.every_minutes === ""
       ? undefined
@@ -77,10 +78,10 @@ export function proposed(
     !(Number.isInteger(every) && every >= 1 && every <= 10080)
   )
     say("Repeat every 1 to 10080 minutes.");
+  if (time && (!at || +at[1] > 23 || +at[2] > 59))
+    say("Use a time like 08:30 or 19:00.");
   if (!at && every === undefined)
     say("Ask the person what time suits them. Nothing was set up.");
-  if (at && (+at[1] > 23 || +at[2] > 59))
-    say("Use a time like 08:30 or 19:00.");
   const asked = (Array.isArray(args.days) ? args.days : [args.days])
     .filter((d): d is string => typeof d === "string" && !!d.trim())
     .map((d) => d.trim().toLowerCase());
@@ -94,6 +95,8 @@ export function proposed(
     else if (one >= 0) days.add(one);
     else say("Days are “every day”, or names like “monday”.");
   }
+  if (every && days.size && days.size !== 7)
+    say("Choose an interval without a weekday filter.");
   const date = (key: string) => {
     const s = string(key);
     if (!s) return;

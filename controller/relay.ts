@@ -45,6 +45,7 @@ export async function serve(tools: Tool[], signal: AbortSignal) {
       if (req.headers.authorization !== "Bearer " + token)
         return void res.writeHead(401).end();
       if (req.method !== "POST") return void res.writeHead(405).end();
+      req.setEncoding("utf8");
       let raw = "";
       for await (const chunk of req) {
         raw += chunk;

@@ -37,11 +37,7 @@ export async function editKnowledge(
     );
     if (rows.find((r) => r.id === owner)?.identity_revision !== input.revision)
       return { status: 409 };
-    if (op === "correctFact" || op === "forgetFact")
-      await c.query(
-        "UPDATE runs SET suggestion_hidden=true WHERE conversation=$1 AND lower(trim(prompt))=(SELECT lower(trim(note)) FROM knowledge WHERE owner=$1 AND id::text=$2)",
-        [owner, id],
-      );
+    const hide: string[] = [];
     let affected: string[];
     const days = input.days ?? 0;
     if (typeof days !== "number" || ![0, 1, 7, 30, 90].includes(days))
@@ -57,6 +53,7 @@ export async function editKnowledge(
         recipients.some((r) => r === owner || !rows.some((b) => b.id === r))
       )
         return { status: 400 };
+      hide.push(note);
       affected = [owner, ...new Set<string>(recipients)];
       if (
         (
@@ -87,11 +84,12 @@ export async function editKnowledge(
         return { status: 400 };
       const prior = (
         await c.query(
-          "SELECT recipients,expires FROM knowledge WHERE owner=$1 AND id::text=$2 AND NOT archived AND (expires IS NULL OR expires>now()) FOR UPDATE",
+          "SELECT recipients,expires,note FROM knowledge WHERE owner=$1 AND id::text=$2 AND NOT archived AND (expires IS NULL OR expires>now()) FOR UPDATE",
           [owner, id],
         )
       ).rows[0];
       if (!prior) return { status: 404 };
+      hide.push(prior.note, note);
       affected = [owner, ...prior.recipients];
       // A replacement gets a new identity so an old answer cannot cite text it never used.
       const added = await c.query(
@@ -107,7 +105,7 @@ export async function editKnowledge(
       if (typeof id !== "string") return { status: 400 };
       const queries: Record<string, string> = {
         forgetFact:
-          "DELETE FROM knowledge WHERE owner=$1 AND id::text=$2 RETURNING recipients",
+          "DELETE FROM knowledge WHERE owner=$1 AND id::text=$2 RETURNING recipients,note",
         archiveFact:
           "UPDATE knowledge SET archived=true WHERE owner=$1 AND id::text=$2 AND NOT archived AND (expires IS NULL OR expires>now()) RETURNING recipients",
         restoreFact:
@@ -117,9 +115,10 @@ export async function editKnowledge(
         return { status: 400 };
       const result = await c.query(queries[op], [owner, id]);
       if (!result.rowCount) return { status: 404 };
+      if (op === "forgetFact") hide.push(result.rows[0].note);
       affected = [owner, ...result.rows[0].recipients];
     }
-    if (op === "remember" || op === "correctFact")
+    for (const note of hide)
       await c.query(
         "UPDATE runs SET suggestion_hidden=true WHERE conversation=$1 AND lower(trim(prompt))=lower(trim($2))",
         [owner, note],

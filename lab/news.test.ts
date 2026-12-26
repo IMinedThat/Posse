@@ -23,17 +23,14 @@ test("a window waits until its own chat has news", async () => {
 });
 
 test("news that arrives while reading is not lost", async () => {
-  const chat = follow("a", times);
+  const chat = follow("a", { ...times, patience: 250 });
   chat.reading();
   report("a");
-  assert.ok((await timed(chat.news())) < 1000);
+  assert.ok((await timed(chat.news())) < 200);
   // Reading starts again, so the same report doesn't count twice.
   chat.reading();
-  const quiet = follow("a", { ...times, patience: 60 });
-  quiet.reading();
-  assert.ok((await timed(quiet.news())) >= 50);
+  assert.ok((await timed(chat.news())) >= 240);
   chat.stop();
-  quiet.stop();
 });
 
 test("a missed report only delays reading", async () => {

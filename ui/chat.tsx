@@ -67,25 +67,23 @@ export function save(key: string, value: string) {
   }
 }
 
-export function Divider({ side }: { side: "left" | "right" }) {
-  const key = side + "-width";
+export function Divider() {
+  const key = "right-width";
   const [width, set] = useState(() => Number(saved(key)) || 0);
   const [actual, measure] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
-  const min = side === "left" ? 208 : 264,
-    max = side === "left" ? 400 : 490;
+  const min = 264,
+    max = 490;
   useLayoutEffect(() => {
-    const pane = ref
-      .current!.closest("main")
-      ?.querySelector(side === "left" ? "aside" : ".details");
+    const pane = ref.current!.closest("main")?.querySelector(".details");
     if (!pane) return;
     const observer = new ResizeObserver(() =>
       measure(Math.round(pane.getBoundingClientRect().width)),
     );
     observer.observe(pane);
     return () => observer.disconnect();
-  }, [side]);
+  }, []);
   function resize(n: number) {
     const next = n ? Math.max(min, Math.min(max, n)) : 0;
     set(next);
@@ -104,12 +102,12 @@ export function Divider({ side }: { side: "left" | "right" }) {
     <div
       ref={ref}
       role="separator"
-      aria-label={side === "left" ? "Bot list width" : "Details width"}
+      aria-label="Details width"
       aria-orientation="vertical"
       aria-valuemin={min}
       aria-valuemax={max}
       aria-valuenow={actual || width || min}
-      className={"divider " + side}
+      className="divider right"
       tabIndex={0}
       title="Drag to resize · Double-click to reset"
       onPointerDown={(e) => {
@@ -120,8 +118,7 @@ export function Divider({ side }: { side: "left" | "right" }) {
       }}
       onLostPointerCapture={() => (dragging.current = false)}
       onPointerMove={(e) => {
-        if (dragging.current)
-          resize(side === "left" ? e.clientX : innerWidth - e.clientX);
+        if (dragging.current) resize(innerWidth - e.clientX);
       }}
       onDoubleClick={() => resize(0)}
       onKeyDown={(e) => {
@@ -132,10 +129,7 @@ export function Divider({ side }: { side: "left" | "right" }) {
         if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
         e.preventDefault();
         const x = e.currentTarget.getBoundingClientRect().x + 3;
-        resize(
-          (side === "left" ? x : innerWidth - x) +
-            (e.key === "ArrowLeft" ? -12 : 12) * (side === "left" ? 1 : -1),
-        );
+        resize(innerWidth - x + (e.key === "ArrowLeft" ? 12 : -12));
       }}
     />
   );
@@ -629,33 +623,31 @@ export function ReplyBubble({
         >
           {status === "Copied" ? <Check /> : <Copy />}
         </button>
-        {more.length > 0 && (
-          <button
-            className="more-reply"
-            aria-label="More reply actions"
-            title="More"
-            aria-haspopup="menu"
-            aria-expanded={!!menu}
-            onPointerDown={() => (wasOpen.current = !!menu)}
-            onClick={(e) => {
-              if (wasOpen.current) {
-                wasOpen.current = false;
-                return;
-              }
-              const source = e.currentTarget;
-              const { left, top, bottom } = source.getBoundingClientRect();
-              openMenu({
-                key: "reply",
-                source,
-                x: left,
-                y: bottom + 4,
-                above: top - 4,
-              });
-            }}
-          >
-            <Ellipsis />
-          </button>
-        )}
+        <button
+          className="more-reply"
+          aria-label="More reply actions"
+          title="More"
+          aria-haspopup="menu"
+          aria-expanded={!!menu}
+          onPointerDown={() => (wasOpen.current = !!menu)}
+          onClick={(e) => {
+            if (wasOpen.current) {
+              wasOpen.current = false;
+              return;
+            }
+            const source = e.currentTarget;
+            const { left, top, bottom } = source.getBoundingClientRect();
+            openMenu({
+              key: "reply",
+              source,
+              x: left,
+              y: bottom + 4,
+              above: top - 4,
+            });
+          }}
+        >
+          <Ellipsis />
+        </button>
         {reading && (
           <button
             className="kept"
@@ -669,7 +661,7 @@ export function ReplyBubble({
         {complete && reaction.mark}
         {complete && pinned && (
           <span className="reply-marks kept" title="Pinned">
-            {pinned && <Pin fill="currentColor" />}
+            <Pin fill="currentColor" />
           </span>
         )}
         {status && <span role="status">{status}</span>}

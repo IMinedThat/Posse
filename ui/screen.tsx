@@ -1,5 +1,6 @@
 import { Monitor } from "lucide-react";
 import { useEffect, useState } from "react";
+import { sizes } from "./bot-list-size.ts";
 import { api } from "./bots.tsx";
 
 // Presentation of the last confirmed display state. An empty state means the
@@ -133,8 +134,8 @@ function fits() {
     return true; // Even with the 88px rail, at least 420px of chat remains.
   const chosen = parseFloat(root?.style.getPropertyValue("--left-width") ?? "");
   const roster = Math.max(
-    208,
-    Math.min(chosen || innerWidth * 0.19, 400, innerWidth - 596),
+    sizes.min,
+    Math.min(chosen || sizes.usual, sizes.max, innerWidth - 596),
   );
   return innerWidth > 900 && innerWidth - roster >= chatRoom + screenRoom;
 }

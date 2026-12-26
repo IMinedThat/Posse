@@ -8,23 +8,10 @@ import { onCard } from "./mail-window.mjs";
 
 await onCard(async (app) => {
   const { js, key, type, mouse, name } = app;
-  const wait = (ms) => js(`await new Promise((ok) => setTimeout(ok, ${ms}))`);
-  const until = async (code, what) => {
-    for (let i = 0; i < 60; i++) {
-      if (await js(`return !!(${code})`)) return;
-      await wait(50);
-    }
-    assert.fail(`${what}: ${await js("return document.body.innerText")}`);
-  };
-  const shot = async (what) => {
-    const out = process.env.MAIL_SHOTS;
-    if (out) await app.shot(`${out}/${name.toLowerCase()}-${what}.png`);
-  };
+  const { wait, until, button, picture: shot } = app;
   const box = (label) =>
     `document.querySelector('.mail-box[aria-label="${label}"]')`;
   const text = box("Message");
-  const button = (label) =>
-    `[...document.querySelectorAll('button')].find((b) => (b.getAttribute('aria-label') ?? b.textContent.trim()) === ${JSON.stringify(label)})`;
   const rect = (find) =>
     js(
       `const r = (${find}).getBoundingClientRect(); return [r.x, r.y, r.width, r.height]`,

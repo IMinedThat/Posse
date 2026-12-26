@@ -153,6 +153,7 @@ test("every action sends what its published definition accepts", () => {
         assert(schema[k], at + " is not published");
         const { type, enum: allowed } = schema[k];
         assert.equal(kind(value), type === "integer" ? "number" : type, at);
+        if (type === "integer") assert(Number.isInteger(value), at);
         if (allowed) assert(allowed.includes(String(value)), at);
         for (const f of Object.keys(action.fields))
           if ((field(action, f).into ?? f) === k && allowed)
@@ -433,7 +434,8 @@ test("a person reads the name of a box without the hints for a model", () => {
   assert.equal(named(email, "to"), "To");
   for (const action of [email, ...apps.flatMap((app) => app.actions)]) {
     const names = Object.keys(action.fields).map((k) => named(action, k));
-    assert.doesNotMatch(names.join(), /e\.g\.|\)$/, action.slug);
+    for (const name of names)
+      assert.doesNotMatch(name, /e\.g\.|\)$/, action.slug);
     assert.ok(names.every(Boolean), action.slug);
     assert.equal(new Set(names).size, names.length, action.slug);
   }
@@ -447,12 +449,16 @@ test("a change is announced right before it goes out, and only then", async () =
       : { session_id: "trs_fixture" };
   };
   const say = (what: string) => async () => void order.push(what);
-  const run = (action: AppAction, args: object, sent = say("sent")) =>
+  const run = (
+    action: AppAction,
+    args: Record<string, unknown>,
+    sent = say("sent"),
+  ) =>
     execute(
       "fixture",
       a,
       action,
-      args as Record<string, unknown>,
+      args,
       "ask",
       say("check"),
       say("approve"),
@@ -541,9 +547,7 @@ test("unknown write outcomes never trigger a second execution", async () => {
   assert.equal(attempts, 1);
 });
 test("spreadsheet writes stay inside the reviewed rectangle and use literal values", () => {
-  const update = apps
-    .find((t) => t.id === "googlesheets")!
-    .actions.find((t) => t.slug === "GOOGLESHEETS_VALUES_UPDATE")!;
+  const update = act("GOOGLESHEETS_VALUES_UPDATE");
   const args = {
     spreadsheet_id: "abc",
     range: "Tasks!Z1:AA2",
@@ -569,6 +573,11 @@ const personal = {
   user: "user_demo",
   name: "Demo",
 };
+const session = {
+  id: "session",
+  code: "ABC-123",
+  expiresAt: new Date(900000).toISOString(),
+};
 function loginFixture(overrides: Record<string, unknown> = {}) {
   let now = 0;
   const calls: { headers: Record<string, string>; path: string; body: any }[] =
@@ -576,11 +585,6 @@ function loginFixture(overrides: Record<string, unknown> = {}) {
   const login = new PersonalLogin(
     async (headers, path, body) => {
       calls.push({ headers, path, body });
-      const session = {
-        id: "session",
-        code: "ABC-123",
-        expiresAt: new Date(900000).toISOString(),
-      };
       if (path === "/cli/create-session")
         return {
           ...session,
@@ -703,11 +707,6 @@ test("For You imports only the requested private active accounts and strips secr
 test("a dropped connection keeps a sign-in waiting and never hides a refusal", async () => {
   let broken: Error | undefined;
   let reads = 0;
-  const session = {
-    id: "session",
-    code: "ABC-123",
-    expiresAt: new Date(900000).toISOString(),
-  };
   let now = 0;
   const login = new PersonalLogin(
     async (_, path) => {

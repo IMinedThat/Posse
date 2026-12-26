@@ -48,7 +48,7 @@ export function DocumentReview({
         version: rows[0].version,
       });
       list(r.versions);
-      note("");
+      note((current) => (current === comment ? "" : current));
     } catch {
       fail("Reopen the file to check for changes. Copy unsaved edits first.");
     } finally {

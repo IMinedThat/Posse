@@ -51,6 +51,7 @@ export async function nativeRead(
         req.url !== route + (chat ? "/v1/chat/completions" : "/v1/responses")
       )
         return void res.writeHead(404).end();
+      req.setEncoding("utf8");
       let raw = "";
       for await (const part of req) {
         raw += part;
@@ -125,8 +126,9 @@ export async function nativeRead(
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  const home = mkdtempSync(root + "/tool-");
+  let home: string | undefined;
   try {
+    home = mkdtempSync(root + "/tool-");
     const addr = server.address();
     if (!addr || typeof addr === "string") throw Error();
     signal.throwIfAborted();
@@ -164,6 +166,6 @@ export async function nativeRead(
   } finally {
     server.close();
     server.closeAllConnections();
-    rmSync(home, { recursive: true, force: true });
+    if (home) rmSync(home, { recursive: true, force: true });
   }
 }

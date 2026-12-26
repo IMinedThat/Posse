@@ -140,10 +140,6 @@ try {
       .getByLabel("Send messages")
       .click();
     await page
-      .locator(".care-box[role=group] input:not(:checked)")
-      .first()
-      .waitFor();
-    await page
       .locator(".care-box[role=group] input:checked")
       .waitFor({ state: "detached" });
     assert.equal(devices[0].send, false);

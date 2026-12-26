@@ -293,6 +293,7 @@ export function Discussion({
   async function act(op: string, id = crypto.randomUUID() as string) {
     lock(true);
     fail("");
+    let deleted = false;
     try {
       await request({
         op,
@@ -310,6 +311,7 @@ export function Discussion({
       });
       if (op === "ask") type("");
       if (op === "delete") {
+        deleted = true;
         type("");
         leave();
         void refresh();
@@ -320,7 +322,7 @@ export function Discussion({
     } catch (e) {
       fail(String(e));
     } finally {
-      await read();
+      if (!deleted) await read();
       lock(false);
     }
   }

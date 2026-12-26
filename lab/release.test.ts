@@ -177,19 +177,17 @@ check.assertRaises(ValueError, minimum, "sdk 27.0")
 `,
   ]);
   const hashes = new Map<string, string>();
-  for (const runtime of ["model"]) {
-    const lines = readFileSync("deploy/mac/" + runtime + ".txt", "utf8")
-      .trim()
-      .split("\n");
-    for (const line of lines) {
-      assert.match(
-        line,
-        /^[a-z0-9.-]+==[A-Za-z0-9.+-]+ --hash=sha256:[0-9a-f]{64}$/,
-      );
-      const [version, hash] = line.split(" ");
-      if (hashes.has(version)) assert.equal(hashes.get(version), hash);
-      hashes.set(version, hash);
-    }
+  const lines = readFileSync("deploy/mac/model.txt", "utf8")
+    .trim()
+    .split("\n");
+  for (const line of lines) {
+    assert.match(
+      line,
+      /^[a-z0-9.-]+==[A-Za-z0-9.+-]+ --hash=sha256:[0-9a-f]{64}$/,
+    );
+    const [version, hash] = line.split(" ");
+    if (hashes.has(version)) assert.equal(hashes.get(version), hash);
+    hashes.set(version, hash);
   }
   for (const name of ["tokenizers", "python-wheels"]) {
     const data = JSON.parse(

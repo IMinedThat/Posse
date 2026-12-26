@@ -58,12 +58,7 @@
   font-size: 13px;
   margin: 12px 0;
 }
-.preference-page .display-name input {
-  margin-left: auto;
-  width: 52%;
-}
 .preference-page .starter-setting input {
-  width: auto;
   margin: 0;
 }
 .pinned-list > small {
@@ -240,23 +235,6 @@ main[data-live][data-docked] {
     opacity: 0;
   }
 }
-[data-live] .no-routines {
-  gap: 8px;
-  max-width: 185px;
-}
-.no-routines strong {
-  font-weight: 500;
-  color: var(--ink-soft);
-  font-size: 14px;
-}
-.no-routines > svg {
-  width: 24px;
-  height: 24px;
-  stroke-width: 1.45;
-}
-[data-live] .no-routines button {
-  margin-top: 5px;
-}
 [data-live] .connections .installed-summary:not(.close) {
   display: flex;
   align-items: center;
@@ -297,13 +275,6 @@ main[data-live][data-docked] {
   width: 1px;
   height: 1px;
   overflow: hidden;
-}
-.drawer .bot-section {
-  font-size: 13px;
-  font-weight: 500;
-  margin: 21px 0 8px;
-  padding-top: 16px;
-  border-top: 1px solid var(--hairline);
 }
 [data-live] .drawer [role="dialog"] .data-link:not(.close) {
   background: none;

@@ -89,8 +89,9 @@ test("only a mark that can be seen is named", () => {
 const mac = { x: 0, y: 0, w: 1512, h: 982 },
   free = { top: 54, right: 16, bottom: 16, left: 96 };
 test("near the edges of a screen all of the question can be seen", () => {
-  for (let x = 0; x <= 1; x += 0.05)
-    for (let y = 0; y <= 1; y += 0.05)
+  const axis = Array.from({ length: 21 }, (_, i) => i / 20);
+  for (const x of axis)
+    for (const y of axis)
       for (const h of [120, 460]) {
         const at = beside({ x, y }, mac, { w: 440, h }, large, { edges: free });
         assert.ok(at.x >= 96 && at.x + 440 <= 1512 - 16, `${x} ${y}`);

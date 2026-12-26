@@ -1,4 +1,5 @@
 import { isAddress, isSelf, known, type AppAction } from "./app-actions.ts";
+import { apps } from "./app-catalog.ts";
 import { cleaned } from "./mail-format.ts";
 import { problemsWith, tooLong, type Box } from "./mail-rules.ts";
 import { ConnectionError } from "./native.ts";
@@ -59,6 +60,11 @@ export const email: AppAction = {
   },
   fixed: {},
 };
+// Every action that can put an email on a card, including mailbox replies.
+export const draftActions = [
+  email,
+  ...apps.flatMap((app) => app.actions),
+].filter((action) => action.draft);
 const named: Record<string, Box> = {
   to: "to",
   recipient_email: "to",
@@ -226,7 +232,11 @@ export function keeping(
     const first = written[key] ?? "";
     const theirs = before.args[key] ?? "";
     const now = next.args[key] ?? "";
-    if (alike(first, theirs) || now === theirs) continue;
+    const unchanged =
+      box === "body" || box === "subject"
+        ? first === theirs
+        : alike(first, theirs);
+    if (unchanged || now === theirs) continue;
     const value =
       box === "body"
         ? merged(first, theirs, now)
@@ -452,6 +462,7 @@ export const outdated = (draft: Draft, drafts: Draft[], action: AppAction) =>
   drafts.some(
     (next) =>
       next.id !== draft.id &&
+      next.action === draft.action &&
       +next.created! > +draft.created! &&
       !!older([{ ...draft, state: "open" }], next, action),
   );

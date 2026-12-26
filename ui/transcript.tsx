@@ -3,7 +3,7 @@ import { outcome } from "../controller/cadence.ts";
 type Turn = { prompt: string; text: string; status: string; detail: string };
 export function mask(text: string) {
   return text
-    .replace(/^(?:> .*\n)+/gm, "[quoted text omitted]\n")
+    .replace(/^(?:> .*(?:\r?\n|$))+/gm, "[quoted text omitted]\n")
     .replace(
       /-----BEGIN [^\n]*PRIVATE KEY-----[\s\S]*?-----END [^\n]*PRIVATE KEY-----/g,
       "[key]",

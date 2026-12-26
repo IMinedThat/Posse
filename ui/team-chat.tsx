@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { ChevronLeft } from "lucide-react";
 import { Face, type FaceProps } from "./avatar.tsx";
 import { ReplyBody } from "./chat.tsx";
+import { unless } from "./thread.ts";
 import { useEscape } from "./escape.ts";
 import {
   ask,
@@ -154,11 +155,7 @@ export function TeamChat({
           h,
         );
         if (!current || turn !== newest) return;
-        write((old) =>
-          JSON.stringify(old) === JSON.stringify(found.messages)
-            ? old
-            : found.messages,
-        );
+        write(unless<Exchanged[] | undefined>(found.messages));
         fail("");
         heard(found.handoff);
       } catch (e) {

@@ -123,7 +123,6 @@ import { Discussion, useRooms, CreateRoom } from "./rooms.tsx";
 import { UsersRound } from "lucide-react";
 import {
   api,
-  modelName,
   modelOf,
   type Roster,
   NewBot,
@@ -405,8 +404,14 @@ function Workspace({ prefs, directory, refresh }: {
       Math.min(2147483647, Math.max(1, nextWake - Date.now())),
     );
     return () => clearTimeout(timer);
-  }, [nextWake]);
+  }, [nextWake, now]);
   const muted = [...prefs.options.mutedBots, ...snoozed.map(([id]) => id)];
+  function snooze(key: string, until: number) {
+    prefs.change({
+      snoozedUntil: { ...Object.fromEntries(snoozed), [key]: until },
+    });
+    activeChat(directory.bots.findIndex((b) => b.id === key))?.notify("");
+  }
   function toggleMuted(id: string) {
     prefs.change({
       snoozedUntil: Object.fromEntries(snoozed.filter(([key]) => key !== id)),
@@ -615,7 +620,6 @@ function Workspace({ prefs, directory, refresh }: {
     editProfiles((prev) => ({ ...prev, [botKey]: value }));
   const [name, , summary, time] = list[id] ?? ["", "", "", ""],
     manual = control.includes(id);
-  const connected = live;
   const [scheduled, noteSchedule] = useState<ScheduleReceipt>();
   const [changeRequest, requestChange] = useState("");
   const [plans, setPlans] = useState<Record<string, Pending | undefined>>({});
@@ -706,9 +710,7 @@ function Workspace({ prefs, directory, refresh }: {
         setReview(undefined);
       } else setReview(data.review);
       if (op === "start") {
-        setDrafts((prev) =>
-          prev[draftKey] === draft ? { ...prev, [draftKey]: "" } : prev,
-        );
+        clearDraftIfUnchanged(draftKey, draft);
         toLatest();
       }
     } catch {
@@ -723,13 +725,13 @@ function Workspace({ prefs, directory, refresh }: {
     }
   }
   useEffect(() => {
-    if (connected && botKey && chat.online) void toolAction("pending");
+    if (live && botKey && chat.online) void toolAction("pending");
     return () => {
       toolSeq.current++;
     };
   }, [
     botKey,
-    connected,
+    live,
     chat.generation,
     chat.identity?.revision,
     chat.online,
@@ -760,7 +762,7 @@ function Workspace({ prefs, directory, refresh }: {
     lessonTiming.current = timing;
     flag(flagged);
     // Showing comes first. A task that already has steps opens for review.
-    if (teaching.open(s) || !connected) show("Teach a task");
+    if (teaching.open(s) || !live) show("Teach a task");
     else demonstrate();
   }
   function demonstrate() {
@@ -808,7 +810,7 @@ function Workspace({ prefs, directory, refresh }: {
   }
   const scheduleSerial = useRef(0);
   function refreshPlan() {
-    if (!connected || !botKey) return;
+    if (!live || !botKey) return;
     const seq = ++scheduleSerial.current;
     void api("routines", botKey, { op: "pending" })
       .then(({ draft }) => {
@@ -819,7 +821,7 @@ function Workspace({ prefs, directory, refresh }: {
   }
   useEffect(refreshPlan, [
     botKey,
-    connected,
+    live,
     chat.generation,
     chat.identity?.revision,
     chat.online,
@@ -839,10 +841,7 @@ function Workspace({ prefs, directory, refresh }: {
       .then((response) => {
         if (seq !== scheduleSerial.current) return;
         setPlans((prev) => ({ ...prev, [botKey]: response.draft ?? next }));
-        if (source)
-          setDrafts((prev) =>
-            prev[botKey] === source ? { ...prev, [botKey]: "" } : prev,
-          );
+        if (source) clearDraftIfUnchanged(botKey, source);
         toLatest();
       })
       .catch(() => {
@@ -877,7 +876,6 @@ function Workspace({ prefs, directory, refresh }: {
   function cancelPlan() {
     if (planForBot) updatePlan();
   }
-  const [initialPrompt, seedRoutine] = useState("");
   const [schedule, setSchedule] = useState<Schedule>();
   useEffect(() => {
     if (live) void canListen().then(hears);
@@ -964,19 +962,22 @@ function Workspace({ prefs, directory, refresh }: {
   }, [drafts, directory.workspace]);
   const attachment = useAttachment(botKey, !chat.remote);
   const fileInput = useRef<HTMLInputElement>(null);
-  const context = quote;
-  const quoted = context
-    ? "> " + context.replaceAll("\n", "\n> ") + "\n\n"
+  const quoted = quote
+    ? "> " + quote.replaceAll("\n", "\n> ") + "\n\n"
     : "";
   const outgoing =
     quoted + (draft.trim() || !attachment.file ? draft : attachment.caption);
+  function clearDraftIfUnchanged(key: string, expected: string) {
+    setDrafts((prev) =>
+      prev[key] === expected ? { ...prev, [key]: "" } : prev,
+    );
+  }
   function type(value: string) {
     setDrafts((previous) => ({ ...previous, [draftKey]: value }));
   }
   const items = routines[id] ?? [];
   const store = (next: Routine[]) => save({ ...routines, [id]: next });
   const startRoutine = (i = -1) => {
-    seedRoutine("");
     setSchedule(undefined);
     selectRoutine(i);
     change(items[i] ?? blank);
@@ -1012,7 +1013,7 @@ function Workspace({ prefs, directory, refresh }: {
     };
   }, [paneKey, editing, panel, rooms.active?.id]);
   const teams = useTeams(
-    connected && chat.online ? botKey : "",
+    live && chat.online ? botKey : "",
     chat.last?.id + ":" + chat.last?.status + ":" + revision,
   );
   const teamWork = {
@@ -1365,7 +1366,7 @@ function Workspace({ prefs, directory, refresh }: {
   }, [banner, visible, covered, readingBanner]);
   useEffect(() => {
     if (!live) return;
-    if (visible && connected && !rooms.active && chat.alert) {
+    if (visible && !rooms.active && chat.alert) {
       chat.notify("");
       withdraw(botKey);
     }
@@ -1456,10 +1457,11 @@ function Workspace({ prefs, directory, refresh }: {
   }, []);
   // The open chat is read as far as it has arrived, so its dot and any failure
   // stay cleared after leaving it.
-  const read =
+  const opened =
     live && visible && !rooms.active && !rooms.opening && chat.online
-      ? chat.settled
-      : 0;
+      ? botKey
+      : "";
+  const read = opened ? chat.settled : 0;
   useEffect(() => {
     if (read) void markRead(botKey, read);
   }, [botKey, read, markRead]);
@@ -1470,10 +1472,6 @@ function Workspace({ prefs, directory, refresh }: {
     if (unheard) return repeat(() => markRead(botKey, read), 3000);
   }, [botKey, read, unheard, markRead]);
   // What arrived since this chat was last open sits under a line.
-  const opened =
-    live && visible && !rooms.active && !rooms.opening && chat.online
-      ? botKey
-      : "";
   const [unseen, divide] = useState<Fresh>();
   useEffect(() => {
     const since = opened && Number(saved("seen." + opened));
@@ -1487,7 +1485,7 @@ function Workspace({ prefs, directory, refresh }: {
   const noteDraft = noteDrafts[botKey] ?? "";
   const [searchBot, scopeSearch] = useState("");
   const screen = useScreen(
-    connected && directory.bots[id]?.private_display ? botKey : "",
+    live && directory.bots[id]?.private_display ? botKey : "",
     chat.online,
     !visible || !!modal || !!viewing || !prefs.options.previews,
     panel ? 3000 : 9000,
@@ -1505,7 +1503,7 @@ function Workspace({ prefs, directory, refresh }: {
         ]
       : [];
   // One identity is enough before the first message.
-  const fresh = connected && chat.online && !chat.messages.length;
+  const fresh = live && chat.online && !chat.messages.length;
   const pins = usePins(botKey, modal === "Search chats", chat.last?.id);
   const displayName = prefs.options.displayName.trim();
   // A bot that was just made speaks first, as soon as something can answer.
@@ -1563,7 +1561,7 @@ function Workspace({ prefs, directory, refresh }: {
     return () => window.removeEventListener("keydown", esc);
   }, [starting, nav, editing, panel, observing, modal, viewing, settingUp]);
   useEffect(() => {
-    if (!connected || covered || rooms.active || modelFrom || !botKey) return;
+    if (!live || covered || rooms.active || modelFrom || !botKey) return;
     function point(e: KeyboardEvent) {
       if (e.defaultPrevented || e.repeat || e.isComposing || e.altKey ||
           !(e.metaKey || e.ctrlKey) || !e.shiftKey || e.code !== "KeyP" ||
@@ -1573,7 +1571,7 @@ function Workspace({ prefs, directory, refresh }: {
     }
     window.addEventListener("keydown", point);
     return () => window.removeEventListener("keydown", point);
-  }, [connected, covered, rooms.active, modelFrom, botKey]);
+  }, [live, covered, rooms.active, modelFrom, botKey]);
   function requestComputer(text: string) {
     approve({
       bot: botKey,
@@ -1601,9 +1599,7 @@ function Workspace({ prefs, directory, refresh }: {
         text: approval.text,
         computer: { display: state.generation, shared, approved: true },
       });
-      setDrafts((prev) =>
-        prev[draftKey] === approval.text ? { ...prev, [draftKey]: "" } : prev,
-      );
+      clearDraftIfUnchanged(draftKey, approval.text);
       close();
     } catch {
       problemText(
@@ -1633,15 +1629,11 @@ function Workspace({ prefs, directory, refresh }: {
     const link = /^(?:posse|anybot):message\/([0-9a-f-]{36})$/i.exec(
       text.trim(),
     );
-    if (live && link && !context && !replyOnly) {
+    if (live && link && !quote && !replyOnly) {
       const target = link[1];
       api("tasks", "main", { op: "locate", id: target })
         .then((item) => visitTask(item))
-        .then(() =>
-          setDrafts((prev) =>
-            prev[draftKey] === text ? { ...prev, [draftKey]: "" } : prev,
-          ),
-        )
+        .then(() => clearDraftIfUnchanged(draftKey, text))
         .catch(() =>
           window.dispatchEvent(
             new CustomEvent("desktop-download", {
@@ -1652,12 +1644,12 @@ function Workspace({ prefs, directory, refresh }: {
       return;
     }
     if (
-      connected &&
+      live &&
       // A message sent while a new bot says hello is answered right after.
       (chat.busy || opening) &&
       !occupied &&
       !chat.billed &&
-      !context &&
+      !quote &&
       !attachment.file &&
       !planForBot &&
       chat.online &&
@@ -1675,9 +1667,7 @@ function Workspace({ prefs, directory, refresh }: {
       })
         .then(() => {
           refreshQueue((x) => x + 1);
-          setDrafts((prev) =>
-            prev[botKey] === text ? { ...prev, [botKey]: "" } : prev,
-          );
+          clearDraftIfUnchanged(botKey, text);
         })
         .catch(() =>
           window.dispatchEvent(
@@ -1690,30 +1680,21 @@ function Workspace({ prefs, directory, refresh }: {
       return;
     }
     if (
-      connected &&
-      !context &&
+      live &&
+      !quote &&
       !attachment.file &&
       !replyOnly &&
       !occupied &&
       !chat.busy
     ) {
       if (
-        toolReview &&
+        (toolReview || planForBot) &&
         /^(?:cancel|never ?mind|(?:don[’']t|do not) (?:run|do) (?:it|that))[.!]?$/i.test(
           text.trim(),
         )
       ) {
-        void toolAction("cancel");
-        type("");
-        return;
-      }
-      if (
-        planForBot &&
-        /^(?:cancel|never ?mind|(?:don[’']t|do not) (?:run|do) (?:it|that))[.!]?$/i.test(
-          text.trim(),
-        )
-      ) {
-        cancelPlan();
+        if (toolReview) void toolAction("cancel");
+        else cancelPlan();
         type("");
         return;
       }
@@ -1831,7 +1812,7 @@ function Workspace({ prefs, directory, refresh }: {
       }
     }
     const plan =
-      connected &&
+      live &&
       delegation(
         text,
         botKey,
@@ -1847,7 +1828,8 @@ function Workspace({ prefs, directory, refresh }: {
     if (
       !plan &&
       !replyOnly &&
-      connected &&
+      !attachment.file &&
+      live &&
       !chat.billed &&
       !chat.unavailable &&
       directory.bots[id]?.private_display &&
@@ -1869,9 +1851,9 @@ function Workspace({ prefs, directory, refresh }: {
       chat.options?.some((m) => m.installed) &&
       standalone(text)
     );
-    if (connected) {
+    if (live) {
       if (chat.unavailable && !/^\/(save|file) /.test(text.trim())) return;
-      if (!chat.busy && !chat.sending && chat.online && text.trim())
+      if (!chat.busy && !chat.sending && chat.online)
         void chat
           .post(
             "send",
@@ -1894,21 +1876,18 @@ function Workspace({ prefs, directory, refresh }: {
                     ? { ...previous, [draftKey]: "" }
                     : previous,
                 );
-            }
-            if (ok)
               setDrafts((previous) =>
                 previous[draftKey] === text ||
                 (text === outgoing && previous[draftKey] === draft)
                   ? { ...previous, [draftKey]: "" }
                   : previous,
               );
+            }
           });
       return;
     }
-    if (text.trim()) {
-      set({ ...history, [id]: [...(history[id] || []), text] });
-      type("");
-    }
+    set({ ...history, [id]: [...(history[id] || []), text] });
+    type("");
   };
   const groupFor = (i: number) =>
     list[i][1] === "Group chats"
@@ -2075,8 +2054,7 @@ function Workspace({ prefs, directory, refresh }: {
   // A row reads out what it shows. Folded down to faces it shows no words, so
   // the state is said beside the name.
   function sidebarStatus(i: number) {
-    if (talking && directory.bots[i].id === calling) return "On a call";
-    const label = rowLabel(i);
+    const label = upTo(i);
     if (label) return label;
     const session = activeChat(i);
     return (
@@ -2124,20 +2102,17 @@ function Workspace({ prefs, directory, refresh }: {
     return feeling(state) ?? (!state.signal ? feelingAfter(ended) : undefined);
   }
   const current = live ? presenceOf(id) : undefined;
+  function changeGrouping(value: string) {
+    groupBy(value);
+    remember("grouping", value);
+  }
   const groupControl = (
     <label className="organize">
       Group by
       <select
         aria-label="Group by"
         value={grouping}
-        onChange={(e) => {
-          groupBy(e.target.value);
-          try {
-            localStorage.setItem("anybot.grouping", e.target.value);
-          } catch {
-            /* Keep the choice in memory. */
-          }
-        }}
+        onChange={(e) => changeGrouping(e.target.value)}
       >
         {["Custom groups", "All bots"].map((option) => (
           <option key={option}>{option}</option>
@@ -2330,13 +2305,7 @@ function Workspace({ prefs, directory, refresh }: {
       return;
     }
     if (action === "Snooze for an hour") {
-      prefs.change({
-        snoozedUntil: {
-          ...Object.fromEntries(snoozed),
-          [key]: Date.now() + 3600000,
-        },
-      });
-      activeChat(menuIndex)?.notify("");
+      snooze(key, Date.now() + 3600000);
       return;
     }
     if (action.endsWith("notifications")) {
@@ -2531,8 +2500,7 @@ function Workspace({ prefs, directory, refresh }: {
                 show("Search chats");
               if (e.key === "Escape") {
                 e.stopPropagation();
-                filter("");
-                toggleSearch(false);
+                endSearch();
               }
             }}
           />
@@ -2849,7 +2817,7 @@ function Workspace({ prefs, directory, refresh }: {
         </footer>
       </aside>
       {/* Behind the list, whose styles go by its place as the first one. */}
-      {connected && !modal && asking >= 0 && (
+      {live && !modal && asking >= 0 && (
         <ApprovalElsewhere
           stale={lost}
           name={directory.bots[asking].name}
@@ -2863,7 +2831,7 @@ function Workspace({ prefs, directory, refresh }: {
           <Peek on={rail && !botList.hidden && !covered} about={peekAt} />
         </>
       )}
-      {connected && caller >= 0 && (
+      {live && caller >= 0 && (
         <Call
           key={calling}
           bot={calling}
@@ -2907,7 +2875,7 @@ function Workspace({ prefs, directory, refresh }: {
         />
       )}
       {live && <ListEdge list={botList} />}
-      {live && panel && botKey && <Divider side="right" />}
+      {live && panel && botKey && <Divider />}
       {live && !botKey && !rooms.active ? (
         <section className="empty-roster">
           {directory.revision === undefined ? (
@@ -2915,21 +2883,19 @@ function Workspace({ prefs, directory, refresh }: {
               {offline ? "Reconnect" : "Connecting…"}
             </button>
           ) : (
-            <>
-              <EmptyRoster
-                bots={directory.inactive ?? []}
-                face={awayFace}
-                busy={starting}
-                back={(b) => void bringBack(b)}
-                create={() => show("New bot")}
-                all={
-                  (directory.inactive?.length ?? 0) > 3 ||
-                  directory.cleanupPending
-                    ? () => show(putAway)
-                    : undefined
-                }
-              />
-            </>
+            <EmptyRoster
+              bots={directory.inactive ?? []}
+              face={awayFace}
+              busy={starting}
+              back={(b) => void bringBack(b)}
+              create={() => show("New bot")}
+              all={
+                (directory.inactive?.length ?? 0) > 3 ||
+                directory.cleanupPending
+                  ? () => show(putAway)
+                  : undefined
+              }
+            />
           )}
         </section>
       ) : rooms.active ? (
@@ -3062,17 +3028,17 @@ function Workspace({ prefs, directory, refresh }: {
             </header>
             {matchBar}
             <article
-              key={id}
+              key={draftKey}
               onScroll={(e) => {
                 const pane = e.currentTarget;
                 if (place.scrolled(pane) && pane.scrollTop < 900)
                   older.current?.earlier();
               }}
             >
-              {(!connected || chat.messages.length > 0) && (
+              {(!live || chat.messages.length > 0) && (
                 <div className="fill" />
               )}
-              {connected ? (
+              {live ? (
                 <>
                   <Conversation
                     ref={older}
@@ -3133,9 +3099,7 @@ function Workspace({ prefs, directory, refresh }: {
                       type([draft, prompt].filter(Boolean).join("\n"));
                       composer.current?.focus();
                     }}
-                    watch={(shared) => {
-                      watch(shared);
-                    }}
+                    watch={watch}
                     presence={current}
                     schedule={{
                       recent: scheduled?.bot === botKey ? scheduled : undefined,
@@ -3232,7 +3196,7 @@ function Workspace({ prefs, directory, refresh }: {
                   {text}
                 </p>
               ))}
-              {connected && (
+              {live && (
                 <Followups
                   key={botKey}
                   bot={botKey}
@@ -3466,8 +3430,8 @@ function Workspace({ prefs, directory, refresh }: {
                   }
                 }}
                 members={
-                  connected &&
-                  !context &&
+                  live &&
+                  !quote &&
                   !chat.busy &&
                   !chat.billed &&
                   !occupied
@@ -3514,7 +3478,7 @@ function Workspace({ prefs, directory, refresh }: {
               )}
               {calling !== botKey &&
                 (dictation.on || !draft.trim()) &&
-                (connected && listens ? (
+                (live && listens ? (
                   <button
                     type="button"
                     ref={dictation.button}
@@ -3538,7 +3502,7 @@ function Workspace({ prefs, directory, refresh }: {
                     <Mic className="mic" />
                   </button>
                 ) : (
-                  !(connected && chat.busy) && (
+                  !(live && chat.busy) && (
                     <button
                       type="button"
                       aria-label="Voice"
@@ -3548,11 +3512,11 @@ function Workspace({ prefs, directory, refresh }: {
                     </button>
                   )
                 ))}
-              {connected &&
+              {live &&
                 chat.busy &&
                 draft.trim() &&
                 !chat.billed &&
-                !context &&
+                !quote &&
                 !attachment.file &&
                 !planForBot &&
                 !draft.trim().startsWith("/") && (
@@ -3565,7 +3529,7 @@ function Workspace({ prefs, directory, refresh }: {
                     <ArrowUp />
                   </button>
                 )}
-              {connected &&
+              {live &&
               chat.busy &&
               chat.last?.status !== "review" &&
               chat.last?.status !== "writing" ? (
@@ -3581,7 +3545,7 @@ function Workspace({ prefs, directory, refresh }: {
                 <button
                   disabled={
                     !!(
-                      connected &&
+                      live &&
                       (attachment.reading ||
                         outgoing.length > 4000 ||
                         chat.sending ||
@@ -3597,7 +3561,7 @@ function Workspace({ prefs, directory, refresh }: {
                   <ArrowUp />
                 </button>
               ) : (
-                connected &&
+                live &&
                 listens &&
                 calling !== botKey &&
                 !dictation.on && (
@@ -3629,15 +3593,6 @@ function Workspace({ prefs, directory, refresh }: {
           {panel && (
             <aside className="details">
               <div className="bar" data-tauri-drag-region="deep">
-                {live && !editing && (
-                  <button
-                    aria-label="Bot settings"
-                    title="Bot settings"
-                    onClick={() => show("Bot settings")}
-                  >
-                    <Settings />
-                  </button>
-                )}
                 {editing ? (
                   <>
                     <button aria-label="Back" onClick={() => edit(false)}>
@@ -3646,9 +3601,10 @@ function Workspace({ prefs, directory, refresh }: {
                     <Clock3 />
                     Routine
                   </>
-                ) : live ? null : (
+                ) : (
                   <button
                     aria-label="Bot settings"
+                    title={live ? "Bot settings" : undefined}
                     onClick={() => show("Bot settings")}
                   >
                     <Settings />
@@ -3658,7 +3614,7 @@ function Workspace({ prefs, directory, refresh }: {
                   {live ? <X /> : <ChevronsRight />}
                 </button>
               </div>
-              {side && connected ? (
+              {side && live ? (
                 <SideChat
                   key={threadScope + (side.id ?? side.anchor ?? "new")}
                   scope={threadScope}
@@ -3670,10 +3626,10 @@ function Workspace({ prefs, directory, refresh }: {
                   revision={chat.identity?.revision}
                   generation={chat.generation}
                 />
-              ) : editing && connected ? (
+              ) : editing && live ? (
                 <Editor
                   key={botKey}
-                  initialPrompt={initialPrompt}
+                  initialPrompt=""
                   bot={botKey}
                   item={schedule}
                   close={() => edit(false)}
@@ -3800,7 +3756,7 @@ function Workspace({ prefs, directory, refresh }: {
                   {panelTabs}
                   {library ? (
                     <>
-                      {connected && chat.files && (
+                      {live && chat.files && (
                         <>
                           <h5>Text files</h5>
                           <div className="block">
@@ -3857,7 +3813,7 @@ function Workspace({ prefs, directory, refresh }: {
                           </div>
                         </>
                       )}
-                      <h5>{connected ? "Saved notes" : "Files"}</h5>
+                      <h5>{live ? "Saved notes" : "Files"}</h5>
                       <div className="block">
                         {!live &&
                           id === 1 &&
@@ -3877,7 +3833,7 @@ function Workspace({ prefs, directory, refresh }: {
                               <ChevronRight />
                             </button>
                           ))}
-                        {connected ? (
+                        {live ? (
                           <>
                             {chat.messages
                               .filter((m) => m.status === "saved")
@@ -3913,7 +3869,7 @@ function Workspace({ prefs, directory, refresh }: {
                           </button>
                         )}
                       </div>
-                      {connected ? (
+                      {live ? (
                         <>
                           <Documents
                             ask={(f) => {
@@ -3961,14 +3917,10 @@ function Workspace({ prefs, directory, refresh }: {
                             bots={directory.bots}
                             key={botKey + ":" + revision}
                             bot={botKey}
-                            test={
-                              connected
-                                ? (skill) => {
-                                    setPreview({ bot: botKey, skill });
-                                    show("Task inputs");
-                                  }
-                                : undefined
-                            }
+                            test={(skill) => {
+                              setPreview({ bot: botKey, skill });
+                              show("Task inputs");
+                            }}
                             edit={teach}
                             insert={prepareSkill}
                           />
@@ -4018,7 +3970,7 @@ function Workspace({ prefs, directory, refresh }: {
                     </>
                   ) : (
                     <>
-                      {connected ? (
+                      {live ? (
                         <ActivityPane
                           key={botKey + ":" + revision}
                           bot={botKey}
@@ -4036,10 +3988,7 @@ function Workspace({ prefs, directory, refresh }: {
                           inbox={teams.count}
                           latest={chat.last?.id + ":" + chat.last?.status}
                           decisions={decisions}
-                          decide={(d) => {
-                            visitTurn(d.id);
-                            if (innerWidth <= 900) open(false);
-                          }}
+                          decide={(d) => reveal(d.id)}
                           computer={
                             screen.enabled && (
                               <ScreenTile
@@ -4060,7 +4009,6 @@ function Workspace({ prefs, directory, refresh }: {
                             if (innerWidth <= 900) open(false);
                           }}
                           edit={(r) => {
-                            seedRoutine("");
                             setSchedule(r);
                             edit(true);
                           }}
@@ -4292,7 +4240,7 @@ function Workspace({ prefs, directory, refresh }: {
                 ? "Try the task"
                 : name + "’s screen"}
           </h2>
-          {connected && observing ? (
+          {live && observing ? (
             <TeachOnComputer
               key={botKey}
               bot={botKey}
@@ -4324,7 +4272,7 @@ function Workspace({ prefs, directory, refresh }: {
                 />
               )}
             </TeachOnComputer>
-          ) : connected && tryout ? (
+          ) : live && tryout ? (
             <TeachOnComputer
               key={botKey + ".trial"}
               bot={botKey}
@@ -4345,7 +4293,7 @@ function Workspace({ prefs, directory, refresh }: {
                 />
               )}
             </TeachOnComputer>
-          ) : connected ? (
+          ) : live ? (
             <Computer
               attach={(file) => {
                 void attachment.attach([file]);
@@ -4441,11 +4389,11 @@ function Workspace({ prefs, directory, refresh }: {
               }}
             />
           )}
-          {modal === "Sandbox" && connected && (
+          {modal === "Sandbox" && live && (
             <Sandbox key={boxed} bot={boxed} />
           )}
-          {connected && modal === "Inbox" && <Work key={botKey} bot={botKey} />}
-          {modal === "Marketplace" && connected && !marketDetail && (
+          {live && modal === "Inbox" && <Work key={botKey} bot={botKey} />}
+          {modal === "Marketplace" && live && !marketDetail && (
             <div className="market-mode">
               {["Plugins", "Bots"].map((item, i) => (
                 <button
@@ -4459,7 +4407,7 @@ function Workspace({ prefs, directory, refresh }: {
               ))}
             </div>
           )}
-          {modal === "Marketplace" && connected && browse === "Bots" && (
+          {modal === "Marketplace" && live && browse === "Bots" && (
             <Templates
               Face={Face}
               create={(t) => {
@@ -4468,7 +4416,7 @@ function Workspace({ prefs, directory, refresh }: {
               }}
             />
           )}
-          {modal === "Marketplace" && connected && browse === "Plugins" && (
+          {modal === "Marketplace" && live && browse === "Plugins" && (
             <Integrations
               lookup={lookup}
               onDetail={detail}
@@ -4502,7 +4450,7 @@ function Workspace({ prefs, directory, refresh }: {
               }
             />
           )}
-          {modal === "Marketplace" && !connected && (
+          {modal === "Marketplace" && !live && (
             <>
               <div className="tabs">
                 {["Plugins", "Bots"].map((t) => (
@@ -4625,13 +4573,7 @@ function Workspace({ prefs, directory, refresh }: {
               </button>
             </form>
           )}
-          {modal === "Notes" && (
-            <p>
-              {connected
-                ? chat.last?.text || ""
-                : history[id]?.at(-1) || summary}
-            </p>
-          )}
+          {modal === "Notes" && <p>{history[id]?.at(-1) || summary}</p>}
           {["50s cut", "41s cut"].includes(modal) && (
             <Clip short={modal === "41s cut"} />
           )}
@@ -4672,7 +4614,7 @@ function Workspace({ prefs, directory, refresh }: {
               </button>
             </>
           )}
-          {connected && ["Memory", "Usage"].includes(modal) && (
+          {live && ["Memory", "Usage"].includes(modal) && (
             <Preferences
               key={botKey + modal}
               mode={modal}
@@ -4752,15 +4694,7 @@ function Workspace({ prefs, directory, refresh }: {
                   setRemoveError("Choose a future time.");
                   return;
                 }
-                prefs.change({
-                  snoozedUntil: {
-                    ...Object.fromEntries(snoozed),
-                    [removing.id]: until,
-                  },
-                });
-                activeChat(
-                  directory.bots.findIndex((b) => b.id === removing.id),
-                )?.notify("");
+                snooze(removing.id, until);
                 close();
               }}
             >
@@ -4788,11 +4722,8 @@ function Workspace({ prefs, directory, refresh }: {
                     revision: directory.revision,
                   })
                 ) {
-                  groupBy("Custom groups");
+                  changeGrouping("Custom groups");
                   close();
-                  try {
-                    localStorage.setItem("anybot.grouping", "Custom groups");
-                  } catch {}
                 } else setRemoveError("Try another folder name.");
               }}
             >
@@ -5072,7 +5003,7 @@ function Workspace({ prefs, directory, refresh }: {
                 show("Bot settings", ["Settings"]);
               }}
               usage={
-                connected && botKey ? (
+                live && botKey ? (
                   <Preferences
                     key={botKey + "Usage"}
                     mode="Usage"
@@ -5107,13 +5038,8 @@ function Workspace({ prefs, directory, refresh }: {
           )}
           {(modal === "Bot settings" || (!live && modal === "Settings")) && (
             <>
-              {modal === "Settings" && (
-                <>
-                  <Appearance />
-                  {live && groupControl}
-                </>
-              )}
-              {connected && chat.identity && (
+              {modal === "Settings" && <Appearance />}
+              {live && chat.identity && (
                 <BotIdentity
                   key={botKey}
                   saved={chat.identity}
@@ -5145,7 +5071,7 @@ function Workspace({ prefs, directory, refresh }: {
                   }
                 />
               )}
-              {connected && (
+              {live && (
                 <>
                   <button
                     className="bot-alert-setting"
@@ -5189,7 +5115,7 @@ function Workspace({ prefs, directory, refresh }: {
                   }
                   open={drill}
                 />
-                {connected && botKey && (
+                {live && botKey && (
                   <PageRow
                     page="Speaking voice"
                     label="Voice"
@@ -5197,7 +5123,7 @@ function Workspace({ prefs, directory, refresh }: {
                     open={drill}
                   />
                 )}
-                {connected && (
+                {live && (
                   <>
                     <PageRow
                       page="Memory"
@@ -5248,7 +5174,7 @@ function Workspace({ prefs, directory, refresh }: {
           )}
           {modal === "Model" && (
             <div className="bot-page">
-              {!connected && (
+              {!live && (
                 <label>
                   <span className="engine-label">
                     Model <span>for {name}</span>
@@ -5259,18 +5185,18 @@ function Workspace({ prefs, directory, refresh }: {
                   </select>
                 </label>
               )}
-              {connected && picker(leave)}
-              {connected && chat.unavailable && chat.local && (
+              {live && picker(leave)}
+              {live && chat.unavailable && chat.local && (
                 <small role="alert">
                   This model is missing. Choose another, or restore its files.
                 </small>
               )}
-              {connected && chat.legacy && (
+              {live && chat.legacy && (
                 <small>
                   Restart Posse and reload this window to change models.
                 </small>
               )}
-              {connected && (
+              {live && (
                 <div className="page-rows">
                   <PageRow page="Usage" open={drill} />
                   <PageRow page="Accounts" open={openAccounts} />
@@ -5315,7 +5241,7 @@ function Workspace({ prefs, directory, refresh }: {
                 </label>
               )}
               <div className="page-rows">
-                {connected && (
+                {live && (
                   <>
                     <PageRow page="Template & history" open={drill} />
                     <PageRow page="Sandbox" open={drill} />
@@ -5323,7 +5249,7 @@ function Workspace({ prefs, directory, refresh }: {
                 )}
                 <PageRow page="Marketplace" open={drill} />
               </div>
-              {connected ? (
+              {live ? (
                 <>
                   <button
                     className="data-link"
@@ -5406,7 +5332,7 @@ function Workspace({ prefs, directory, refresh }: {
           )}
           {modal === "Share" && (
             <>
-              {connected && (
+              {live && (
                 <button onClick={() => show("Review export")}>
                   <FileText />
                   Review and export conversation
@@ -5416,7 +5342,7 @@ function Workspace({ prefs, directory, refresh }: {
               <button
                 onClick={async () => {
                   await navigator.clipboard.writeText(
-                    connected
+                    live
                       ? chat.messages.findLast((m) => m.text)?.text || ""
                       : history[id]?.at(-1) || summary,
                   );
@@ -5438,7 +5364,7 @@ function Workspace({ prefs, directory, refresh }: {
               }}
             />
           )}
-          {modal === "Point and chat" && connected && (
+          {modal === "Point and chat" && live && (
             <PointChat
               turns={chat.messages}
               stop={() => void chat.stop()}
@@ -5474,16 +5400,18 @@ function Workspace({ prefs, directory, refresh }: {
           )}
           {modal === "Add" && (
             <>
-              <button
-                onClick={() => {
-                  fileInput.current?.click();
-                  close();
-                }}
-              >
-                <Paperclip />
-                Attach files
-              </button>
-              {connected && (
+              {live && (
+                <button
+                  onClick={() => {
+                    fileInput.current?.click();
+                    close();
+                  }}
+                >
+                  <Paperclip />
+                  Attach files
+                </button>
+              )}
+              {live && (
                 <button className="point-entry" aria-keyshortcuts="Meta+Shift+P Control+Shift+P" onClick={() => show("Point and chat")}>
                   <LocateFixed />
                   Point and chat <kbd aria-hidden="true">{/Mac/.test(navigator.platform) ? "⌘⇧P" : "Ctrl Shift P"}</kbd>
@@ -5584,7 +5512,7 @@ function Workspace({ prefs, directory, refresh }: {
                 toLibrary();
               }}
               observe={
-                connected && directory.bots[id]?.private_display
+                live && directory.bots[id]?.private_display
                   ? demonstrate
                   : undefined
               }
@@ -5631,7 +5559,7 @@ function Workspace({ prefs, directory, refresh }: {
           later={postponeSetup}
         />
       )}
-      {modelFrom && connected && (
+      {modelFrom && live && (
         <ModelPopover
           source={modelFrom}
           close={() => {

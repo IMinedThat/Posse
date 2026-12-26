@@ -4,9 +4,10 @@
 import test from "node:test";
 import { createServer } from "node:http";
 import { connect } from "node:net";
+import { runInNewContext } from "node:vm";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { fixture, keychain } from "./personal-vault-fixture.mjs";
+import { questions, requests, fixture, keychain } from "./personal-vault-fixture.mjs";
 import { Approvals, execute } from "../controller/composio-api.ts";
 import {
   judge,
@@ -39,11 +40,7 @@ const secret = "synthetic-access-value";
 async function begin(t, patience = 2000) {
   const f = fixture();
   t.after(f.close);
-  const ask = async (op, more = {}, status = 200) => {
-    const r = await f.call({ op, ...more });
-    assert.equal(r.status, status, op + ": " + JSON.stringify(r.body));
-    return r.body;
-  };
+  const ask = requests(f);
   const give = async (kind, title, values, bot = "one") => {
     const { entries, added } = await ask("add", { kind, title, values });
     const { id, revision } = entries.find((e) => e.id === added);
@@ -52,6 +49,9 @@ async function begin(t, patience = 2000) {
   };
   await ask("setup", { passphrase });
   const approvals = new Approvals(patience);
+  t.after(() => {
+    for (const question of approvals.pending.values()) question.finish("over");
+  });
   f.vault.watch(() => closeStale(approvals));
   let steps = [];
   const saved = [];
@@ -84,14 +84,7 @@ async function begin(t, patience = 2000) {
   };
   const tool = (bot, name) =>
     record.keeping(vaultTools(bot, around).find((x) => x.name === name));
-  const question = async () => {
-    for (let i = 0; i < 200; i++) {
-      const [open] = approvals.pending;
-      if (open) return { id: open[0], ...open[1] };
-      await new Promise((ok) => setTimeout(ok, 5));
-    }
-    assert.fail("No question came up");
-  };
+  const question = questions(approvals);
   return {
     ...f,
     ask,
@@ -474,8 +467,36 @@ test("The vault has a switch of its own", () => {
   assert.equal(partRule(policy([rule("web", "block")]), "vault"), "usual");
   assert.equal(partRule(policy([rule("vault", "block")]), "vault"), "block");
   assert.deepEqual(Object.keys(parts.vault.choices), ["usual", "block"]);
+});
+
+test("An eligible chat still gets vault tools with web access off", async () => {
+  // Run the worker's tool selection without starting its server or database.
   const worker = readFileSync("controller/worker.ts", "utf8");
-  assert.doesNotMatch(worker, /if \(web && own/);
+  const start = worker.indexOf("const web =");
+  const end = worker.indexOf("const connected =", start);
+  assert.ok(start >= 0 && end > start);
+  const selection = worker.slice(start, end);
+  const offered = async (own) => {
+    const tools = [];
+    await runInNewContext(`(async () => { ${selection} } })()`, {
+      canUseTools: true,
+      own,
+      called: false,
+      schedule: false,
+      given: false,
+      container: false,
+      conversation: "one",
+      approvals: new Approvals(),
+      turn: {},
+      auth: "chatgpt",
+      partFor: (_, part) => (part === "web" ? "block" : "usual"),
+      toolsFromVault: (bot) => (bot === "one" ? ["vault"] : []),
+      tools,
+    });
+    return tools;
+  };
+  assert.deepEqual(await offered(true), ["vault"]);
+  assert.deepEqual(await offered(false), []);
 });
 
 test("Cards are found among other digits, and ids aren’t", () => {
@@ -617,8 +638,7 @@ test(
       const { id, revision } = await entry();
       await v.ask("grant", { id, revision, bot: "one" });
       const going = sharing(v);
-      while (v.approvals.pending.size < 2)
-        await new Promise((ok) => setTimeout(ok, 5));
+      await v.question(2);
       await end();
       assert.equal(v.approvals.pending.size, 1, way);
       await assert.rejects(going, /its access changed/, way);

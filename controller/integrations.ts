@@ -603,6 +603,7 @@ async function recommend(bot: string) {
 }
 export async function read(bot: string, b: any, parent?: AbortSignal) {
   const ac = new AbortController();
+  let registered: string | undefined;
   const row: Row = await transaction(async (c) => {
     const row: Row = (
       await c.query(
@@ -625,7 +626,12 @@ export async function read(bot: string, b: any, parent?: AbortSignal) {
     );
     if (parent && (b.login ?? null) !== loginOf(row)) throw new Denied();
     running.set(row.id, ac);
+    registered = row.id;
     return row;
+  }).catch((error) => {
+    if (registered !== undefined && running.get(registered) === ac)
+      running.delete(registered);
+    throw error;
   });
   const signal = AbortSignal.any([
     ac.signal,

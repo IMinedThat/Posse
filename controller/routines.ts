@@ -29,31 +29,6 @@ export function plain(text: unknown): text is string {
     !text.trim().startsWith("/")
   );
 }
-export async function redeem(code: string) {
-  if (!/^[\w-]{32}$/.test(code)) return;
-  const token = secret();
-  const { rows } = await pool.query(
-    "UPDATE devices SET paired=true,digest=$2,expires=now()+interval '30 days' WHERE conversation IN (SELECT id FROM conversations WHERE lifecycle='active') AND digest=$1 AND NOT paired AND expires>now() RETURNING conversation",
-    [digest(code), digest(token)],
-  );
-  if (rows.length) return { token, conversation: rows[0].conversation };
-}
-export async function device(
-  token: string,
-  conversation: string,
-  c?: PoolClient,
-) {
-  return (
-    /^[\w-]{32}$/.test(token) &&
-    !!(
-      await (c ?? pool).query(
-        "SELECT 1 FROM devices WHERE digest=$1 AND conversation=$2 AND paired AND expires>now()" +
-          (c ? " FOR SHARE" : ""),
-        [digest(token), conversation],
-      )
-    ).rowCount
-  );
-}
 type Timing = {
   on_event?: Kind;
   id: string;
@@ -479,7 +454,7 @@ export async function manage(
     return transaction(async (c) => {
       const r = (
         await c.query(
-          `SELECT r.*,to_char(r.wall,'YYYY-MM-DD"T"HH24:MI') AS first_wall,b.auth FROM routines r JOIN conversations v ON v.id=r.conversation JOIN bots b ON v.bot=b.id WHERE r.id=$1 AND r.conversation=$2 AND revision=$3 AND lifecycle='active' FOR SHARE`,
+          `SELECT r.*,b.auth FROM routines r JOIN conversations v ON v.id=r.conversation JOIN bots b ON v.bot=b.id WHERE r.id=$1 AND r.conversation=$2 AND revision=$3 AND lifecycle='active' FOR SHARE`,
           [id, conversation, revision],
         )
       ).rows[0];

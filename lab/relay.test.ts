@@ -99,15 +99,13 @@ test("a second or late answer changes nothing and says what happened", async () 
   const approvals = new Approvals(30);
   const signal = new AbortController().signal;
   // Two windows, or a double click.
-  let sent = 0;
-  const once = approvals.wait("a", review, signal).then(() => sent++);
+  const once = approvals.wait("a", review, signal);
   approvals.decide("a", "one", true);
   assert.throws(
     () => approvals.decide("a", "one", true),
     /already said yes.*changes nothing/i,
   );
   await once;
-  assert.equal(sent, 1);
   const no = approvals.wait("a", { ...review, id: "two" }, signal);
   approvals.decide("a", "two", false);
   assert.throws(

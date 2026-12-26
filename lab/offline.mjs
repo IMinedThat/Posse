@@ -44,7 +44,7 @@ try {
   const history = () => call("/export");
   assert.equal(
     (await db.query("SELECT max(version) AS n FROM migrations")).rows[0].n,
-    42,
+    76,
   );
   assert.equal((await history()).bot, "Upgrade fixture");
   if (process.argv.includes("--restored")) {

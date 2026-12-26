@@ -24,20 +24,19 @@ export async function tour({ page, request, path }) {
   await schedules(request);
   await mockComputer(page);
   await showPointer(page);
-  const wait = (ms) => page.waitForTimeout(ms);
   const press = (target) => pointAt(page, target);
   const field = page.locator(".composer textarea");
   const say = async (text) => {
     await press(field);
     await field.pressSequentially(text, { delay: 26 });
-    await wait(400);
+    await page.waitForTimeout(400);
     await press("Send");
   };
   await page.mouse.move(700, 500);
   await page.reload();
   await page.locator(".turn").nth(3).waitFor();
   await page.locator(".schedule-line").first().waitFor();
-  await wait(1800);
+  await page.waitForTimeout(1800);
 
   // Ask, and see who is working without leaving the chat.
   await say(
@@ -45,51 +44,51 @@ export async function tour({ page, request, path }) {
   );
   const note = page.locator(".team-note").last();
   await note.waitFor({ timeout: 60000 });
-  await wait(900);
+  await page.waitForTimeout(900);
   await press(note.locator("summary"));
 
   // Step in on the computer while they work, then hand it back.
   await press("View Chief of Staff’s computer");
   await page.locator(".computer img").waitFor();
-  await wait(1500);
+  await page.waitForTimeout(1500);
   await press("Take control");
   await page.getByText("You’re in control").waitFor();
-  await wait(1500);
+  await page.waitForTimeout(1500);
   await press("Return control");
   await page.getByText("Control returned").waitFor();
-  await wait(1300);
+  await page.waitForTimeout(1300);
   await press("Close");
   await note.getByText(/done$/).waitFor({ timeout: 180000 });
   await page
     .locator(".composer")
     .getByRole("button", { name: "Stop", exact: true })
     .waitFor({ state: "hidden", timeout: 180000 });
-  await wait(2200);
+  await page.waitForTimeout(2200);
 
   // Make something recurring, then keep a result.
   await say("Every weekday at 8 am, summarize yesterday.");
-  await wait(900);
+  await page.waitForTimeout(900);
   await press("Confirm schedule");
   await page.locator(".schedule-receipt").waitFor();
-  await wait(1700);
+  await page.waitForTimeout(1700);
   await say("/save The launch is on Friday");
-  await wait(800);
+  await page.waitForTimeout(800);
   await press("Allow once");
   await page.getByText("Saved to Library", { exact: true }).waitFor();
-  await wait(700);
+  await page.waitForTimeout(700);
   await press("Open Library");
-  await wait(1500);
+  await page.waitForTimeout(1500);
   await press("Activity");
 
   // Settings stay one step deep and return to the same place.
   await press("Bot settings");
-  await wait(900);
+  await page.waitForTimeout(900);
   await press(page.locator('[data-page="Model"]'));
-  await wait(1100);
+  await page.waitForTimeout(1100);
   await press("Go back");
-  await wait(600);
+  await page.waitForTimeout(600);
   await press("Close");
-  await wait(1600);
+  await page.waitForTimeout(1600);
   assert.equal(
     await field.getAttribute("placeholder"),
     "Message Chief of Staff",

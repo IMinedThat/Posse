@@ -184,16 +184,17 @@ async function open(options = {}, more = {}) {
     group: (name) => dialog.getByRole("group", { name, exact: true }),
     // What was asked, without what only reads.
     changes: () =>
-      page.evaluate(() =>
-        mock.calls
-          .splice(0)
+      page.evaluate(() => {
+        const calls = mock.calls.slice(mock.checked ?? 0);
+        mock.checked = mock.calls.length;
+        return calls
           .filter(
             (c) =>
               c.path === "/integrations" &&
               !["state", "mailRules"].includes(c.body.op),
           )
-          .map(({ bot, body: { action, ...body } }) => ({ bot, ...body })),
-      ),
+          .map(({ bot, body: { action, ...body } }) => ({ bot, ...body }));
+      }),
     shot: async (what) => {
       if (out)
         await page.screenshot({ path: `${out}/permissions-${what}.png` });

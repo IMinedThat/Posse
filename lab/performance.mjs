@@ -3,6 +3,7 @@
 //   npm run build && node lab/performance.mjs --bots 30 --turns 300 --cards 60 --working 12 --save before
 // Chromium without a window stands in for the Mac web view, so its own numbers
 // are useful for comparing versions, not as what a Mac owner will see.
+import { seedHistory } from "./testsB-history.mjs";
 import { chromium } from "playwright";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -150,17 +151,7 @@ try {
     `Here is part ${n}.\n\n**What changed**\n\n- The first draft is ready.\n- Two notes still need an owner.\n\n| Step | State |\n|---|---|\n| Draft | Done |\n| Review | Waiting |\n\nI’d look at the [checklist](https://example.com/${n}) next. \`part-${n}\``;
   for (const [i, id] of ids.entries()) {
     const count = i < 2 ? turns : 6;
-    await db.query(
-      `WITH made AS (
-         INSERT INTO runs(id,conversation,prompt,status,seen_status,auth,model,created,changed)
-         SELECT gen_random_uuid(),$1,'Question '||n,'done','done','none','qwen-0.5b',at,at
-         FROM (SELECT n,now()-interval '9 days'+n*interval '20 minutes' AS at FROM generate_series(1,$2::int) n) s
-         RETURNING id,prompt,created)
-       INSERT INTO events(run,kind,value)
-       SELECT id,kind,CASE kind WHEN 'user' THEN prompt WHEN 'text' THEN replace($3,'%n',split_part(prompt,' ',2)) ELSE 'completed' END
-       FROM made CROSS JOIN (VALUES(1,'user'),(2,'text'),(3,'done')) k(o,kind) ORDER BY created,o`,
-      [id, count, answer("%n")],
-    );
+    await seedHistory(db, id, count, answer("%n"));
     if (i < 2 && cards)
       await db.query(
         `INSERT INTO events(run,kind,value)
@@ -367,10 +358,8 @@ try {
       },
       { index, text },
     );
-  const name = (i) =>
-    i ? "Helper " + String(i).padStart(2, "0") : "Chief of Staff";
   const main = await page.locator(".chief").getAttribute("data-bot-name");
-  const label = (i) => (i ? name(i) : main);
+  const label = (i) => (i ? "Helper " + String(i).padStart(2, "0") : main);
   const order =
     bots > 5 ? [2, 3, 2, 4, 3, 2, 5, 4, 2, 3] : [2, 0, 2, 0, 2, 0, 2, 0];
   const short = [],

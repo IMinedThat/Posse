@@ -376,8 +376,8 @@ mod mac {
     pub fn inside(at: NSPoint, frame: NSRect) -> bool {
         at.x >= frame.origin.x
             && at.x < frame.origin.x + frame.size.width
-            && at.y >= frame.origin.y
-            // The pointer reaches the very top edge.
+            // The top edge belongs to this screen, the bottom to the one below.
+            && at.y > frame.origin.y
             && at.y <= frame.origin.y + frame.size.height
     }
     /// The whole screen, or a small bar at the bottom of what is free of the Dock.
@@ -570,6 +570,15 @@ mod mac {
             assert!(inside(NSPoint::new(-1., 500.), left) && !inside(NSPoint::new(-1., 500.), right));
             assert!(inside(NSPoint::new(0., 500.), right) && !inside(NSPoint::new(0., 500.), left));
             assert!(inside(NSPoint::new(700., 982.), right));
+        }
+        #[test]
+        fn platform_shared_edge_belongs_to_the_lower_screen() {
+            let below = rect(0., 0., 1440., 900.);
+            let above = rect(0., 900., 1440., 900.);
+            let boundary = NSPoint::new(700., 900.);
+            assert!(inside(boundary, below));
+            assert!(!inside(boundary, above));
+            assert!(inside(NSPoint::new(700., 901.), above));
         }
         #[test]
         fn only_the_layers_own_address_may_use_it() {

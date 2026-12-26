@@ -10,9 +10,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { userInfo } from "node:os";
-import { createInterface } from "node:readline";
 import { promisify } from "node:util";
-import { conversation } from "./claude.ts";
+import { conversation, rows } from "./claude.ts";
 import { ReplyError } from "./endings.ts";
 import { Catalog, CatalogError } from "./providers.ts";
 import { root } from "./workspace.ts";
@@ -31,7 +30,6 @@ function chosen() {
     return valid.test(name) ? name : undefined;
   } catch {}
 }
-const testing = () => process.env.TEST_WORKSPACE === "1";
 
 // The bot only talks here, so everything Codex could do on this Mac is off and
 // none of its coding instructions are sent.
@@ -169,12 +167,6 @@ function serve(name: string, signal?: AbortSignal, timeout?: number) {
     params: { clientInfo: { name: "personal_ai", version: "0.1.0" } },
   });
   return { child, send };
-}
-async function* rows(stream: NodeJS.ReadableStream) {
-  for await (const line of createInterface({ input: stream }))
-    try {
-      yield JSON.parse(line);
-    } catch {}
 }
 // Some of its reasons come with details, as the only key of an object.
 function problem(why?: unknown) {

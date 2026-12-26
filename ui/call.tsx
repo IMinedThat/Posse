@@ -1,6 +1,5 @@
 import {
   cloneElement,
-  type CSSProperties,
   type ReactElement,
   useCallback,
   useEffect,
@@ -212,6 +211,9 @@ export function Call({
     const hear = async () => {
       const opened = await listen(bot, on);
       if (gone) return opened.close();
+      // Only a connected call can enable speech. Reconnecting also goes
+      // through the current mute, review and playback settings below.
+      opened.mode("closed");
       ear.current = opened;
       setDeaf(false);
     };
@@ -241,12 +243,22 @@ export function Call({
       },
       lost: () => {
         ear.current?.close();
+        reopen.current = reconnectEar;
         fail("The microphone was disconnected.");
         setDeaf(true);
         enter((now) => (now === "hearing" ? "listening" : now));
       },
     };
-    reopen.current = hear;
+    const reconnectEar = async () => {
+      reopen.current = undefined;
+      try {
+        await hear();
+      } catch (error) {
+        if (gone) return;
+        reopen.current = reconnectEar;
+        fail((error as Error).message);
+      }
+    };
     hear()
       .then(async () => {
         if (gone) return;
@@ -270,6 +282,7 @@ export function Call({
       });
     return () => {
       gone = true;
+      reopen.current = undefined;
       removeEventListener("pagehide", leave);
       ear.current?.close();
       turn.current++;
@@ -299,7 +312,7 @@ export function Call({
   }, [connected]);
   const review = held || !!form;
   const open = phase === "listening" || phase === "hearing";
-  useEffect(() => {
+  useLayoutEffect(() => {
     ear.current?.mode(
       muted || review || sampling || !connected
         ? "closed"
@@ -447,7 +460,7 @@ export function Call({
   }
   function reconnect() {
     fail("");
-    reopen.current?.().catch((error: Error) => fail(error.message));
+    void reopen.current?.();
   }
   const {
     status,
@@ -680,50 +693,70 @@ export function Call({
 }
 // Talking instead of typing. The words land in the draft for review.
 export function useVoiceTyping(bot: string, add: (text: string) => void) {
-  const [on, set] = useState(false),
+  const [owner, set] = useState<string>(),
     [problem, fail] = useState("");
-  const ear = useRef<Ear>(undefined),
+  const on = owner === bot;
+  const finish = useRef<() => void>(undefined),
     button = useRef<HTMLButtonElement>(null),
     write = useRef(add);
   write.current = add;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!on) return;
-    let gone = false;
+    let gone = false,
+      ending = false,
+      pending = 0;
+    let ear: Ear | undefined;
+    // Each writing callback is paired with either text or a problem.
+    const settled = () => {
+      if (ending && !pending) set(undefined);
+    };
+    finish.current = () => {
+      if (ending) return;
+      ending = true;
+      ear?.finish();
+      ear?.mode("closed");
+      settled();
+    };
     listen(bot, {
       level: (x) => meter(button.current, x),
       hearing: () => {},
-      writing: () => {},
+      writing: () => pending++,
       text: (words) => {
         if (words) write.current(words);
+        pending--;
+        settled();
       },
-      problem: fail,
+      problem: (message) => {
+        fail(message);
+        pending--;
+        settled();
+      },
       lost: () => {
         fail("The microphone was disconnected.");
-        set(false);
+        set(undefined);
       },
     }).then(
       (opened) => {
-        if (gone) opened.close();
-        else ear.current = opened;
+        if (gone || ending) opened.close();
+        else ear = opened;
       },
       (error: Error) => {
+        if (gone) return;
         fail(error.message);
-        set(false);
+        set(undefined);
       },
     );
     return () => {
       gone = true;
-      ear.current?.close();
-      ear.current = undefined;
+      finish.current = undefined;
+      ear?.close();
     };
   }, [on, bot]);
-  useEffect(() => set(false), [bot]);
+  useEffect(() => set(undefined), [bot]);
   function toggle() {
     fail("");
-    if (!on) return set(true);
-    ear.current?.finish();
-    // Leave the last words a moment to arrive.
-    setTimeout(set, 900, false);
+    if (!on) set(bot);
+    else finish.current?.();
   }
   return { on, problem, toggle, button };
 }

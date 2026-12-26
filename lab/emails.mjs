@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { query } from "./engine.mjs";
 import { bench, offered, results, until } from "./managed-apps.mjs";
+import { scoutTurns } from "./testsA-companion.mjs";
+
+const press = (part, name) =>
+  part.getByRole("button", { name, exact: true }).click();
 
 // What the bot was told right with the newest message.
 const newestWords = (body) => {
@@ -44,8 +48,6 @@ export async function emails({
     "Email Not sent yet Tuesday From sam@work.test To ana@example.test Cc Bcc See you at ten. Discard Send";
   const gone = "Email Sent · ana@example.test · Tuesday";
   const unsent = "Email Discarded · ana@example.test · Tuesday";
-  const press = (part, name) =>
-    part.getByRole("button", { name, exact: true }).click();
   const draft = async () =>
     (
       await query(path, "SELECT * FROM drafts ORDER BY created DESC LIMIT 1")
@@ -499,21 +501,8 @@ export async function emails({
   await page.waitForTimeout(300);
   assert.equal(sent().length, 8, "a schedule sent an email");
   await query(path, "DELETE FROM routines");
-  const { code } = await (
-    await request("/routines?conversation=scout", { op: "invite" })
-  ).json();
-  const phone = async (route, pass) =>
-    (
-      await fetch(origin + route, {
-        method: "POST",
-        headers: { authorization: "Bearer " + pass },
-        body: "{}",
-      })
-    ).json();
-  const paired = await phone("/pair", code);
-  const feed = async () =>
-    (await phone("/companion?conversation=scout", paired.token)).turns.at(-1)
-      .reply;
+  const readTurns = await scoutTurns(request, origin);
+  const feed = async () => (await readTurns()).at(-1).reply;
   assert.equal(
     await feed(),
     "It’s ready.\n\nAn email from this reply waits in Posse on your computer. You can send it there.",
@@ -626,8 +615,6 @@ async function firstEmail({ page, request, path, fixture }) {
     use: "SHOW_EMAIL_DRAFT",
     args: { to: "me", subject: "Bread", body: "Start the dough.", ...more },
   });
-  const press = (part, name) =>
-    part.getByRole("button", { name, exact: true }).click();
   const { ran } = provider;
   const reads = (turn, card) =>
     until(

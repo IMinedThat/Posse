@@ -355,6 +355,7 @@ export function Computer({
       window.removeEventListener("pagehide", gone);
     };
   }, [conversation, shared, retry, remote]);
+  const quotedSelection = "\n> " + selection.replaceAll("\n", "\n> ") + "\n\n";
   const manual = state?.mode === "manual",
     view = state?.mode === "view";
   async function act(op: string, fields: Request = {}) {
@@ -817,12 +818,8 @@ export function Computer({
                     onChange={(e) => preview(e.target.value)}
                   />
                   <button
-                    disabled={selection.length + 6 > remaining}
-                    onClick={() =>
-                      addToChat(
-                        "\n> " + selection.replaceAll("\n", "\n> ") + "\n\n",
-                      )
-                    }
+                    disabled={quotedSelection.length > remaining}
+                    onClick={() => addToChat(quotedSelection)}
                   >
                     Add to draft
                   </button>

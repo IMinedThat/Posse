@@ -89,8 +89,14 @@ export function BotIdentity({
       className="identity"
       onSubmit={async (e) => {
         e.preventDefault();
+        const submitted = {
+          ...value,
+          name: value.name.trim(),
+          instructions: value.instructions.trim(),
+        };
+        edit(submitted);
         set("saving");
-        if (!(await save(value))) set("");
+        if (!(await save(submitted))) set("");
       }}
     >
       <fieldset disabled={locked || busy}>

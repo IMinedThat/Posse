@@ -258,7 +258,6 @@ const checks = {
     assert.deepEqual([sent[2].text, sent[2].files], ["What is this?", ["p2"]]);
     await w.button("Continue in chat").click();
     assert.equal(await w.get("closes"), 1);
-    return w;
   },
   // The question stays off the mark, inside the window, wherever it is.
   async "beside the mark"() {

@@ -1,6 +1,6 @@
 import { plain } from "./plain.ts";
 import { included } from "../controller/providers.ts";
-import { ArrowUpRight, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { step, stuck, teamwork, type Team } from "./presence.ts";
 import type { Roster } from "./bots.tsx";
@@ -56,7 +56,6 @@ function Steps({
                 onClick={() => jump(s.bot, s.run!)}
               >
                 {text}
-                <ArrowUpRight />
               </button>
             ) : (
               <div className="team-step">{text}</div>

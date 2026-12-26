@@ -132,11 +132,10 @@ export const VoicePicker = memo(function VoicePicker({
         </button>
       </div>
     );
-  const offered = voices;
   const languageLabel =
     languages.find((l) => l.code === language)?.label ?? language;
   const current =
-    picked?.source === source && offered?.some((v) => v.id === picked.voice)
+    picked?.source === source && voices?.some((v) => v.id === picked.voice)
       ? picked.voice
       : source === "mac" && !picked && language === navigator.language
         ? (found.mac[0]?.id ?? "")
@@ -176,10 +175,10 @@ export const VoicePicker = memo(function VoicePicker({
     changed?.();
   }
   const wanted = query.trim().toLowerCase();
-  const shown = offered?.filter((v) =>
+  const shown = voices?.filter((v) =>
     (v.name + " " + (v.note ?? "")).toLowerCase().includes(wanted),
   );
-  const natural = offered?.some((v) => /Premium|Enhanced/.test(v.note ?? ""));
+  const natural = voices?.some((v) => /Premium|Enhanced/.test(v.note ?? ""));
   return (
     <div className="voice-picker">
       <div
@@ -203,7 +202,7 @@ export const VoicePicker = memo(function VoicePicker({
               fail("");
               filter("");
               if (s.id !== source) list(undefined);
-              else if (!offered) retry(attempt + 1);
+              else if (!voices) retry(attempt + 1);
               turn(s.id);
             }}
           >
@@ -274,12 +273,12 @@ export const VoicePicker = memo(function VoicePicker({
           : "Language changes the list and sample."}{" "}
         Speed applies to all bots.
       </small>
-      {offered && offered.length > 0 && (
+      {voices && voices.length > 0 && (
         <div className="voice-example" lang={language} dir="auto">
           {previewLine(language)}
         </div>
       )}
-      {(offered?.length ?? 0) > 6 && (
+      {(voices?.length ?? 0) > 6 && (
         <label className="search">
           <Search />
           <input
@@ -348,7 +347,7 @@ export const VoicePicker = memo(function VoicePicker({
         </div>
       )}
       {error && <small role="alert">{error}</small>}
-      {!offered &&
+      {!voices &&
         (source === "mac" || service?.connected) &&
         (error ? (
           <button
@@ -363,14 +362,14 @@ export const VoicePicker = memo(function VoicePicker({
         ) : (
           <small role="status">Loading voices…</small>
         ))}
-      {offered && !shown?.length && (
+      {voices && !shown?.length && (
         <small role="status">
           {wanted
             ? "No matching voices. Try another name or description."
             : "No voices found. Try another language or provider."}
         </small>
       )}
-      {source === "mac" && offered && !natural && (
+      {source === "mac" && voices && !natural && (
         <small>
           Want a more natural voice for free? In System Settings, open
           Accessibility, then Read & Speak, and download a Premium voice under

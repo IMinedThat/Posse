@@ -111,7 +111,6 @@ export async function accounts({ page, click, request }) {
   await shot("favorites");
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden" });
-  // Closing by a click outside must not open it again at once.
   await page.waitForTimeout(300);
   await page.keyboard.press("ControlOrMeta+Shift+m");
   await menu.waitFor();

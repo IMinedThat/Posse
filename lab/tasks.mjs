@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { Client } from "pg";
-import { readFileSync } from "node:fs";
+import { database } from "./design-fixture.mjs";
 export async function testTasks({
   page,
   click,
@@ -215,13 +214,7 @@ export async function testTasks({
     200,
   );
   assert.equal((await list({ filter: "Pinned" })).length, 0);
-  const db = new Client({
-    user: "postgres",
-    host: "127.0.0.1",
-    port: process.env.NATIVE_SMOKE === "1" ? 55448 : 55443,
-    password: readFileSync(path + "password", "utf8"),
-  });
-  await db.connect();
+  const db = await database(path);
   try {
     await db.query(
       "INSERT INTO runs(id,conversation,prompt,status) SELECT gen_random_uuid(),'main','Page '||i,'error' FROM generate_series(1,36) i",

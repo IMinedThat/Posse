@@ -22,18 +22,12 @@ test("a Mac notification only comes when it is wanted and useful", () => {
 });
 test("it names the bot and what it needs, never what was said", () => {
   assert.equal(wording("AI Scout", kindOf("done")!), "AI Scout replied");
-  assert.equal(
-    wording("AI Scout", kindOf("review")!),
-    "AI Scout needs your answer",
-  );
-  assert.equal(
-    wording("AI Scout", kindOf("fileReview")!),
-    "AI Scout needs your answer",
-  );
-  assert.equal(
-    wording("AI Scout", kindOf("approval")!),
-    "AI Scout needs your answer",
-  );
+  for (const event of ["review", "fileReview", "approval"])
+    assert.equal(
+      wording("AI Scout", kindOf(event)!),
+      "AI Scout needs your answer",
+      event,
+    );
   assert.equal(
     wording("AI Scout", kindOf("error")!),
     "AI Scout couldn’t finish",

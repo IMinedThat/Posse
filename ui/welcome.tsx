@@ -321,6 +321,20 @@ export function Setup({
       {note}
     </p>
   );
+  function providerButton(p: Provider) {
+    const { icon: Icon, name } = brands[p];
+    return (
+      <button
+        className="setup-go other"
+        key={p}
+        disabled={off}
+        onClick={() => select(p)}
+      >
+        <Icon />
+        {keyAuth(p) ? name.replace("Google ", "").replace(/ API$/, "") : name}
+      </button>
+    );
+  }
   const pages: Record<typeof step, () => ReactNode> = {
     host: () => (
       <>
@@ -412,22 +426,7 @@ export function Setup({
           {sessionStorage.webOwner ? " · Keys are saved on your server" : ""}
         </small>
         <div className="setup-grid">
-          {keyProviders
-            .filter((p) => state!.keys[p])
-            .map((p) => {
-              const { icon: Icon, name } = brands[p];
-              return (
-                <button
-                  className="setup-go other"
-                  key={p}
-                  disabled={off}
-                  onClick={() => select(p)}
-                >
-                  <Icon />
-                  {name.replace("Google ", "").replace(/ API$/, "")}
-                </button>
-              );
-            })}
+          {keyProviders.filter((p) => state!.keys[p]).map(providerButton)}
         </div>
         <small>
           On {sessionStorage.webOwner ? "your server" : "this computer"}
@@ -446,20 +445,7 @@ export function Setup({
           </button>
         )}
         <div className="setup-grid">
-          {(["ollama", "compatible"] as const).map((p) => {
-            const { icon: Icon, name } = brands[p];
-            return (
-              <button
-                className="setup-go other"
-                key={p}
-                disabled={off}
-                onClick={() => select(p)}
-              >
-                <Icon />
-                {name}
-              </button>
-            );
-          })}
+          {(["ollama", "compatible"] as const).map(providerButton)}
         </div>
         <div className="setup-more">
           {hostChoice && (

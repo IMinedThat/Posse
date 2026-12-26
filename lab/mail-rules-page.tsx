@@ -125,7 +125,6 @@ function Card() {
     },
     () => version,
   );
-  const [, press] = useState(0);
   const [place, move] = useState<Place>();
   useEscape(!!place, () => move(undefined));
   const { sent, ...menu } = card;
@@ -144,7 +143,9 @@ function Card() {
               type="button"
               className="white"
               disabled={card.disabled}
-              onClick={() => press(++card.sent)}
+              onClick={() => {
+                card.sent++;
+              }}
             >
               Send
             </button>

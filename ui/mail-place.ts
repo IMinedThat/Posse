@@ -7,10 +7,13 @@ import { readBack } from "./mail-body.ts";
 export type Spot = { line: number; column: number };
 export type Place = { from: Spot; to: Spot };
 const size = (line: Line) => line.parts.reduce((n, p) => n + p.text.length, 0);
-// It stands in for the caret in a copy of the text. Nobody can type this one.
-const mark = "\ue000";
 
 function spotOf(root: Node, node: Node, offset: number): Spot {
+  // Pasted text can contain private-use characters too. Use a distinct
+  // terminator so the marker cannot overlap a prefix just before the caret.
+  const text = (root.textContent ?? "").replace(/[\u200b\ufeff]/g, "");
+  let mark = "\ue000";
+  for (let i = 0; text.includes(mark); i++) mark = "\ue000" + i + "\ue001";
   const path: number[] = [];
   for (let at = node; at !== root; at = at.parentNode!)
     path.unshift([...at.parentNode!.childNodes].indexOf(at as ChildNode));

@@ -1,4 +1,4 @@
-import { Client } from "pg";
+import { database } from "./design-fixture.mjs";
 import assert from "node:assert/strict";
 import {
   existsSync,
@@ -89,15 +89,8 @@ export async function testFiles({ page, request, path, origin, crash, start }) {
   // Test database only. Hold the receipt insert after publication, then kill
   // the worker. The lock disappears with this cluster's connections.
   for (const missing of [false, true]) {
-    const client = new Client({
-      host: "127.0.0.1",
-      port: process.env.NATIVE_SMOKE === "1" ? 55448 : 55443,
-      user: "postgres",
-      database: "postgres",
-      password: readFileSync(path + "password", "utf8"),
-    });
+    const client = await database(path);
     client.on("error", () => {});
-    await client.connect();
     try {
       if (!missing) {
         const expired = await propose();

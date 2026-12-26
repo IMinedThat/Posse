@@ -505,9 +505,6 @@ button.team-step::after {
 button.team-step:hover {
   background: var(--hover, #ffffff12);
 }
-.team-step > svg {
-  display: none;
-}
 .team-retry,
 .team-controls button,
 .team-steps select {
@@ -727,14 +724,6 @@ button.team-step:hover {
 [data-live] .profile .entry small {
   font-size: 12px;
 }
-[data-live] .profile .no-routines {
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-[data-live] .no-routines button {
-  border: 0;
-  padding: 8px 12px;
-}
 [data-live] .editor {
   scrollbar-width: none;
 }
@@ -953,7 +942,7 @@ button.team-step:hover {
   .editor,
   [data-live] [role="dialog"],
   .quote {
-    animation: appear 0.16s ease-out;
+    animation: window-appear 0.16s ease-out;
   }
   .editor input[type="checkbox"]:before {
     transition: transform 0.15s;
@@ -963,7 +952,7 @@ button.team-step:hover {
       opacity: 0.3;
     }
   }
-  @keyframes appear {
+  @keyframes window-appear {
     from {
       opacity: 0;
       transform: translateY(4px);
@@ -1137,23 +1126,6 @@ button.team-step:hover {
         var(--inspector)
       );
   }
-}
-[data-live] .profile > .bot-card {
-  margin: 14px auto 10px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 7px;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-.bot-card .face {
-  width: 55px;
-  height: 60px;
-}
-.bot-card b {
-  font-weight: 500;
-  font-size: 15px;
 }
 
 .pairing summary {

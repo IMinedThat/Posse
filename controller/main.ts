@@ -128,9 +128,7 @@ try {
     if (recover && failures.length < 2) {
       failures.push(Date.now());
       console.error("Controller interrupted. Reconnecting to the workspace.");
-      await new Promise((resolve) =>
-        setTimeout(resolve, 1000 * failures.length),
-      );
+      await delay(1000 * failures.length);
       continue;
     }
     console.error(

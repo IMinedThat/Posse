@@ -21,7 +21,6 @@ import type { PersonalVault, Bot } from "../controller/personal-vault.ts";
 import "./personal-vault.css";
 
 type State = ReturnType<PersonalVault["state"]>;
-type Item = NonNullable<State["entries"]>[number];
 type Preview = Awaited<ReturnType<PersonalVault["preview"]>>;
 type Backup = Awaited<ReturnType<PersonalVault["backup"]>>;
 type ResponseData = State & {

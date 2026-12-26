@@ -45,6 +45,7 @@ swiftc -O -target arm64-apple-macosx15.0 -parse-as-library controller/transcribe
 swiftc -O -target arm64-apple-macosx15.0 controller/speak.swift -o "$res/bin/speak"
 cp src-tauri/target/release/personal-ai "$app/Contents/MacOS/"
 cp -R controller dist package.json "$res/"
+cp public/third-party/bloub.txt "$res/third-party/"
 mkdir -p "$res/computers"
 cp computers/{screen.py,browser.cjs} "$res/computers/"
 cp lab/{adapter,connectors,protocol,contracts}.ts "$res/lab/"

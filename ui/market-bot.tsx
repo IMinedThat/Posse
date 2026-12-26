@@ -60,7 +60,7 @@ export function BotShelf<P extends Plugin>({
   changed: () => void;
   useSkill?: (skill: Skill) => void;
 }) {
-  const [busy, lock] = useState("");
+  const [busy, lock] = useState(false);
   const [issue, fail] = useState("");
   const name = bots[bot].name;
   const accounts = (project?.grants ?? [])
@@ -119,16 +119,16 @@ export function BotShelf<P extends Plugin>({
                     role="switch"
                     aria-checked={p.enabled}
                     aria-label={title + " for " + name}
-                    disabled={!!busy}
+                    disabled={busy}
                     onClick={async () => {
-                      lock(p.id);
+                      lock(true);
                       fail("");
                       try {
                         await toggle(p);
                       } catch (e) {
                         fail(said(e));
                       } finally {
-                        lock("");
+                        lock(false);
                       }
                     }}
                   >
@@ -214,7 +214,9 @@ function BotSkills({
   const [busy, lock] = useState(false);
   const [issue, fail] = useState("");
   const [info, note] = useState("");
-  useEscape(!!draft, () => edit(undefined));
+  useEscape(!!draft, () => {
+    if (!busy) edit(undefined);
+  });
   useEscape(!!removing, () => ask(""));
   useEscape(!!copying, () => copy(""));
   async function load() {
@@ -502,6 +504,7 @@ function SkillEditor({
           autoFocus
           required
           maxLength={80}
+          disabled={busy}
           value={now.name}
           placeholder="Prepare a weekly report"
           onChange={(e) => change({ ...now, name: e.target.value })}
@@ -513,6 +516,7 @@ function SkillEditor({
           required
           rows={9}
           maxLength={3000}
+          disabled={busy}
           value={now.steps}
           placeholder="Say what to do, when to stop and what to return."
           onChange={(e) => change({ ...now, steps: e.target.value })}
@@ -526,6 +530,7 @@ function SkillEditor({
         <label>
           Or open a SKILL.md, text or task file
           <input
+            disabled={busy}
             type="file"
             accept=".md,.txt,.json"
             onChange={async (e) => {

@@ -335,8 +335,8 @@ export function Peek({
       const to = (e as PointerEvent | FocusEvent).relatedTarget;
       if (!(to instanceof Element) || !to.closest(rows)) away();
     }
-    const escape = (e: Event) => {
-      if ((e as unknown as KeyboardEvent).key === "Escape") away();
+    const escape = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") away();
     };
     const calm = { passive: true };
     pane.addEventListener("pointerover", look);

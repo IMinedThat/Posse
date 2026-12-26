@@ -41,13 +41,11 @@ function before() {
       case "accounts":
         return reply(state);
       case "desktopLogin":
-        if (input.enabled === undefined)
-          return reply({ available: true, enabled: m.login });
-        m.login = input.enabled;
+        if (input.enabled !== undefined) m.login = input.enabled;
         return reply({ available: true, enabled: m.login });
       case "memory":
         m.writes.push({ id, ...input });
-        if (m.conflict) return replyError();
+        if (m.conflict) return Response.json({}, { status: 409 });
         m.memory[id] = input.value;
         return reply({});
       case "signout":
@@ -59,9 +57,6 @@ function before() {
         return fallback(path, init);
     }
   };
-  function replyError() {
-    return Response.json({}, { status: 409 });
-  }
 }
 const browser = await chromium.launch({ headless: true });
 try {

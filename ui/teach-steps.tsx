@@ -79,6 +79,7 @@ function Row({
   row,
   index,
   number,
+  first,
   last,
   flagged,
   change,
@@ -88,6 +89,7 @@ function Row({
   row: string;
   index: number;
   number?: number;
+  first: boolean;
   last: boolean;
   flagged: boolean;
   // Nothing removes the line. Several lines become several steps.
@@ -150,7 +152,7 @@ function Row({
           type="button"
           data-do="up"
           aria-label={"Move " + which + " up"}
-          disabled={!index}
+          disabled={first}
           onClick={() => move(-1)}
         >
           <ArrowUp />
@@ -237,16 +239,13 @@ export function StepList({
       {!!filled.length && (
         <ol aria-label="Steps of this task">
           {filled.map((i, at) => (
-            <li
-              key={i}
-              data-line={i}
-              data-part={(lines[i].tag && !lines[i].number) || undefined}
-            >
+            <li key={i} data-line={i}>
               <span aria-hidden="true">{lines[i].number}</span>
               <Row
                 row={rows[i]}
                 index={i}
                 number={lines[i].number}
+                first={at === 0}
                 last={at === filled.length - 1}
                 flagged={flagged.includes(rows[i])}
                 change={(row) => {
@@ -257,6 +256,7 @@ export function StepList({
                 move={(by) => {
                   // Past the next line that says something.
                   const to = filled[at + by];
+                  if (to === undefined) return;
                   change(shift(rows, i, to - i).join("\n"));
                   go({
                     line: to,

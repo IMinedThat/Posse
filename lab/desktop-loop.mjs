@@ -262,13 +262,12 @@ export async function loop({ page, click, request, path }) {
     // unread work or the request they were made beside.
     const rows = (
       await db.query(
-        "SELECT status,restricted,seen_status,model FROM runs WHERE conversation='main' AND status='schedule'",
+        "SELECT restricted,seen_status,model FROM runs WHERE conversation='main' AND status='schedule'",
       )
     ).rows;
     assert.deepEqual(
       rows,
       kept.map(() => ({
-        status: "schedule",
         restricted: true,
         seen_status: "schedule",
         model: null,
@@ -353,11 +352,18 @@ export async function loop({ page, click, request, path }) {
     );
     await db.query("UPDATE runs SET side_id=$2 WHERE id=$1", [question, side]);
     // A side question that failed says why, in the same words as a chat.
-    const unanswered = await seed(db, "main", "And which system?", "", 41);
-    await db.query(
-      "UPDATE runs SET side_id=$2,status='error',reason='time' WHERE id=$1",
-      [unanswered, side],
+    const unanswered = await seed(
+      db,
+      "main",
+      "And which system?",
+      "",
+      41,
+      "error",
     );
+    await db.query("UPDATE runs SET side_id=$2,reason='time' WHERE id=$1", [
+      unanswered,
+      side,
+    ]);
     await emit(db, unanswered, "error", "This took too long.");
     await click("Activity");
     await click("Library");

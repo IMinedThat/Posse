@@ -173,7 +173,8 @@
   box-shadow: 0 0 0 9999px #0009;
 }
 /* Says on the picture itself what goes along. */
-.point-bright b {
+.point-bright b,
+.point-hit b {
   position: absolute;
   left: 0;
   bottom: calc(100% + 6px);
@@ -496,15 +497,7 @@ html.point-over body {
 }
 /* What a drag takes, said right on it. */
 .point-hit b {
-  position: absolute;
-  left: 0;
   bottom: calc(100% + 8px);
-  padding: 3px 9px;
-  border-radius: 10px;
-  color: #fff;
-  background: #000c;
-  font: 500 12px/1.4 system-ui;
-  white-space: nowrap;
 }
 .point-hit[data-low] b {
   top: 44px;

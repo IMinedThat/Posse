@@ -2,10 +2,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import EmbeddedPostgres from "embedded-postgres";
+import { callDatabase } from "./testsA-postgres.mjs";
 
 process.env.TEST_WORKSPACE = "1";
 process.env.TEST_RUN = randomUUID();
@@ -15,20 +14,7 @@ delete process.env.TEST_NO_LOCAL;
 delete process.env.TEST_PLAN;
 const { connection, root } = await import("../controller/workspace.ts");
 assert.equal(root, resolve(".lab/test-" + process.env.TEST_RUN));
-const socket = createServer();
-await new Promise((ok) => socket.listen(0, "127.0.0.1", ok));
-connection.port = socket.address().port;
-await new Promise((ok) => socket.close(ok));
-const database = new EmbeddedPostgres({
-  ...connection,
-  databaseDir: root + "/postgres",
-  authMethod: "scram-sha-256",
-  postgresFlags: ["-h", "127.0.0.1", "-k", ""],
-  onLog: () => {},
-  onError: console.error,
-});
-await database.initialise();
-await database.start();
+const database = await callDatabase(connection, root);
 try {
   const { pool, stop } = await import("../controller/database.ts");
   try {

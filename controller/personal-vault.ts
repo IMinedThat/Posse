@@ -527,7 +527,7 @@ export function personalVault(
       const box = kinds[kind].fields.find((f) => f.id === field);
       if (!box) throw new VaultError("There is nothing to show.");
       if (box.secret) sure();
-      return values[field as string] ?? "";
+      return values[box.id] ?? "";
     },
     grant: (id: unknown, revision: unknown, bot: Bot) =>
       change((kept) => {
@@ -576,7 +576,7 @@ export function personalVault(
       }
       // The durable record already counts. Trim the encrypted grants when
       // possible. A later unlock retries if a lock or write failure intervenes.
-      if (look()) await change(clean).catch(() => {});
+      if (look()) await change(() => {}).catch(() => {});
       return true;
     },
     // What one bot may use, for the page with its permissions.

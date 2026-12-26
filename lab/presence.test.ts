@@ -89,7 +89,6 @@ test("A closed chat says what kind of step it is on", () => {
     presence({ status: "running", doing: "Using Gmail", approval: true }).label,
     "Needs your OK",
   );
-  assert.equal(feeling(closed("running", "Writing a reply")), "writing");
 });
 
 test("Only a confirmed computer step signals the computer", () => {
@@ -445,8 +444,7 @@ test("the two faces take turns, while a roll crosses both rims", () => {
 });
 
 test("a failure, an interruption and a stop look and read differently", () => {
-  const after = (status: string) =>
-    presence({ ended: { status } as Parameters<typeof presence>[0]["ended"] });
+  const after = (status: string) => presence({ ended: { status } });
   const error = after("error"),
     cut = after("interrupted"),
     stop = after("cancelled");

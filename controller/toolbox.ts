@@ -157,7 +157,6 @@ export async function library(
       parameters,
       run(args, signal, going) {
         const result = (turn.get(row.id) ?? Promise.resolve())
-          .catch(() => {})
           .then(() => allowed(signal, going))
           .then(() => ask(args, signal));
         turn.set(

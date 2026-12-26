@@ -168,10 +168,10 @@ export async function computerUse({
     generation: (await bot(request, "main")).generation,
   });
   const ask = async (text, status = 202, change = {}) => {
-    const { generation } = await act("state");
-    const { identity_revision: identityRevision } = await post(
-      "/preferences?conversation=main",
-      { op: "list" },
+    const { generation: display } = await act("state");
+    const { generation, identity_revision: identityRevision } = await bot(
+      request,
+      "main",
     );
     const id = randomUUID();
     await post(
@@ -180,9 +180,9 @@ export async function computerUse({
         id,
         text,
         identityRevision,
-        generation: (await bot(request, "main")).generation,
+        generation,
         computer: {
-          display: generation,
+          display,
           shared: false,
           approved: true,
           ...change,
@@ -374,8 +374,8 @@ export async function computerUse({
   await underway("follow", from);
   await stop();
   release();
-  await start();
   const after = guest.log.length;
+  await start();
   assert.notEqual((await result(id)).status, "done");
   await delay(1500);
   assert.deepEqual(steps(after), [], "nothing is replayed");

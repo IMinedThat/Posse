@@ -53,7 +53,9 @@ export function AnswerInfo({
             .then((r) => {
               if (attempt.current === n) show(r);
             })
-            .catch(() => fail(true));
+            .catch(() => {
+              if (attempt.current === n) fail(true);
+            });
       }}
     >
       {children}

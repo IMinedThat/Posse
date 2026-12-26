@@ -459,7 +459,7 @@ try {
   else if (process.argv.includes("--services"))
     await (
       await import("./services.mjs")
-    ).testServices({ path, request, browser });
+    ).testServices({ path, request, browser, origin });
   else if (process.argv.includes("--mobile"))
     await (
       await import("./mobile.mjs")
@@ -731,13 +731,6 @@ try {
     await scoutTab.getByRole("button", { name: "Bot settings" }).click();
     const close = () =>
       scoutTab.getByRole("button", { name: "Close", exact: true }).click();
-    // The engine may still be closing its last process. The controller waits
-    // for that, so one try is enough.
-    const use = async (target, ready) => {
-      await scoutTab.getByRole("button", { name: "Use " + target }).click();
-      await ready.waitFor();
-      assert.equal(await scoutTab.getByText(/still closing/).count(), 0);
-    };
     const switchEngine = async (target) => {
       const { generation } = await bot(request, "scout");
       const changed = await request("/engine?conversation=scout", {
@@ -875,9 +868,7 @@ try {
       await settings.click();
       await scoutTab.locator('[data-page="Model"]').click();
       await chosen(larger);
-      await scoutTab
-        .getByRole("button", { name: "Close", exact: true })
-        .click();
+      await close();
       for (const engine of ["hermes", "codex"]) {
         if (engine === "codex") {
           await switchEngine("codex");

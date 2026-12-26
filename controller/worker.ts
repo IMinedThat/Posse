@@ -2,14 +2,10 @@ import { vaultRoute, toolsFromVault, withdrawFromVault } from "./personal-vault-
 import { vaultHttp } from "./personal-vault-http.ts";
 import { staysHere, unshared } from "./personal-vault-use.ts";
 import { approvals, partFor, requirePart } from "./permission-store.ts";
+import { finishRun } from "./runtime-cleanup.ts";
 import * as hello from "./hello.ts";
 import { asksForMail, namesMail, type Turn } from "./app-actions.ts";
-import {
-  appTools,
-  loadApps,
-  shownEmails,
-  waitingForYou,
-} from "./connected-apps.ts";
+import { appTools, loadApps, shownEmails } from "./connected-apps.ts";
 import { clock, day } from "./cadence.ts";
 import { others, ownTools, roster as otherBots, schedules } from "./helping.ts";
 import {
@@ -805,7 +801,7 @@ async function listen(conversation: string) {
             ).rows as { text: string; created: Date }[])
           : [];
         turn.earlier = wrote.map((x) => x.text).join("\n");
-        const work = own && plan ? await outstanding(conversation) : undefined;
+        const work = own ? await outstanding(conversation) : undefined;
         if (called) {
           turn.earlier = called.words + "\n" + turn.earlier;
           turn.heard = true;
@@ -818,10 +814,7 @@ async function listen(conversation: string) {
             tools.push(
               ...(await toolsFromVault(conversation, approvals, turn, auth)),
             );
-          const connected =
-            !restricted && !side_id && !round_id && !team_task
-              ? await appTools(conversation, id, turn)
-              : [];
+          const connected = own ? await appTools(conversation, id, turn) : [];
           const said = () => turn.message + "\n" + turn.earlier;
           for (const tool of [
             ...(await library(conversation, given?.auto, own)).map((t) =>
@@ -1263,15 +1256,12 @@ async function listen(conversation: string) {
           await finishComputer(id);
           await cleanup();
         } finally {
-          if (restricted)
-            rmSync(root + "/restricted-" + id, {
-              recursive: true,
-              force: true,
-            });
-          active.delete(id);
-          doing.delete(conversation);
-          working.delete(conversation);
-          release();
+          finishRun(restricted ? root + "/restricted-" + id : undefined, () => {
+            active.delete(id);
+            doing.delete(conversation);
+            working.delete(conversation);
+            release();
+          });
         }
       }
     },
@@ -2039,17 +2029,15 @@ const server = createServer(async (req, res) => {
       )
         return void finish(413);
     }
-    if (pathname === "/send" && JSON.parse(raw)?.computer !== undefined) {
-      const { id, text, generation, identityRevision, computer } =
-        JSON.parse(raw);
+    const sendBody = pathname === "/send" ? JSON.parse(raw) : undefined;
+    if (sendBody?.computer !== undefined) {
+      const { id, text, generation, identityRevision, computer } = sendBody;
       const { approved, shared, display } = computer ?? {};
       if (approved !== true) return void finish(403);
       if (
         typeof id !== "string" ||
         !uuid.test(id) ||
         !plain(text) ||
-        text.length > 4000 ||
-        text.trim().startsWith("/") ||
         text.includes("\0") ||
         !Number.isSafeInteger(generation) ||
         !Number.isSafeInteger(identityRevision) ||
@@ -2270,7 +2258,7 @@ const server = createServer(async (req, res) => {
         body?.op === "counts"
           ? {
               ...(result.body as object),
-              approvals: waitingForYou(),
+              approvals: approvals.waiting(),
               doing: Object.fromEntries(doing),
             }
           : result.body,
@@ -2293,18 +2281,19 @@ const server = createServer(async (req, res) => {
     }
     if (pathname === "/bots") {
       const input = JSON.parse(raw);
+      const group = [
+        "createGroup",
+        "pauseGroup",
+        "pauseAll",
+        "renameGroup",
+        "orderGroups",
+        "removeGroup",
+      ].includes(input.op);
       if (
         version &&
-        ![
-          "list",
-          "create",
-          "createGroup",
-          "pauseGroup",
-          "pauseAll",
-          "renameGroup",
-          "orderGroups",
-          "removeGroup",
-        ].includes(input.op) &&
+        !group &&
+        input.op !== "list" &&
+        input.op !== "create" &&
         searchParams.getAll("conversation").length !== 1
       )
         return void finish(400);
@@ -2327,16 +2316,7 @@ const server = createServer(async (req, res) => {
           shared: holdsSharedLogin(conversation),
         });
       }
-      if (
-        [
-          "renameGroup",
-          "pauseGroup",
-          "pauseAll",
-          "removeGroup",
-          "createGroup",
-          "orderGroups",
-        ].includes(input.op)
-      ) {
+      if (group) {
         const status = await groupAction(input, holdsSharedLogin);
         if (status !== 200) return void finish(status);
         if (input.op === "pauseGroup" || input.op === "pauseAll")
@@ -2560,7 +2540,7 @@ const server = createServer(async (req, res) => {
       model,
       provider,
       auth,
-    } = JSON.parse(raw);
+    } = pathname === "/send" ? sendBody : JSON.parse(raw);
     if (pathname === "/identity")
       return void finish(
         await editIdentity(conversation, identityRevision, identity),
@@ -2663,7 +2643,7 @@ const server = createServer(async (req, res) => {
       );
     if (
       pathname === "/send" &&
-      !JSON.parse(raw).attachments?.length &&
+      !sendBody.attachments?.length &&
       !text.trim().startsWith("/") &&
       (await workingForCall(conversation))
     ) {
@@ -2685,10 +2665,10 @@ const server = createServer(async (req, res) => {
             generation,
             revision,
             identityRevision,
-            JSON.parse(raw).consent === true,
-            JSON.parse(raw).attachments,
+            sendBody.consent === true,
+            sendBody.attachments,
             undefined,
-            JSON.parse(raw).preferLocal === true,
+            sendBody.preferLocal === true,
           )
         : await decide(id, pathname.slice(1), conversation),
     );

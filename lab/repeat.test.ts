@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import { repeat } from "../ui/repeat.ts";
 
 // Stands in for the window, which can be hidden and come back.
-function stage(t: { mock: typeof test.mock; after: (f: () => void) => void }) {
+function stage(t: TestContext) {
   const page = Object.assign(new EventTarget(), { hidden: false });
   Object.assign(globalThis, { document: page });
   t.mock.timers.enable({ apis: ["setInterval", "Date"] });
@@ -19,7 +19,7 @@ function stage(t: { mock: typeof test.mock; after: (f: () => void) => void }) {
 const settled = () => new Promise<void>((done) => setImmediate(done));
 
 test("a slow answer is waited for", async (t) => {
-  const { pass } = stage(t as never);
+  const { pass } = stage(t);
   const answers: (() => void)[] = [];
   const stop = repeat(
     () => new Promise<void>((done) => answers.push(done)),
@@ -37,7 +37,7 @@ test("a slow answer is waited for", async (t) => {
 });
 
 test("a lost look and one that never ends don't stop the next", async (t) => {
-  const { pass } = stage(t as never);
+  const { pass } = stage(t);
   let asked = 0;
   const stop = repeat(() => {
     asked++;
@@ -53,7 +53,7 @@ test("a lost look and one that never ends don't stop the next", async (t) => {
 });
 
 test("a hidden window slows down or rests, and looks when it is back", async (t) => {
-  const { pass, hide } = stage(t as never);
+  const { pass, hide } = stage(t);
   let slow = 0,
     rests = 0;
   const stops = [

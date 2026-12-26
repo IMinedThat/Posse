@@ -55,6 +55,12 @@ function walked(e: KeyboardEvent<HTMLElement>) {
   return true;
 }
 
+// One highlight at a time, wherever the last move came from.
+function focusItem(e: PointerEvent<HTMLButtonElement>) {
+  if (e.pointerType === "mouse" && document.activeElement !== e.currentTarget)
+    e.currentTarget.focus({ preventScroll: true });
+}
+
 function Item({
   icon,
   label,
@@ -75,14 +81,7 @@ function Item({
       role="menuitem"
       tabIndex={-1}
       title={hint}
-      onPointerMove={(e) => {
-        // One highlight at a time, wherever the last move came from.
-        if (
-          e.pointerType === "mouse" &&
-          document.activeElement !== e.currentTarget
-        )
-          e.currentTarget.focus({ preventScroll: true });
-      }}
+      onPointerMove={focusItem}
       {...rest}
     >
       {icon}
@@ -239,13 +238,7 @@ function Contents({
             tabIndex={-1}
             aria-haspopup="menu"
             aria-expanded={open}
-            onPointerMove={(e) => {
-              if (
-                e.pointerType === "mouse" &&
-                document.activeElement !== e.currentTarget
-              )
-                e.currentTarget.focus({ preventScroll: true });
-            }}
+            onPointerMove={focusItem}
             onClick={(e) => unfold(!e.detail)}
           >
             <Ellipsis />

@@ -262,7 +262,7 @@ test("GitHub validates a fine-grained token before saving and filters writes", a
   assert.equal(signedIn(github), null);
   await beginSignIn(github, "", origin, token);
   assert.equal(await accountToken(github), token);
-  const { inspect } = await import("../controller/remote.ts");
+  const { inspect, AccessError } = await import("../controller/remote.ts");
   const { tools } = await inspect(github, AbortSignal.timeout(2000), token);
   assert.deepEqual(
     tools.map((t) => t.name),
@@ -271,7 +271,6 @@ test("GitHub validates a fine-grained token before saving and filters writes", a
   assert.ok(!JSON.stringify(accounts()).includes(token));
   // It may not read one thing. That doesn't take the token away, so whatever
   // else it is for goes on working.
-  const { AccessError } = await import("../controller/remote.ts");
   forbidden = {};
   await assert.rejects(
     inspect(github, AbortSignal.timeout(2000), token),

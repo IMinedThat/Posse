@@ -2,7 +2,7 @@
 // The private key arrives on standard input and stays outside the checkout.
 import { execFileSync } from "node:child_process";
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -25,6 +25,7 @@ const key = createPrivateKey({
 // this key. Anything else would leave people with a version that can't update.
 const disk = mkdtempSync(join(tmpdir(), "posse-sign-"));
 let build, version;
+let mounted = false;
 try {
   execFileSync("/usr/bin/hdiutil", [
     "attach",
@@ -35,6 +36,7 @@ try {
     disk,
     dmg,
   ]);
+  mounted = true;
   const app = join(disk, "Posse.app");
   execFileSync("/usr/bin/codesign", ["--verify", "--strict", "--deep", app]);
   build = await buildOf(app);
@@ -52,8 +54,13 @@ try {
   if (!channel || !createPublicKey(channel.key).equals(createPublicKey(key)))
     throw Error("This app has no update channel for this key");
 } finally {
-  execFileSync("/usr/bin/hdiutil", ["detach", "-quiet", disk]);
-  rmSync(disk, { recursive: true, force: true });
+  if (mounted) execFileSync("/usr/bin/hdiutil", ["detach", "-quiet", disk]);
+  // Never descend into a mountpoint, even after an unsuccessful attach.
+  try {
+    rmdirSync(disk);
+  } catch (error) {
+    if (mounted && error.code !== "ENOENT") throw error;
+  }
 }
 const message = JSON.stringify(
   validate({

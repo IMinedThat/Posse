@@ -308,7 +308,7 @@ def command(d):
             focus(d['text'])
             return True
         if step=='calculate' and re.fullmatch(r'[0-9+*/(). -]{1,60}',d['text']):
-            window=focus('galculator')
+            focus('galculator')
             x('key','Escape')
             x('type','--delay','25','--file','-',data=d['text'])
             x('key','Return')

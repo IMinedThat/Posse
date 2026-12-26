@@ -2,16 +2,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { bot, query } from "./engine.mjs";
 
+import { results as outputs, until as poll } from "./managed-apps.mjs";
+
 // Bots that work together, against the stand-in for a ChatGPT plan (plans.mjs).
 // Every bot, chat and answer here is made up.
 const model = "gpt-6.2-sol";
 const content = (x) =>
   typeof x.content === "string" ? x.content : x.content.at(-1).text;
 const said = (body) => content(body.input.findLast((x) => x.role === "user"));
-const outputs = (body) =>
-  body.input
-    .filter((x) => x.type === "function_call_output")
-    .map((x) => x.output);
 const names = (body) =>
   (body.tools ?? []).flatMap((t) =>
     t.type === "namespace" ? t.tools.map((x) => x.name) : t.type,
@@ -29,14 +27,7 @@ export async function handoffs({
 }) {
   const { plan } = fixture;
   const db = (sql, values) => query(path, sql, values);
-  const until = async (what, look) => {
-    for (let i = 0; i < 100; i++) {
-      const found = await look();
-      if (found) return found;
-      await new Promise((ok) => setTimeout(ok, 150));
-    }
-    assert.fail("Never happened: " + what);
-  };
+  const until = (what, look) => poll(look, "Never happened: " + what);
   const call = async (body, status = 200, chat = "main") => {
     const r = await request("/automation?conversation=" + chat, body);
     assert.equal(r.status, status, JSON.stringify(body));

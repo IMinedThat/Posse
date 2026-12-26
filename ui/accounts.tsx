@@ -697,7 +697,10 @@ function VoiceAccounts() {
               <button
                 onClick={() =>
                   void speech({ op: "disconnect", source: s.id }).then(
-                    refresh,
+                    () => {
+                      fail((old) => (old === s.id ? "" : old));
+                      refresh();
+                    },
                     () => fail(s.id),
                   )
                 }

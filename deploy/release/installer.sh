@@ -9,8 +9,15 @@ identity=${2:?Supply the Developer ID Installer identity label}
 node deploy/release/channel.mjs "$app"
 node deploy/mac/rust-notices.mjs --verify "$app/Contents/Resources"
 node deploy/mac/npm-notices.mjs --verify "$app/Contents/Resources"
-python3 -I deploy/mac/models.py --verify "$app/Contents/Resources"
-python3 -I deploy/mac/python-notices.py --signed "$app/Contents/Resources"
+# Current bundles omit local inference. Even a partial legacy runtime must pass both checks.
+res="$app/Contents/Resources"
+for path in "$res"/{models,python,.lab/model,.lab/env}; do
+  if [[ -e "$path" || -L "$path" ]]; then
+    python3 -I deploy/mac/models.py --verify "$res"
+    python3 -I deploy/mac/python-notices.py --signed "$res"
+    break
+  fi
+done
 python3 -I deploy/mac/tools.py --signed "$app/Contents/Resources"
 python3 -I deploy/release/privacy.py "$app"
 python3 -I lab/mac-native.py --check "$app"

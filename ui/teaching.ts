@@ -13,7 +13,10 @@ export function emptySkill() {
   return { id: crypto.randomUUID() as string, name: "", steps: "", version: 0 };
 }
 const same = (a: Task, b: Task) =>
-  a.version === b.version && a.name === b.name && a.steps === b.steps;
+  a.id === b.id &&
+  a.version === b.version &&
+  a.name === b.name &&
+  a.steps === b.steps;
 
 // One lesson, from the first press to the saved task. What isn't saved yet
 // stays in this window's memory with its bot, and goes nowhere else.

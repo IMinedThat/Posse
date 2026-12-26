@@ -16,6 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:https";
+import { localhostCertificate } from "./testsB-tls.mjs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -27,27 +28,7 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), "posse-app-")));
 const app = join(root, "Posse.app");
 const data = join(root, "data");
 const keys = generateKeyPairSync("ed25519");
-const conf = join(root, "tls.cnf"),
-  cert = join(root, "tls.crt");
-writeFileSync(
-  conf,
-  "[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=IP:127.0.0.1\n",
-);
-execFileSync(
-  "openssl",
-  [
-    ..."req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost".split(
-      " ",
-    ),
-    "-config",
-    conf,
-    "-keyout",
-    join(root, "tls.key"),
-    "-out",
-    cert,
-  ],
-  { stdio: "pipe" },
-);
+const cert = localhostCertificate(root);
 const served = {};
 const server = createServer(
   { cert: readFileSync(cert), key: readFileSync(join(root, "tls.key")) },

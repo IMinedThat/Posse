@@ -24,6 +24,8 @@ type Session = {
   conversation: string;
   origin: string;
 };
+type Queued = PendingMessage & { conversation: string; denied?: boolean };
+class ReadOnly extends Error {}
 type Feed = {
   pushEnabled?: boolean;
   review?: { id: string; ticket: number; body: string };
@@ -45,6 +47,7 @@ async function post(route: string, token: string, body: object = {}) {
       redirect: "error",
       signal: abort.signal,
     });
+    if (res.status === 403) throw new ReadOnly("This device is read-only.");
     if (!res.ok)
       throw Error(
         res.status === 401
@@ -107,11 +110,16 @@ export default function App() {
   const accent = light ? "#205486" : "#aaceff";
   const scroll = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   const follow = React.useRef(true);
-  const [queued, queue] = useState<PendingMessage | null>(null);
-  const attempt = React.useRef<PendingMessage | null>(null);
-  async function stage(item: PendingMessage | null) {
+  // Each pairing gets its own object, even when pairing the same chat again.
+  const current = React.useRef<Session | null>(null);
+  const changingAlerts = React.useRef(false);
+  const [queued, queue] = useState<Queued | null>(null);
+  const attempt = React.useRef<Queued | null>(null);
+  async function stage(item: Queued | null) {
+    const owner = current.current;
     if (item) await Store.setItemAsync("outbox", JSON.stringify(item));
     else await Store.deleteItemAsync("outbox");
+    if (current.current !== owner) return;
     attempt.current = item;
     queue(item);
   }
@@ -119,67 +127,102 @@ export default function App() {
     [feed, show] = useState<Feed>(),
     [text, type] = useState(""),
     [status, note] = useState(""),
-    [busy, lock] = useState(false);
+    [busy, lock] = useState(true);
   const forget = async () => {
-    if (s)
-      void post(route(s), s.token, { op: "push", pushToken: null }).catch(
-        () => {},
-      );
-    await stage(null);
+    if (!s || current.current !== s) return;
+    current.current = null;
+    lock(true);
+    attempt.current = null;
+    queue(null);
     follow.current = true;
     set(null);
     show(undefined);
     type("");
-    await Store.deleteItemAsync("session");
-    await Store.deleteItemAsync("cursor");
-    if (await Tasks.isTaskRegisteredAsync(task))
-      await Background.unregisterTaskAsync(task);
+    note("");
+    void post(route(s), s.token, { op: "push", pushToken: null }).catch(
+      () => {},
+    );
+    try {
+      await Store.deleteItemAsync("session");
+      await Store.deleteItemAsync("outbox");
+      await Store.deleteItemAsync("cursor");
+      if (await Tasks.isTaskRegisteredAsync(task))
+        await Background.unregisterTaskAsync(task);
+    } catch {
+      note("Couldn’t clear this device. Revoke it on your computer.");
+    } finally {
+      lock(false);
+    }
   };
   useEffect(() => {
+    let active = true;
     void load()
       .then(async (session) => {
-        if (session) {
-          const cached = await Store.getItemAsync("outbox");
-          if (cached) {
-            attempt.current = JSON.parse(cached);
-            queue(attempt.current);
+        const cached = session && (await Store.getItemAsync("outbox"));
+        if (!active) return;
+        if (session && cached) {
+          const item: Queued = JSON.parse(cached);
+          if (item.conversation === session.conversation) {
+            attempt.current = item;
+            queue(item);
+          } else if (!item.conversation) {
+            // Earlier versions stored no destination. Require an explicit send.
+            type(item.text);
           }
         }
+        current.current = session;
         set(session);
       })
-      .catch(() => note("Unlock your device."));
+      .catch(() => active && note("Unlock your device."))
+      .finally(() => active && lock(false));
+    return () => {
+      active = false;
+    };
   }, []);
   useEffect(() => {
     if (!s) return;
     let active = true,
       reading = false;
+    const paired = () => active && current.current === s;
     const refresh = async () => {
-      if (!active || reading || AppState.currentState !== "active") return;
+      if (!paired() || reading || AppState.currentState !== "active") return;
       reading = true;
       try {
         const data = await fetchFeed(s);
-        if (active) {
-          show(data);
-          await Store.setItemAsync("cursor", cursor(data));
-          const pending = attempt.current;
-          if (pending) {
-            const state = delivery(pending, data);
-            if (state === "conflict") {
-              note(
-                "The bot changed or the message expired. Return to draft to review.",
-              );
-              return;
-            }
-            if (state === "retry") await post(route(s), s.token, pending);
-            if (active && attempt.current === pending) {
-              await stage(null);
-              follow.current = true;
-            }
+        if (!paired()) return;
+        show(data);
+        await Store.setItemAsync("cursor", cursor(data));
+        if (!paired()) return;
+        const pending = attempt.current;
+        if (!pending) return note("");
+        if (pending.conversation !== s.conversation || pending.denied) return;
+        const state = delivery(pending, data);
+        if (state === "conflict")
+          return note(
+            "The bot changed or the message expired. Return to draft to review.",
+          );
+        if (state === "retry") {
+          const { conversation, ...message } = pending;
+          try {
+            await post(route(s), s.token, message);
+          } catch (e) {
+            if (!(e instanceof ReadOnly)) throw e;
+            if (!paired() || attempt.current !== pending) return;
+            // Stop retries immediately, including while secure storage is busy.
+            const draft = { ...pending, denied: true };
+            attempt.current = draft;
+            queue(draft);
+            await Store.setItemAsync("outbox", JSON.stringify(draft));
+            return;
           }
-          note("");
         }
+        if (!paired() || attempt.current !== pending) return;
+        await stage(null);
+        if (!paired()) return;
+        follow.current = true;
+        note("");
       } catch (e) {
-        if (active) {
+        if (paired()) {
           if (e instanceof Error && e.message === "Pair again") await forget();
           note(String(e));
         }
@@ -208,50 +251,67 @@ export default function App() {
         await stage(null);
         const session = { ...data, origin };
         await Store.setItemAsync("session", JSON.stringify(session));
+        current.current = session;
         set(session);
       } else if (feed) {
         if (attempt.current || text.trim().startsWith("/"))
           return note("Wait for pending delivery and use a plain message.");
         await stage({
+          conversation: s.conversation,
           id: Crypto.randomUUID(),
           text: text.trim(),
           generation: feed.generation,
           identityRevision: feed.identityRevision,
           created: Date.now(),
         });
+        if (current.current !== s) return;
       }
       type("");
       note("");
     } catch (e) {
-      note(String(e));
+      if (current.current === s) note(String(e));
     } finally {
-      lock(false);
+      if (!s || current.current === s) lock(false);
     }
   }
-  async function notifications(push: boolean) {
-    if (!s) return;
+  async function notifications(mode: "push" | "poll" | "off") {
+    if (!s || current.current !== s || changingAlerts.current) return;
+    changingAlerts.current = true;
     try {
-      if (!push) {
+      if (mode === "off") {
         await post(route(s), s.token, { op: "push", pushToken: null });
-        note("Push disabled.");
+        if (current.current === s) note("Push disabled.");
         return;
       }
-      if (Platform.OS === "android")
+      if (mode === "push" && Platform.OS === "android")
         await Notifications.setNotificationChannelAsync("default", {
           name: "Posse",
           importance: Notifications.AndroidImportance.DEFAULT,
         });
       if (!(await Notifications.requestPermissionsAsync()).granted)
         return note("Allow notifications in Settings.");
+      if (current.current !== s) return;
+      if (mode === "poll") {
+        await post(route(s), s.token, { op: "push", pushToken: null });
+        if (current.current !== s) return;
+        await Background.registerTaskAsync(task, { minimumInterval: 15 });
+        if (current.current === s) note("Background alerts enabled.");
+        return;
+      }
       const projectId = process.env.EXPO_PUBLIC_PROJECT_ID;
       if (!projectId) return note("Missing push project ID.");
       const token = await Notifications.getExpoPushTokenAsync({ projectId });
+      const polling = await Tasks.isTaskRegisteredAsync(task);
+      if (current.current !== s) return;
+      if (polling) await Background.unregisterTaskAsync(task);
+      if (current.current !== s) return;
       await post(route(s), s.token, { op: "push", pushToken: token.data });
-      if (await Tasks.isTaskRegisteredAsync(task))
-        await Background.unregisterTaskAsync(task);
-      note("Push enabled.");
+      if (current.current === s) note("Push enabled.");
     } catch {
-      note("Couldn’t change push delivery. Check the device and server.");
+      if (current.current === s)
+        note("Couldn’t change alerts. Check the device and server.");
+    } finally {
+      changingAlerts.current = false;
     }
   }
   async function decide(op: string) {
@@ -260,21 +320,16 @@ export default function App() {
     lock(true);
     try {
       await post(route(s), s.token, { op, id, ticket });
-      show(await fetchFeed(s));
+      if (current.current !== s) return;
+      const data = await fetchFeed(s);
+      if (current.current !== s) return;
+      show(data);
       note("");
     } catch {
-      note("Check the latest status before retrying.");
+      if (current.current === s)
+        note("Check the latest status before retrying.");
     } finally {
-      lock(false);
-    }
-  }
-  async function enable() {
-    try {
-      if ((await Notifications.requestPermissionsAsync()).granted)
-        await Background.registerTaskAsync(task, { minimumInterval: 15 });
-      else note("Allow notifications in Settings.");
-    } catch {
-      note("Background tasks unavailable.");
+      if (current.current === s) lock(false);
     }
   }
   return (
@@ -298,7 +353,11 @@ export default function App() {
             marginVertical: 14,
           }}
         >
-          <Pressable accessibilityRole="button" hitSlop={10} onPress={enable}>
+          <Pressable
+            accessibilityRole="button"
+            hitSlop={10}
+            onPress={() => void notifications("poll")}
+          >
             <Text style={{ color: accent }}>Background alerts</Text>
           </Pressable>
           <Pressable accessibilityRole="button" hitSlop={10} onPress={forget}>
@@ -314,8 +373,8 @@ export default function App() {
               "Send the device token and generic alerts through Expo. Messages stay private.",
               [
                 { text: "Cancel" },
-                { text: "Disable", onPress: () => void notifications(false) },
-                { text: "Enable", onPress: () => void notifications(true) },
+                { text: "Disable", onPress: () => void notifications("off") },
+                { text: "Enable", onPress: () => void notifications("push") },
               ],
             )
           }
@@ -404,6 +463,7 @@ export default function App() {
         <Pressable
           onPress={async () => {
             await stage(null);
+            if (current.current !== s) return;
             type(queued.text);
             note(
               "Check recent messages before resending. An in-flight request may arrive.",
@@ -411,7 +471,10 @@ export default function App() {
           }}
         >
           <Text style={{ color: ink }}>
-            Waiting to send · {queued.text} · Return to draft
+            {queued.denied
+              ? "Read-only device. Message not sent"
+              : "Waiting to send"}{" "}
+            · {queued.text} · Return to draft
           </Text>
         </Pressable>
       )}

@@ -14,7 +14,6 @@ import {
   existsSync,
   readFileSync,
   renameSync,
-  rmSync,
 } from "node:fs";
 import { discard, keep, look } from "./keychain.ts";
 import { VaultError } from "./personal-vault-rules.ts";

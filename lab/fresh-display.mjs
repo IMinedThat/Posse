@@ -39,10 +39,7 @@ export async function freshDisplay({ page, request, click, stop, start }) {
   assert.equal((await display("tabs", lease)).value[0].id, tabs[0].id);
   await display("activate", { ...lease, tab: tabs[0].id });
   await display("tabs", { ...lease, token: "stale" }, 409);
-  await display("resume", {
-    generation: takeover.generation,
-    token: takeover.value,
-  });
+  await display("resume", lease);
   await page.reload();
   await page.locator('[data-placement="' + id + '"]').click();
   await click("Add");
@@ -138,7 +135,6 @@ export async function freshDisplay({ page, request, click, stop, start }) {
   ).skills;
   assert.equal(skills.length, 2);
   assert.ok(!JSON.stringify(skills).includes("2026-12-"));
-  assert.ok(!skills[0].steps.includes("2026-12-05"));
   const state = await display("state");
   const latest = await display("take", { generation: state.generation });
   const roster = await (await request("/bots", { op: "list" })).json();

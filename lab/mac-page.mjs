@@ -4,7 +4,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join, normalize } from "node:path";
-import { apps } from "../controller/app-catalog.ts";
 
 const types = {
   ".html": "text/html",
@@ -236,7 +235,6 @@ export async function openPage(browser, state, options = {}) {
   );
   return page;
 }
-export const appOf = (id) => apps.find((a) => a.id === id);
 
 // The same controller, for a page that another web view opens from a file.
 export const controllerSource = controller.toString();

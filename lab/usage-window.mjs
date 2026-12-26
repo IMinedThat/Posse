@@ -2,17 +2,15 @@
 // and nothing listens on a port.
 //   npm run build && node --import tsx lab/usage-window.mjs [folder for pictures]
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { openWebView, commands } from "./testsB-webview.mjs";
 import {
   cpSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { createInterface } from "node:readline";
 import { chromium } from "playwright";
 import { bot, controllerSource, openPage, workspace } from "./mac-page.mjs";
 import {
@@ -32,6 +30,7 @@ function before() {
   const fallback = window.fetch;
   const mock = window.mock;
   mock.alert = null;
+  mock.historyRequests = 0;
   const person = { source: "Person", routine: null, title: null };
   const people = [
     ["main", "North"],
@@ -156,6 +155,7 @@ function before() {
     if (!String(path).startsWith("/preferences?")) return fallback(path, init);
     const input = JSON.parse(init.body);
     if (input.op === "usageHistory") {
+      mock.historyRequests++;
       mock.asked = input;
       if (mock.slow) await new Promise((r) => (mock.answer = r));
       if (mock.broken) return Response.json({}, { status: 500 });
@@ -552,7 +552,9 @@ async function look(dark, phone) {
     .locator(".usage-heading")
     .evaluate((e) => e.scrollIntoView({ block: "start" }));
   await shot(page, "details-" + where);
+  const beforeRefresh = await page.evaluate(() => mock.historyRequests);
   await page.click_("Refresh usage");
+  await page.waitForFunction((n) => mock.historyRequests > n, beforeRefresh);
   await ready(page);
   await page.context().close();
 
@@ -694,54 +696,22 @@ async function webview() {
          throw Error("Never came: " + find);
        };`,
     );
-    // From a file, scripts only run in place.
-    const html = readFileSync(dir + "/index.html", "utf8");
-    const script = html.match(/<script[^>]+src="([^"]+)"[^>]*><\/script>/);
-    const code = readFileSync(dir + script[1], "utf8");
-    writeFileSync(
-      dir + "/index.html",
-      html
-        .replace(
-          "<head>",
-          () =>
-            '<head><meta name="local-controller" content="3"><script src="setup.js"></script>',
-        )
-        .replace(script[0], "")
-        .replace(/(href|src)="\//g, '$1="./')
-        .replaceAll(" crossorigin", "")
-        .replace(
-          "</body>",
-          () =>
-            '<script type="module">' +
-            code.replaceAll("</script", "<\\/script") +
-            "</script></body>",
-        ),
-    );
-    execFileSync("swiftc", ["lab/mail-editor.swift", "-o", dir + "/webview"], {
-      stdio: ["ignore", "ignore", "inherit"],
-    });
-    child = spawn(dir + "/webview", [dir + "/index.html"], {
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    const lines = createInterface({ input: child.stdout })[
-      Symbol.asyncIterator
-    ]();
-    const ask = async (command) => {
-      child.stdin.write(JSON.stringify(command) + "\n");
-      const { value, error } = JSON.parse((await lines.next()).value);
-      if (error) throw Error(error);
-      return value;
-    };
+    child = openWebView(dir);
+    const ask = commands(child);
     // The page may still be opening.
-    for (let i = 0; ; i++)
+    for (let i = 0; ; i++) {
       try {
         if (await ask({ js: "return !!window.until && !!document.body" }))
           break;
       } catch (e) {
-        if (i > 50) throw e;
+        if (i >= 50) throw e;
       }
+      if (i >= 50) throw Error("The usage window did not initialize");
+      await new Promise((ok) => setTimeout(ok, 100));
+    }
     const seen = await ask({
       js: `
+      await until(() => document.querySelector('.composer'));
       (await until(() => document.querySelector('.account-link'))).click();
       (await until(() => [...document.querySelectorAll('[role="menuitem"]')].find(b => b.textContent.trim() === 'Settings'))).click();
       (await until(() => [...document.querySelectorAll(".preferences nav button")].find((b) => b.textContent === "Usage"))).click();

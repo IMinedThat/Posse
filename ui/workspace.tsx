@@ -136,10 +136,8 @@ export function Work({ bot }: { bot: string }) {
       const result = await request(bot, input);
       secret(result.key ?? "");
       await refresh();
-      return true;
     } catch (e) {
       fail(String(e));
-      return false;
     } finally {
       lock(false);
     }
@@ -193,6 +191,7 @@ export function Work({ bot }: { bot: string }) {
         ))}
         <select
           aria-label="Source"
+          disabled={busy}
           value={kind}
           onChange={(e) => {
             select(e.target.value);
@@ -290,7 +289,8 @@ export function Sandbox({ bot }: { bot: string }) {
             "\n"
           ).slice(-65000),
         );
-        type("");
+        if (op === "run")
+          type((current) => (current === fields.command ? "" : current));
       }
     } catch (e) {
       fail(String(e));

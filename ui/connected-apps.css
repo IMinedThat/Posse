@@ -161,9 +161,6 @@
 .app-review.elsewhere button {
   flex: none;
 }
-.app-review.elsewhere {
-  justify-items: start;
-}
 @media (prefers-reduced-motion: no-preference) {
   .app-review {
     animation: app-review 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);

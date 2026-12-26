@@ -6,7 +6,6 @@ export type Sources = {
   mac: Voice[];
   services: { id: string; name: string; connected: boolean }[];
 };
-export class SpeechFailure extends Error {}
 
 export async function speech(input: object, signal?: AbortSignal) {
   const result = await fetch("/speech", {
@@ -20,7 +19,7 @@ export async function speech(input: object, signal?: AbortSignal) {
   });
   if (result.ok) return result;
   const { reason } = await result.json().catch(() => ({}));
-  throw new SpeechFailure(reason ?? "unavailable");
+  throw new Error(reason ?? "unavailable");
 }
 const catalogues = new Map<string, Sources>();
 let known: Promise<Sources> | undefined;

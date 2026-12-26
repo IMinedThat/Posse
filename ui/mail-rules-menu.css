@@ -72,7 +72,6 @@
   font-size: 13px;
   color: var(--muted);
 }
-/* These say how it looks in both places it is shown in. */
 [data-live] .mail-rules label.mail-rule-switch {
   display: flex;
   align-items: center;

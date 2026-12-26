@@ -9,7 +9,6 @@ export type Side = {
   id?: string;
   anchor?: string;
   quote?: string;
-  rewind?: boolean;
 };
 function readLocal(key: string) {
   try {
@@ -150,8 +149,7 @@ export function SideChat({
       restored.current = id;
       pane.current.scrollTop = Number(readLocal(scope + id + ".scroll")) || 0;
     }
-    if (!document.hidden)
-      remember(scope + id + ".seen", last.id + ":" + last.status);
+    visible();
     function visible() {
       if (!document.hidden && last)
         remember(scope + id + ".seen", last.id + ":" + last.status);

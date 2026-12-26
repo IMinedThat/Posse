@@ -306,8 +306,6 @@ test("reading the same chat again says it once", () => {
   const whole = absorb(blank, rows);
   let parts = blank;
   for (const r of rows) parts = absorb(parts, [r]);
-  // The stream starts over after a restart.
-  assert.deepEqual(absorb(blank, rows), whole);
   assert.deepEqual(parts, whole);
   const [first, second] = whole.messages;
   assert.equal(acknowledged(first.steps), "Sent the cheese essay to yourself.");

@@ -14,6 +14,7 @@ import { asksForFolder } from "./asking.ts";
 import {
   addressed,
   boxes,
+  draftActions,
   edited,
   email,
   final,
@@ -86,7 +87,6 @@ type Store = { key: Credential; accounts: Linked[] };
 const vault = sealed<Store>(root + "/connected-apps.enc", "connected-apps");
 let store: Store = { key: "", accounts: [] };
 let locked = false;
-export const waitingForYou = () => approvals.waiting();
 export async function loadApps() {
   try {
     store = (await vault.load()) ?? store;
@@ -143,10 +143,6 @@ async function state(): Promise<AppState> {
     undrafted: await mailRules.silent(),
   };
 }
-// Everything that comes up on the card of an email.
-const emails = [email, ...apps.flatMap((app) => app.actions)].filter(
-  (t) => t.draft,
-);
 const appOf = (account: Linked) => apps.find((t) => t.id === account.app)!;
 const service = (a: Linked) => appOf(a).name + " · " + a.label;
 // Which account it is only matters to a person who has more than one.
@@ -355,7 +351,7 @@ function whose(a: Linked) {
 // An address nobody knows yet is an empty box there, and “me” is the person's own.
 type Seat = Pick<Draft, "account" | "action" | "args">;
 const actionOf = ({ action }: Pick<Draft, "action">) =>
-  emails.find((t) => t.slug === action)!;
+  draftActions.find((t) => t.slug === action)!;
 function shownBoxes({ account, action, args }: Seat) {
   const a = account ? find(account) : undefined;
   return Object.fromEntries(
@@ -920,7 +916,7 @@ async function deliver(bot: string, draft: Draft) {
 // What a bot hears about the emails it showed in this chat.
 export const shownEmails = async (bot: string) =>
   [
-    told(await drafts.latest(bot), emails),
+    told(await drafts.latest(bot), draftActions),
     !(await mailRules.load(bot, null)).drafting &&
       "[Posse: The person turned off email drafts for you, so there is no card for an email. If they want one, say so in one sentence, and that they can turn it on again in Settings, under Permissions. Don’t type the email out.]",
   ]
@@ -1149,8 +1145,7 @@ export async function appTools(
         },
       }),
     }),
-    about: ({ to, cc, bcc, subject, body }) =>
-      about(email, { to, cc, bcc, subject, body }),
+    about: (args) => about(email, args),
     async run({ from: named, replaces, ...args }, _signal, going) {
       const said = turn.message + "\n" + turn.earlier;
       // Whoever is named above the text counts as well.

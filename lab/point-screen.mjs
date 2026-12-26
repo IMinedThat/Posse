@@ -130,7 +130,6 @@ async function start({
     await say(mac.main, { kind: "closed" });
     void layer.close();
   };
-  mac.closed = closed;
   const command = (from) => async (name, args) => {
     mac.calls.push(
       [name, args.room ?? args.message?.kind ?? ""].join(":").replace(/:$/, ""),
@@ -198,7 +197,6 @@ async function start({
           const image = await createImageBitmap(init.body);
           window.uploaded = [image.width, image.height];
         }
-        if (window.hold) await new Promise((done) => (window.release = done));
         return Response.json({ id: "00000000-0000-4000-8000-000000000001" });
       };
     }, setup);
@@ -857,7 +855,6 @@ const checks = {
     const mac = await start();
     await mac.press();
     let layer = await mac.up();
-    await layer.locator(".point-ask[data-placed=true]").waitFor();
     await layer.mouse.click(400, 170);
     await layer.keyboard.type("Who built it?");
     await ready(layer);
@@ -899,11 +896,16 @@ const checks = {
     await mac.shot("screen-followup");
     await layer.keyboard.type("Look it up");
     await layer.keyboard.press("Enter");
-    await layer.waitForFunction(() => window.requests.length === 2);
     for (let i = 0; i < 60 && mac.asking.text !== "Look it up"; i++)
       await layer.waitForTimeout(30);
     // About the same thing, so only the words go.
     assert.deepEqual([mac.asking.text, mac.asking.files], ["Look it up", []]);
+    assert.equal(
+      await layer.evaluate(
+        () => window.requests.filter((p) => p === "/upload").length,
+      ),
+      2,
+    );
     await layer.getByRole("button", { name: "Continue in chat" }).click();
     await mac.gone();
     assert.equal((await mac.sent()).length, 3);

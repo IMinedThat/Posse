@@ -248,6 +248,20 @@ export async function manager({
     assert.ok(!JSON.stringify(data).includes(token));
     return data;
   };
+  const toolTask = async (bot, id, attempts) => {
+    let task;
+    for (let i = 0; i < attempts; i++) {
+      task = (
+        await (
+          await request("/tasks", { op: "list", source: "Tool", bot })
+        ).json()
+      ).items.find((t) => t.id === id);
+      if (task && !["running", "queued"].includes(task.status)) break;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    assert.equal(task?.status, "done");
+    return task;
+  };
   const ids = ["main", "scout"];
   for (const engine of ["claude", "gemini", "opencode"]) {
     const r = await request("/bots", {
@@ -347,17 +361,7 @@ export async function manager({
         text: "What year does this clock show? Answer with the year only.",
       });
       assert.equal(turn.status, 202);
-      let task;
-      for (let i = 0; i < 180; i++) {
-        task = (
-          await (
-            await request("/tasks", { op: "list", source: "Tool", bot })
-          ).json()
-        ).items.find((t) => t.id === id);
-        if (task && !["running", "queued"].includes(task.status)) break;
-        await new Promise((resolve) => setTimeout(resolve, 400));
-      }
-      assert.equal(task?.status, "done");
+      const task = await toolTask(bot, id, 180);
       assert.match(task.reply, new RegExp(String(new Date().getUTCFullYear())));
     }
     const fields = {
@@ -450,17 +454,7 @@ export async function manager({
         (await request("/tool-turn?conversation=main", turn)).status,
         409,
       );
-      let outcome;
-      for (let n = 0; n < 150; n++) {
-        outcome = (
-          await (
-            await request("/tasks", { op: "list", source: "Tool", bot })
-          ).json()
-        ).items.find((t) => t.id === turnId);
-        if (outcome && !["queued", "running"].includes(outcome.status)) break;
-        await new Promise((resolve) => setTimeout(resolve, 400));
-      }
-      assert.equal(outcome?.status, "done");
+      await toolTask(bot, turnId, 150);
       assert.equal((await send(bot, "previous")).revision, second.revision);
       assert.notEqual(
         (await send("scout", "previous")).revision,

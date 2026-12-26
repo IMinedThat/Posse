@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useRef,
   useState,
   type ClipboardEvent,
@@ -90,37 +89,35 @@ export function MailPeople({
         </MailRow>
       )}
       {there.map((box) => (
-        <Fragment key={box}>
-          <MailRow name={names[box]} end={box === "to" && add}>
-            <MailLine
-              inputMode="email"
-              data-box={box}
-              aria-label={names[box]}
-              placeholder={
-                box === "to"
-                  ? "Enter the address"
-                  : box === "bcc"
-                    ? "Nobody else sees these"
-                    : "Enter an address"
-              }
-              autoComplete="off"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              autoFocus={asked === box}
-              aria-invalid={!!wrong(box) || undefined}
-              aria-describedby={about(box)}
-              value={pen.read(box)}
-              onPaste={paste}
-              onChange={(e) =>
-                pen.type(box, e.target.value.replace(/[\r\n]+/g, ", "))
-              }
-              onKeyDown={next}
-              onBlur={away(box)}
-            />
-            {note(box)}
-          </MailRow>
-        </Fragment>
+        <MailRow key={box} name={names[box]} end={box === "to" && add}>
+          <MailLine
+            inputMode="email"
+            data-box={box}
+            aria-label={names[box]}
+            placeholder={
+              box === "to"
+                ? "Enter the address"
+                : box === "bcc"
+                  ? "Nobody else sees these"
+                  : "Enter an address"
+            }
+            autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            autoFocus={asked === box}
+            aria-invalid={!!wrong(box) || undefined}
+            aria-describedby={about(box)}
+            value={pen.read(box)}
+            onPaste={paste}
+            onChange={(e) =>
+              pen.type(box, e.target.value.replace(/[\r\n]+/g, ", "))
+            }
+            onKeyDown={next}
+            onBlur={away(box)}
+          />
+          {note(box)}
+        </MailRow>
       ))}
     </dl>
   );

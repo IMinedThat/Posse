@@ -1,28 +1,15 @@
-import pg from "pg";
+import { database } from "./design-fixture.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 export async function personal({
   request,
   path,
-  origin,
   page,
   start,
   stop,
   recover,
 }) {
-  const connect = async () => {
-    const c = new pg.Client({
-      host: "127.0.0.1",
-      port: process.env.NATIVE_SMOKE === "1" ? 55448 : 55443,
-      user: "postgres",
-      database: "postgres",
-      password: readFileSync(path + "password", "utf8"),
-    });
-    await c.connect();
-    return c;
-  };
-  let c = await connect();
+  let c = await database(path);
   const prefs = async (op, options = {}) => {
     const r = await request("/preferences", { op, ...options });
     assert.equal(r.status, 200);
@@ -123,7 +110,7 @@ export async function personal({
     await c.end();
     await stop();
     await start();
-    c = await connect();
+    c = await database(path);
     assert.equal((await prefs("list")).suggestions.length, 0);
     assert.equal((await ask("suggest")).suggestion, undefined);
     const interrupted = randomUUID();

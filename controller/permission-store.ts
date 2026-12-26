@@ -294,8 +294,7 @@ const insert = (
       ).rowCount
     )
       refuse("Remove the existing rule for this action first.");
-    // Exceptions for several places can stand side by side. Anything else about
-    // the same action replaces them.
+    // Keep exceptions for other destinations when replacing an expired one.
     await c.query(
       `DELETE FROM permission_rules WHERE conversation=$1 AND account IS NOT DISTINCT FROM $2 AND subject=$3
        AND NOT ($4::text IS NOT NULL AND box IS NOT NULL AND (box,value)<>($4,$5))`,

@@ -4,10 +4,10 @@ import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
-export async function testServices({ path, request, browser }) {
+export async function testServices({ path, request, browser, origin }) {
   const dir = path + "leases",
     base = "http://127.0.0.1:4320";
-  const proxy = relay(dir, 4318);
+  const proxy = relay(dir, Number(new URL(origin).port));
   await once(proxy, "listening");
   const page = await browser.newPage();
   try {

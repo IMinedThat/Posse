@@ -1,4 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { place } from "./point-area.ts";
 import { useEscape } from "./escape.ts";
 import {
   describe,
@@ -17,12 +18,6 @@ import {
 } from "./point.ts";
 
 export type Tool = "mark" | "cover";
-const share = (area: Area) => ({
-  left: area.x * 100 + "%",
-  top: area.y * 100 + "%",
-  width: area.w * 100 + "%",
-  height: area.h * 100 + "%",
-});
 const cursors: Record<string, string> = {
   "1,0": "ew-resize",
   "0,1": "ns-resize",
@@ -80,7 +75,7 @@ export function PointStage({
   });
   const [drag, pull] = useState<Area>();
   // Where the next cover goes when it is placed with the keys.
-  const [draft, sketch] = useState<Mark>();
+  const [draft, sketch] = useState<Area>();
   const cursor = tool === "cover" ? draft : mark;
   function spot(e: PointerEvent<HTMLElement>): Spot {
     const box = e.currentTarget.getBoundingClientRect();
@@ -92,7 +87,7 @@ export function PointStage({
   }
   function keyboard(e: KeyboardEvent) {
     if (e.metaKey || e.ctrlKey) return;
-    if (e.key === "Enter" && tool === "cover" && draft && isArea(draft)) {
+    if (e.key === "Enter" && tool === "cover" && draft) {
       e.preventDefault();
       cover(draft);
       sketch(undefined);
@@ -111,8 +106,12 @@ export function PointStage({
     const next = nudge(cursor, e.key, e.shiftKey, e.altKey, size());
     if (!next) return;
     e.preventDefault();
-    if (tool === "cover") sketch(next);
-    else setMark(next, false);
+    if (tool === "mark") setMark(next, false);
+    else if (isArea(next)) sketch(next);
+    else {
+      const { w, h } = smallest(size());
+      sketch({ x: Math.min(next.x, 1 - w), y: Math.min(next.y, 1 - h), w, h });
+    }
   }
   function stop() {
     start.current = undefined;
@@ -138,7 +137,6 @@ export function PointStage({
     <div
       ref={whole}
       className="point-stage"
-      data-tool={tool}
       tabIndex={0}
       role="group"
       aria-roledescription="picture to point at"
@@ -209,26 +207,23 @@ export function PointStage({
             bright.x * (whole.current?.offsetWidth ?? 0) >
               (whole.current?.offsetWidth ?? 0) - 260 || undefined
           }
-          style={share(bright)}
+          style={place(bright)}
         >
           {scope && <b>{scope}</b>}
         </i>
       )}
       {covers.map((area, i) => (
-        <i key={i} className="point-cover" style={share(area)} />
+        <i key={i} className="point-cover" style={place(area)} />
       ))}
       {tool === "cover" && (drag || draft) && (
         <i
           className="point-cover point-cover-draft"
-          style={share(
-            drag ??
-              (isArea(draft!) ? draft : { ...draft!, ...smallest(size()) }),
-          )}
+          style={place(drag ?? draft!)}
         />
       )}
       {shown &&
         (isArea(shown) ? (
-          <i className="point-area" style={share(shown)} />
+          <i className="point-area" style={place(shown)} />
         ) : (
           <i
             className="point-ring"
